@@ -1,0 +1,93 @@
+/**
+ * Начальне наповнення: ролі, воронки й етапи (українською), системні мітки, напрямки й виїзди з таблиці бронювань.
+ * Повторний запуск безпечний: існуючі записи не дублюються і не перезаписуються (крім довідника виїздів).
+ */
+import { eq } from "drizzle-orm";
+import { schema, type Executor } from "../db/client";
+import { DEFAULT_ROLES } from "../lib/permissions";
+import { DIRECTIONS, directionCodeByName } from "../seed-data/directions";
+import { DEPARTURES } from "../seed-data/departures";
+import { clearRefCache } from "./refs";
+import { clearDirectionCache } from "./touchpoints";
+
+export const PIPELINE_DEFS: { code: string; name: string; stages: { code: string; name: string; kind?: "open" | "won" | "lost"; color?: string }[] }[] = [
+  {
+    code: "main", name: "Продажі", stages: [
+      { code: "subscribed", name: "Підписався", color: "#9CA3AF" },
+      { code: "new_inquiry", name: "Нове звернення", color: "#3B82F6" },
+      { code: "in_work", name: "В роботі", color: "#6366F1" },
+      { code: "qualification", name: "Кваліфікація", color: "#8B5CF6" },
+      { code: "followup", name: "Фоллоуап", color: "#F59E0B" },
+      { code: "no_answer", name: "Не відповідає", color: "#F97316" },
+      { code: "booking", name: "Бронь", color: "#14B8A6" },
+      { code: "won", name: "Успішно", kind: "won", color: "#22C55E" },
+      { code: "lost", name: "Відмова", kind: "lost", color: "#EF4444" },
+    ],
+  },
+  {
+    code: "retention", name: "Повторні продажі", stages: [
+      { code: "after_trip", name: "Після туру" },
+      { code: "offer_sent", name: "Надіслано пропозицію" },
+      { code: "interested", name: "Зацікавлений" },
+      { code: "won", name: "Успішно", kind: "won" },
+      { code: "lost", name: "Відмова", kind: "lost" },
+    ],
+  },
+  {
+    code: "individual", name: "Індивідуальні тури", stages: [
+      { code: "new_inquiry", name: "Нове звернення" },
+      { code: "in_work", name: "В роботі" },
+      { code: "proposal", name: "Пропозиція" },
+      { code: "won", name: "Успішно", kind: "won" },
+      { code: "lost", name: "Відмова", kind: "lost" },
+    ],
+  },
+  {
+    code: "b2b", name: "B2B-партнери", stages: [
+      { code: "new_inquiry", name: "Нове звернення" },
+      { code: "negotiation", name: "Переговори" },
+      { code: "agreement", name: "Домовленість" },
+      { code: "won", name: "Успішно", kind: "won" },
+      { code: "lost", name: "Відмова", kind: "lost" },
+    ],
+  },
+];
+
+export const TAG_DEFS = [
+  { code: "cold", name: "Холодна реклама", group: "Джерело", color: "#60A5FA" },
+  { code: "retarget", name: "Ретаргет", group: "Джерело", color: "#A78BFA" },
+  { code: "lookalike", name: "Схожа аудиторія", group: "Джерело", color: "#818CF8" },
+  { code: "subscription", name: "Підписка", group: "Джерело", color: "#9CA3AF" },
+  { code: "organic", name: "Органіка", group: "Джерело", color: "#34D399" },
+  { code: "site", name: "Сайт", group: "Джерело", color: "#FBBF24" },
+  { code: "repeat", name: "Повторне звернення", group: "Клієнт", color: "#F472B6" },
+  { code: "family", name: "Сімʼя", group: "Клієнт", color: "#FB7185" },
+  { code: "vip", name: "VIP", group: "Клієнт", color: "#F59E0B" },
+];
+
+export async function seedReference(ex: Executor) {
+  for (const r of DEFAULT_ROLES) {
+    await ex.insert(schema.roles).values({ code: r.code, name: r.name, permissions: r.permissions, isSystem: true }).onConflictDoNothing();
+  }
+  for (const [i, p] of PIPELINE_DEFS.entries()) {
+    await ex.insert(schema.pipelines).values({ code: p.code, name: p.name, sort: i }).onConflictDoNothing();
+    const pid = (await ex.query.pipelines.findFirst({ where: eq(schema.pipelines.code, p.code) }))!.id;
+    for (const [j, s] of p.stages.entries()) {
+      await ex.insert(schema.stages).values({ pipelineId: pid, code: s.code, name: s.name, sort: j * 10, kind: s.kind ?? "open", color: s.color ?? null }).onConflictDoNothing();
+    }
+  }
+  for (const t of TAG_DEFS) await ex.insert(schema.tags).values({ ...t, isSystem: true }).onConflictDoNothing();
+  for (const d of DIRECTIONS) await ex.insert(schema.directions).values(d).onConflictDoNothing();
+  const dirs = await ex.select().from(schema.directions);
+  for (const d of DEPARTURES) {
+    const code = directionCodeByName(d.direction);
+    const directionId = dirs.find((x) => x.code === code)?.id ?? null;
+    const values = {
+      code: d.code, directionId, title: `${d.direction} ${d.start} - ${d.end}`, startDate: d.start, endDate: d.end,
+      seatLimit: d.seats, priceEur: d.price, advanceEur: d.advance, fullPaymentDaysBefore: d.fullDays, status: d.status,
+    };
+    await ex.insert(schema.departures).values(values).onConflictDoUpdate({ target: schema.departures.code, set: { ...values } });
+  }
+  clearRefCache();
+  clearDirectionCache();
+}

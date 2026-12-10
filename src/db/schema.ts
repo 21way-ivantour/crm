@@ -1,0 +1,474 @@
+/**
+ * Схема бази даних CRM (етап 1: CRM без ERP-частини броней і платежів).
+ * Усі суми - в EUR. Усі дати - timestamptz (UTC), показ у часовому поясі користувача.
+ */
+import {
+  pgTable, uuid, text, timestamp, boolean, integer, jsonb, numeric, date,
+  bigserial, primaryKey, index, uniqueIndex, pgEnum,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+
+// ---------- Довідники значень ----------
+export const platformEnum = pgEnum("platform", [
+  "instagram", "messenger", "whatsapp", "telegram", "email", "site", "lead_form", "phone", "manual",
+]);
+export const providerEnum = pgEnum("provider", [
+  "zernio", "unipile", "chatplace", "tilda", "meta_leads", "gmail", "ringostat", "kommo_import", "manual",
+]);
+export const directionEnum = pgEnum("msg_direction", ["in", "out"]);
+export const senderTypeEnum = pgEnum("sender_type", ["client", "user", "native_app", "automation", "system"]);
+export const stageKindEnum = pgEnum("stage_kind", ["open", "won", "lost"]);
+export const dealStatusEnum = pgEnum("deal_status", ["open", "won", "lost"]);
+export const inquiryTypeEnum = pgEnum("inquiry_type", [
+  "ad_cold", "ad_retarget", "ad_lookalike", "ad_other", "subscription", "organic",
+  "repeat", "site", "lead_form", "call", "referral", "b2b",
+]);
+export const taskStatusEnum = pgEnum("task_status", ["open", "done", "cancelled"]);
+export const eventStatusEnum = pgEnum("event_status", ["pending", "done", "error", "ignored"]);
+
+// ---------- Користувачі, ролі, сесії ----------
+export const roles = pgTable("roles", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  /** Набір прав ролі, див. src/lib/permissions.ts */
+  permissions: jsonb("permissions").notNull(),
+  isSystem: boolean("is_system").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const users = pgTable("users", {
+  id: id(),
+  login: text("login").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  fullName: text("full_name").notNull(),
+  phone: text("phone"),
+  telegram: text("telegram"),
+  roleId: uuid("role_id").notNull().references(() => roles.id),
+  /** Індивідуальні права поверх ролі (тільки змінені ключі) */
+  permissionsOverride: jsonb("permissions_override"),
+  isActive: boolean("is_active").notNull().default(true),
+  mustChangePassword: boolean("must_change_password").notNull().default(true),
+  failedAttempts: integer("failed_attempts").notNull().default(0),
+  lockedUntil: ts("locked_until"),
+  lastLoginAt: ts("last_login_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const sessions = pgTable("sessions", {
+  /** sha256 від токена; сам токен лише в cookie користувача */
+  tokenHash: text("token_hash").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+  expiresAt: ts("expires_at").notNull(),
+  lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+}, (t) => [index("sessions_user_idx").on(t.userId)]);
+
+// ---------- Канали (наші акаунти) ----------
+export const channelAccounts = pgTable("channel_accounts", {
+  id: id(),
+  provider: providerEnum("provider").notNull(),
+  platform: platformEnum("platform").notNull(),
+  /** ID акаунта в посередника (Zernio accountId, Unipile account_id тощо) */
+  externalId: text("external_id").notNull(),
+  name: text("name").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  lastEventAt: ts("last_event_at"),
+  settings: jsonb("settings").notNull().default({}),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("channel_accounts_ext_uq").on(t.provider, t.externalId)]);
+
+// ---------- Клієнти ----------
+export const clients = pgTable("clients", {
+  id: id(),
+  displayName: text("display_name").notNull(),
+  firstName: text("first_name"),
+  lastName: text("last_name"),
+  birthDate: date("birth_date"),
+  primaryPhone: text("primary_phone"),
+  primaryEmail: text("primary_email"),
+  notes: text("notes"),
+  responsibleUserId: uuid("responsible_user_id").references(() => users.id),
+  /** Якщо клієнта об'єднано з іншим - посилання на головну картку */
+  mergedIntoId: uuid("merged_into_id"),
+  customFields: jsonb("custom_fields").notNull().default({}),
+  firstTouchAt: ts("first_touch_at"),
+  lastActivityAt: ts("last_activity_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  index("clients_last_activity_idx").on(t.lastActivityAt),
+  index("clients_phone_idx").on(t.primaryPhone),
+  index("clients_name_trgm_idx").using("gin", sql`${t.displayName} gin_trgm_ops`),
+]);
+
+/** Телефони та email клієнта (нормалізовані), для склейки */
+export const clientContacts = pgTable("client_contacts", {
+  id: id(),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  kind: text("kind").$type<"phone" | "email">().notNull(),
+  value: text("value").notNull(),
+  /** profile - з профілю месенджера/форми; text - знайдено в тексті переписки; manual - вніс менеджер */
+  origin: text("origin").$type<"profile" | "text" | "manual" | "import">().notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("client_contacts_uq").on(t.clientId, t.kind, t.value),
+  index("client_contacts_value_idx").on(t.kind, t.value),
+]);
+
+/** Акаунт людини в конкретному нашому каналі (IGSID, PSID, Telegram user id, номер WhatsApp) */
+export const channelIdentities = pgTable("channel_identities", {
+  id: id(),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  channelAccountId: uuid("channel_account_id").notNull().references(() => channelAccounts.id),
+  externalUserId: text("external_user_id").notNull(),
+  /** true, якщо externalUserId тимчасовий (наприклад, з ChatPlace до першого повідомлення) */
+  isProvisional: boolean("is_provisional").notNull().default(false),
+  username: text("username"),
+  displayName: text("display_name"),
+  phone: text("phone"),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("identities_uq").on(t.channelAccountId, t.externalUserId),
+  index("identities_client_idx").on(t.clientId),
+  index("identities_username_idx").on(t.channelAccountId, t.username),
+]);
+
+export const clientMerges = pgTable("client_merges", {
+  id: id(),
+  primaryClientId: uuid("primary_client_id").notNull().references(() => clients.id),
+  mergedClientId: uuid("merged_client_id").notNull().references(() => clients.id),
+  reason: text("reason").notNull(),
+  byUserId: uuid("by_user_id").references(() => users.id),
+  /** Що саме перенесено - для скасування */
+  snapshot: jsonb("snapshot").notNull(),
+  createdAt: createdAt(),
+  undoneAt: ts("undone_at"),
+});
+
+export const duplicateSuggestions = pgTable("duplicate_suggestions", {
+  id: id(),
+  clientA: uuid("client_a").notNull().references(() => clients.id),
+  clientB: uuid("client_b").notNull().references(() => clients.id),
+  reason: text("reason").notNull(),
+  status: text("status").$type<"open" | "merged" | "dismissed">().notNull().default("open"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("dup_pair_uq").on(t.clientA, t.clientB)]);
+
+// ---------- Діалоги та повідомлення ----------
+export const conversations = pgTable("conversations", {
+  id: id(),
+  channelAccountId: uuid("channel_account_id").notNull().references(() => channelAccounts.id),
+  externalId: text("external_id").notNull(),
+  kind: text("kind").$type<"direct" | "group">().notNull(),
+  identityId: uuid("identity_id").references(() => channelIdentities.id),
+  /** null для груп і непривʼязаних діалогів */
+  clientId: uuid("client_id").references(() => clients.id),
+  title: text("title"),
+  assignedUserId: uuid("assigned_user_id").references(() => users.id),
+  lastMessageAt: ts("last_message_at"),
+  lastInboundAt: ts("last_inbound_at"),
+  lastOutboundAt: ts("last_outbound_at"),
+  unreadCount: integer("unread_count").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("conversations_ext_uq").on(t.channelAccountId, t.externalId),
+  index("conversations_client_idx").on(t.clientId),
+  index("conversations_last_msg_idx").on(t.lastMessageAt),
+]);
+
+export const messages = pgTable("messages", {
+  id: id(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id),
+  clientId: uuid("client_id").references(() => clients.id),
+  externalId: text("external_id").notNull(),
+  direction: directionEnum("direction").notNull(),
+  senderType: senderTypeEnum("sender_type").notNull(),
+  senderUserId: uuid("sender_user_id").references(() => users.id),
+  /** Для груп: хто написав (ім'я/ID учасника) */
+  senderExternalId: text("sender_external_id"),
+  senderName: text("sender_name"),
+  text: text("text"),
+  sentAt: ts("sent_at").notNull(),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+  source: providerEnum("source").notNull(),
+  replyToExternalId: text("reply_to_external_id"),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("messages_ext_uq").on(t.conversationId, t.externalId),
+  index("messages_conv_time_idx").on(t.conversationId, t.sentAt),
+  index("messages_client_time_idx").on(t.clientId, t.sentAt),
+]);
+
+export const attachments = pgTable("attachments", {
+  id: id(),
+  messageId: uuid("message_id").references(() => messages.id),
+  clientId: uuid("client_id").references(() => clients.id),
+  kind: text("kind").$type<"image" | "video" | "audio" | "file" | "sticker" | "other">().notNull(),
+  originalUrl: text("original_url"),
+  storageKey: text("storage_key"),
+  mime: text("mime"),
+  sizeBytes: integer("size_bytes"),
+  fileName: text("file_name"),
+  status: text("status").$type<"pending" | "stored" | "failed">().notNull().default("pending"),
+  /** Тип документа клієнта: passport, visa, insurance, ticket, contract, payment_proof ... */
+  docType: text("doc_type"),
+  isSensitive: boolean("is_sensitive").notNull().default(false),
+  validUntil: date("valid_until"),
+  downloadAttempts: integer("download_attempts").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [index("attachments_status_idx").on(t.status), index("attachments_client_idx").on(t.clientId)]);
+
+/** Черга вихідних повідомлень із CRM (захист від подвійного натискання - idempotency_key) */
+export const outboundMessages = pgTable("outbound_messages", {
+  id: id(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id),
+  userId: uuid("user_id").references(() => users.id),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  text: text("text"),
+  attachments: jsonb("attachments").notNull().default([]),
+  status: text("status").$type<"queued" | "sent" | "failed">().notNull().default("queued"),
+  externalId: text("external_id"),
+  error: text("error"),
+  createdAt: createdAt(),
+  sentAt: ts("sent_at"),
+});
+
+/** Усі вхідні події від посередників - зберігаються «як є» до обробки */
+export const inboundEvents = pgTable("inbound_events", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  provider: providerEnum("provider").notNull(),
+  eventType: text("event_type").notNull(),
+  externalEventId: text("external_event_id").notNull(),
+  payload: jsonb("payload").notNull(),
+  status: eventStatusEnum("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  error: text("error"),
+  receivedAt: createdAt(),
+  processedAt: ts("processed_at"),
+}, (t) => [
+  uniqueIndex("inbound_events_uq").on(t.provider, t.externalEventId),
+  index("inbound_events_status_idx").on(t.status),
+]);
+
+// ---------- Воронки та угоди ----------
+export const pipelines = pgTable("pipelines", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  sort: integer("sort").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true),
+});
+
+export const stages = pgTable("stages", {
+  id: id(),
+  pipelineId: uuid("pipeline_id").notNull().references(() => pipelines.id),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  sort: integer("sort").notNull(),
+  kind: stageKindEnum("kind").notNull().default("open"),
+  color: text("color"),
+}, (t) => [uniqueIndex("stages_code_uq").on(t.pipelineId, t.code)]);
+
+export const directions = pgTable("directions", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  /** Варіанти написання в назвах реклами: «Мадейра», «Madeira» */
+  aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
+  isActive: boolean("is_active").notNull().default(true),
+});
+
+/** Виїзди - довідник для етапу 1 (ліміт місць і брони - у ERP-етапі) */
+export const departures = pgTable("departures", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  directionId: uuid("direction_id").references(() => directions.id),
+  title: text("title").notNull(),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
+  seatLimit: integer("seat_limit"),
+  priceEur: numeric("price_eur", { precision: 12, scale: 2 }),
+  advanceEur: numeric("advance_eur", { precision: 12, scale: 2 }),
+  fullPaymentDaysBefore: integer("full_payment_days_before"),
+  status: text("status"),
+  createdAt: createdAt(),
+});
+
+export const deals = pgTable("deals", {
+  id: id(),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  pipelineId: uuid("pipeline_id").notNull().references(() => pipelines.id),
+  stageId: uuid("stage_id").notNull().references(() => stages.id),
+  status: dealStatusEnum("status").notNull().default("open"),
+  title: text("title").notNull(),
+  responsibleUserId: uuid("responsible_user_id").references(() => users.id),
+  amountEur: numeric("amount_eur", { precision: 12, scale: 2 }),
+  directionId: uuid("direction_id").references(() => directions.id),
+  departureId: uuid("departure_id").references(() => departures.id),
+  inquiryType: inquiryTypeEnum("inquiry_type"),
+  isRepeat: boolean("is_repeat").notNull().default(false),
+  firstTouchpointId: uuid("first_touchpoint_id"),
+  lastTouchpointId: uuid("last_touchpoint_id"),
+  lastActivityAt: ts("last_activity_at").notNull().defaultNow(),
+  unreadCount: integer("unread_count").notNull().default(0),
+  firstResponseAt: ts("first_response_at"),
+  stageChangedAt: ts("stage_changed_at").notNull().defaultNow(),
+  closedAt: ts("closed_at"),
+  lostReason: text("lost_reason"),
+  customFields: jsonb("custom_fields").notNull().default({}),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  index("deals_client_idx").on(t.clientId),
+  index("deals_board_idx").on(t.pipelineId, t.stageId, t.lastActivityAt),
+  // Одна відкрита угода на клієнта в межах воронки
+  uniqueIndex("deals_one_open_uq").on(t.clientId, t.pipelineId).where(sql`status = 'open' and deleted_at is null`),
+]);
+
+export const dealStageHistory = pgTable("deal_stage_history", {
+  id: id(),
+  dealId: uuid("deal_id").notNull().references(() => deals.id),
+  fromStageId: uuid("from_stage_id").references(() => stages.id),
+  toStageId: uuid("to_stage_id").notNull().references(() => stages.id),
+  byUserId: uuid("by_user_id").references(() => users.id),
+  reason: text("reason").notNull(),
+  at: createdAt(),
+}, (t) => [index("deal_stage_history_deal_idx").on(t.dealId)]);
+
+// ---------- Джерела звернень (дотики) ----------
+export const touchpoints = pgTable("touchpoints", {
+  id: id(),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  dealId: uuid("deal_id").references(() => deals.id),
+  occurredAt: ts("occurred_at").notNull(),
+  channelAccountId: uuid("channel_account_id").references(() => channelAccounts.id),
+  inquiryType: inquiryTypeEnum("inquiry_type").notNull(),
+  audience: text("audience").$type<"cold" | "retarget" | "lookalike" | "other">(),
+  adId: text("ad_id"),
+  adTitle: text("ad_title"),
+  adSource: text("ad_source"),
+  ref: text("ref"),
+  ctwaClid: text("ctwa_clid"),
+  campaignId: text("campaign_id"),
+  campaignName: text("campaign_name"),
+  adsetId: text("adset_id"),
+  adsetName: text("adset_name"),
+  geo: text("geo"),
+  directionId: uuid("direction_id").references(() => directions.id),
+  utmSource: text("utm_source"),
+  utmMedium: text("utm_medium"),
+  utmCampaign: text("utm_campaign"),
+  utmContent: text("utm_content"),
+  utmTerm: text("utm_term"),
+  raw: jsonb("raw"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("touchpoints_client_idx").on(t.clientId, t.occurredAt),
+  index("touchpoints_ad_idx").on(t.adId),
+  index("touchpoints_type_idx").on(t.inquiryType, t.occurredAt),
+]);
+
+/** Довідник реклами: ID оголошення → кампанія, група, аудиторія, гео (з Zernio/Meta або вручну) */
+export const adCatalog = pgTable("ad_catalog", {
+  adId: text("ad_id").primaryKey(),
+  adName: text("ad_name"),
+  adsetId: text("adset_id"),
+  adsetName: text("adset_name"),
+  campaignId: text("campaign_id"),
+  campaignName: text("campaign_name"),
+  audience: text("audience").$type<"cold" | "retarget" | "lookalike" | "other">(),
+  geo: text("geo"),
+  directionId: uuid("direction_id").references(() => directions.id),
+  updatedAt: updatedAt(),
+});
+
+// ---------- Мітки ----------
+export const tags = pgTable("tags", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  color: text("color"),
+  group: text("group"),
+  isSystem: boolean("is_system").notNull().default(false),
+});
+
+export const clientTags = pgTable("client_tags", {
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  tagId: uuid("tag_id").notNull().references(() => tags.id),
+  addedByUserId: uuid("added_by_user_id").references(() => users.id),
+  addedAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.clientId, t.tagId] })]);
+
+export const dealTags = pgTable("deal_tags", {
+  dealId: uuid("deal_id").notNull().references(() => deals.id),
+  tagId: uuid("tag_id").notNull().references(() => tags.id),
+  addedByUserId: uuid("added_by_user_id").references(() => users.id),
+  addedAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.dealId, t.tagId] })]);
+
+// ---------- Задачі ----------
+export const tasks = pgTable("tasks", {
+  id: id(),
+  title: text("title").notNull(),
+  description: text("description"),
+  dueAt: ts("due_at"),
+  assigneeUserId: uuid("assignee_user_id").references(() => users.id),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  clientId: uuid("client_id").references(() => clients.id),
+  dealId: uuid("deal_id").references(() => deals.id),
+  status: taskStatusEnum("status").notNull().default("open"),
+  kind: text("kind").notNull().default("manual"),
+  /** Ключ для автоматичних задач, щоб не створювати дублікат */
+  autoKey: text("auto_key").unique(),
+  completedAt: ts("completed_at"),
+  createdAt: createdAt(),
+}, (t) => [index("tasks_assignee_idx").on(t.assigneeUserId, t.status, t.dueAt)]);
+
+// ---------- Збережені фільтри ----------
+export const savedViews = pgTable("saved_views", {
+  id: id(),
+  ownerUserId: uuid("owner_user_id").references(() => users.id),
+  /** Якщо задано - вид спільний для ролі */
+  roleId: uuid("role_id").references(() => roles.id),
+  entity: text("entity").notNull(),
+  name: text("name").notNull(),
+  filters: jsonb("filters").notNull().default({}),
+  sort: jsonb("sort").notNull().default({}),
+  createdAt: createdAt(),
+});
+
+// ---------- Журнал та історія змін ----------
+export const auditLog = pgTable("audit_log", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  at: createdAt(),
+  userId: uuid("user_id"),
+  action: text("action").notNull(),
+  entity: text("entity"),
+  entityId: text("entity_id"),
+  ip: text("ip"),
+  details: jsonb("details"),
+}, (t) => [index("audit_entity_idx").on(t.entity, t.entityId), index("audit_user_idx").on(t.userId, t.at)]);
+
+export const fieldHistory = pgTable("field_history", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  entity: text("entity").notNull(),
+  entityId: uuid("entity_id").notNull(),
+  field: text("field").notNull(),
+  oldValue: jsonb("old_value"),
+  newValue: jsonb("new_value"),
+  userId: uuid("user_id"),
+  at: createdAt(),
+}, (t) => [index("field_history_entity_idx").on(t.entity, t.entityId, t.at)]);

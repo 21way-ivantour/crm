@@ -1,0 +1,81 @@
+/** Задачі менеджерів: ручні та автоматичні (з ключем, щоб не дублювались) */
+import { and, eq, isNull, lt, sql, type SQL } from "drizzle-orm";
+import { schema, type Executor } from "../db/client";
+import { notFound } from "../lib/errors";
+import { audit, recordFieldChanges, type Actor } from "./audit";
+
+export async function createTask(ex: Executor, actor: Actor, t: {
+  title: string; description?: string | null; dueAt?: Date | null; assigneeUserId?: string | null;
+  clientId?: string | null; dealId?: string | null; kind?: string; autoKey?: string | null;
+}) {
+  const ins = await ex.insert(schema.tasks).values({
+    title: t.title, description: t.description ?? null, dueAt: t.dueAt ?? null, assigneeUserId: t.assigneeUserId ?? actor.userId,
+    createdByUserId: actor.userId, clientId: t.clientId ?? null, dealId: t.dealId ?? null, kind: t.kind ?? "manual", autoKey: t.autoKey ?? null,
+  }).onConflictDoNothing().returning();
+  if (ins[0]) await audit(ex, actor, "task.create", "task", ins[0].id);
+  return ins[0] ?? null;
+}
+
+export async function updateTask(ex: Executor, actor: Actor, id: string, patch: { title?: string; description?: string | null; dueAt?: Date | null; assigneeUserId?: string | null; status?: "open" | "done" | "cancelled" }) {
+  const t = await ex.query.tasks.findFirst({ where: eq(schema.tasks.id, id) });
+  if (!t) throw notFound("Задачу");
+  const set: Record<string, unknown> = { ...patch };
+  if (patch.status === "done" && t.status !== "done") set.completedAt = new Date();
+  if (patch.status === "open") set.completedAt = null;
+  const [u] = await ex.update(schema.tasks).set(set).where(eq(schema.tasks.id, id)).returning();
+  await recordFieldChanges(ex, actor, "task", id, t as Record<string, unknown>, patch as Record<string, unknown>);
+  return u!;
+}
+
+export async function listTasks(ex: Executor, f: { assigneeUserId?: string; status?: "open" | "done" | "cancelled"; overdue?: boolean; clientId?: string; dealId?: string; limit?: number }) {
+  const conds: (SQL | undefined)[] = [];
+  if (f.assigneeUserId) conds.push(eq(schema.tasks.assigneeUserId, f.assigneeUserId));
+  if (f.status) conds.push(eq(schema.tasks.status, f.status));
+  if (f.overdue) conds.push(and(eq(schema.tasks.status, "open"), lt(schema.tasks.dueAt, new Date())));
+  if (f.clientId) conds.push(eq(schema.tasks.clientId, f.clientId));
+  if (f.dealId) conds.push(eq(schema.tasks.dealId, f.dealId));
+  return ex.select().from(schema.tasks).where(and(...conds)).orderBy(sql`${schema.tasks.dueAt} asc nulls last`).limit(Math.min(f.limit ?? 200, 500));
+}
+
+/**
+ * Автоматичні задачі (запускає фоновий обробник):
+ * - клієнт написав і чекає відповіді довше N хвилин → «Відповісти клієнту» відповідальному;
+ * - день народження клієнта сьогодні → «Привітати з днем народження».
+ */
+export async function generateAutoTasks(ex: Executor, now = new Date(), waitMinutes = 30) {
+  let created = 0;
+  const waiting = await ex.select({ c: schema.conversations, responsible: schema.clients.responsibleUserId })
+    .from(schema.conversations)
+    .innerJoin(schema.clients, eq(schema.clients.id, schema.conversations.clientId))
+    .where(and(
+      eq(schema.conversations.kind, "direct"),
+      sql`${schema.conversations.lastInboundAt} < ${new Date(now.getTime() - waitMinutes * 60_000).toISOString()}::timestamptz`,
+      sql`${schema.conversations.lastInboundAt} > ${new Date(now.getTime() - 7 * 86400_000).toISOString()}::timestamptz`,
+      sql`(${schema.conversations.lastOutboundAt} is null or ${schema.conversations.lastOutboundAt} < ${schema.conversations.lastInboundAt})`,
+    )).limit(500);
+  for (const w of waiting) {
+    const t = await createTask(ex, { userId: null }, {
+      title: "Відповісти клієнту", kind: "reply", clientId: w.c.clientId, assigneeUserId: w.c.assignedUserId ?? w.responsible,
+      dueAt: now, autoKey: `reply:${w.c.id}:${w.c.lastInboundAt!.toISOString()}`,
+    });
+    if (t) created++;
+  }
+  const md = `${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}`;
+  const bdays = await ex.select().from(schema.clients)
+    .where(and(isNull(schema.clients.deletedAt), sql`to_char(${schema.clients.birthDate}, 'MM-DD') = ${md}`)).limit(500);
+  for (const c of bdays) {
+    const t = await createTask(ex, { userId: null }, {
+      title: `Привітати з днем народження: ${c.displayName}`, kind: "birthday", clientId: c.id, assigneeUserId: c.responsibleUserId,
+      dueAt: now, autoKey: `bday:${c.id}:${now.getUTCFullYear()}`,
+    });
+    if (t) created++;
+  }
+  // Відповідь уже дано - автоматичну задачу «Відповісти» закриваємо
+  await ex.execute(sql`
+    update tasks t set status = 'done', completed_at = now()
+    from conversations c
+    where t.kind = 'reply' and t.status = 'open' and t.auto_key like 'reply:' || c.id || ':%'
+      and c.last_outbound_at is not null and c.last_outbound_at >= c.last_inbound_at`);
+  return created;
+}
+

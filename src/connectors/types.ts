@@ -1,0 +1,57 @@
+/** Єдиний внутрішній формат подій від усіх посередників (Zernio, Unipile, ChatPlace, Tilda). */
+import type { Referral } from "../domain/touchpoints";
+
+export type Platform = "instagram" | "messenger" | "whatsapp" | "telegram" | "email" | "site" | "lead_form" | "phone" | "manual";
+export type Provider = "zernio" | "unipile" | "chatplace" | "tilda" | "meta_leads" | "gmail" | "ringostat" | "kommo_import" | "manual";
+
+export type ContactInfo = {
+  externalUserId: string;
+  username?: string | null;
+  displayName?: string | null;
+  /** Телефон із профілю (WhatsApp-номер, форма) - надійний для склейки */
+  phone?: string | null;
+  email?: string | null;
+};
+
+export type AttachmentIn = { kind: "image" | "video" | "audio" | "file" | "sticker" | "other"; url?: string | null; mime?: string | null; fileName?: string | null; sizeBytes?: number | null };
+
+export type AccountRef = { provider: Provider; platform: Platform; accountExternalId: string; accountName?: string | null };
+
+export type MessageEvent = AccountRef & {
+  kind: "message";
+  conversationExternalId: string;
+  conversationKind: "direct" | "group";
+  groupTitle?: string | null;
+  /** Співрозмовник (для direct). Для group - автор повідомлення, якщо це клієнт. */
+  contact: ContactInfo | null;
+  message: {
+    externalId: string;
+    direction: "in" | "out";
+    /** user - з CRM; native_app - з телефону менеджера; automation - бот/автовідповідь */
+    senderType: "client" | "user" | "native_app" | "automation";
+    text: string | null;
+    sentAt: Date;
+    attachments: AttachmentIn[];
+    replyToExternalId?: string | null;
+    senderExternalId?: string | null;
+    senderName?: string | null;
+  };
+  referral?: Referral | null;
+};
+
+export type EditEvent = AccountRef & { kind: "message_edited"; conversationExternalId: string; externalId: string; text: string | null; at: Date };
+export type DeleteEvent = AccountRef & { kind: "message_deleted"; conversationExternalId: string; externalId: string; at: Date };
+/** Рекламний перехід без тексту (Zernio referral.received / conversation.started) */
+export type ReferralEvent = AccountRef & { kind: "referral"; conversationExternalId?: string | null; contact: ContactInfo; referral: Referral; at: Date };
+/** Підписка в ChatPlace */
+export type SubscriptionEvent = AccountRef & { kind: "subscription"; contact: ContactInfo; at: Date; trigger?: string | null; referral?: Referral | null };
+/** Заявка з сайту або лід-форми */
+export type LeadEvent = AccountRef & {
+  kind: "lead"; externalId: string; contact: ContactInfo & { name?: string | null }; at: Date;
+  formName?: string | null; fields: Record<string, string>; referral?: Referral | null; directionHint?: string | null;
+};
+export type IgnoredEvent = { kind: "ignored"; reason: string };
+
+export type NormalizedEvent = MessageEvent | EditEvent | DeleteEvent | ReferralEvent | SubscriptionEvent | LeadEvent | IgnoredEvent;
+
+export type ParsedWebhook = { externalEventId: string; eventType: string; events: NormalizedEvent[] };

@@ -1,0 +1,278 @@
+/**
+ * Клієнти: створення, контакти, склейка (обʼєднання) і її скасування, підказки дублів,
+ * редагування з перевіркою конфлікту (двоє менеджерів правлять одне поле одночасно).
+ */
+import { and, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { schema, type Executor } from "../db/client";
+import { AppError, ConflictError, notFound } from "../lib/errors";
+import { normalizeEmail, normalizePhone } from "../lib/contacts";
+import { audit, recordFieldChanges, type Actor } from "./audit";
+
+type ContactKind = "phone" | "email";
+type ContactOrigin = "profile" | "text" | "manual" | "import";
+
+/** Якщо картку обʼєднано - повертає головну */
+export async function resolveClientId(ex: Executor, clientId: string): Promise<string> {
+  let id = clientId;
+  for (let i = 0; i < 10; i++) {
+    const c = await ex.query.clients.findFirst({ where: eq(schema.clients.id, id), columns: { mergedIntoId: true } });
+    if (!c?.mergedIntoId) return id;
+    id = c.mergedIntoId;
+  }
+  return id;
+}
+
+export async function createClient(ex: Executor, actor: Actor, input: {
+  displayName: string; firstName?: string | null; lastName?: string | null;
+  phone?: string | null; email?: string | null; responsibleUserId?: string | null;
+  origin?: ContactOrigin; firstTouchAt?: Date;
+}) {
+  const phone = normalizePhone(input.phone);
+  const email = normalizeEmail(input.email);
+  const [c] = await ex.insert(schema.clients).values({
+    displayName: input.displayName.trim() || "Без імені",
+    firstName: input.firstName ?? null, lastName: input.lastName ?? null,
+    primaryPhone: phone, primaryEmail: email,
+    responsibleUserId: input.responsibleUserId ?? null,
+    firstTouchAt: input.firstTouchAt ?? new Date(), lastActivityAt: input.firstTouchAt ?? new Date(),
+  }).returning();
+  const origin = input.origin ?? "manual";
+  if (phone) await addContact(ex, c!.id, "phone", phone, origin);
+  if (email) await addContact(ex, c!.id, "email", email, origin);
+  await audit(ex, actor, "client.create", "client", c!.id);
+  return c!;
+}
+
+export async function addContact(ex: Executor, clientId: string, kind: ContactKind, value: string, origin: ContactOrigin) {
+  await ex.insert(schema.clientContacts).values({ clientId, kind, value, origin }).onConflictDoNothing();
+  if (origin !== "text") {
+    const col = kind === "phone" ? schema.clients.primaryPhone : schema.clients.primaryEmail;
+    await ex.update(schema.clients).set(kind === "phone" ? { primaryPhone: value } : { primaryEmail: value })
+      .where(and(eq(schema.clients.id, clientId), isNull(col)));
+  }
+}
+
+/** Знаходить живого клієнта за нормалізованим контактом. strongOnly - лише контакти з профілю/вручну/імпорту. */
+export async function findClientsByContact(ex: Executor, kind: ContactKind, value: string, strongOnly = false) {
+  const rows = await ex.select({ clientId: schema.clientContacts.clientId, origin: schema.clientContacts.origin })
+    .from(schema.clientContacts)
+    .innerJoin(schema.clients, eq(schema.clients.id, schema.clientContacts.clientId))
+    .where(and(
+      eq(schema.clientContacts.kind, kind), eq(schema.clientContacts.value, value),
+      isNull(schema.clients.deletedAt),
+      strongOnly ? ne(schema.clientContacts.origin, "text") : undefined,
+    ));
+  return rows;
+}
+
+export async function suggestDuplicate(ex: Executor, a: string, b: string, reason: string) {
+  if (a === b) return;
+  const [x, y] = a < b ? [a, b] : [b, a];
+  await ex.insert(schema.duplicateSuggestions).values({ clientA: x, clientB: y, reason }).onConflictDoNothing();
+}
+
+/**
+ * Обʼєднує merged у primary. Переносить канали, контакти, діалоги, повідомлення, угоди, дотики, задачі, мітки.
+ * Якщо в обох є відкрита угода в одній воронці - лишається старша, молодша приховується (повертається при скасуванні).
+ */
+export async function mergeClients(ex: Executor, actor: Actor, primaryId: string, mergedId: string, reason: string) {
+  if (primaryId === mergedId) throw new AppError("merge_self", "Не можна обʼєднати клієнта з самим собою");
+  const [p, m] = await Promise.all([
+    ex.query.clients.findFirst({ where: eq(schema.clients.id, primaryId) }),
+    ex.query.clients.findFirst({ where: eq(schema.clients.id, mergedId) }),
+  ]);
+  if (!p || p.deletedAt) throw notFound("Клієнта");
+  if (!m || m.deletedAt) throw notFound("Клієнта для обʼєднання");
+
+  const ids = async <T extends { id: string }>(q: Promise<T[]>) => (await q).map((r) => r.id);
+  const identities = await ids(ex.select({ id: schema.channelIdentities.id }).from(schema.channelIdentities).where(eq(schema.channelIdentities.clientId, mergedId)));
+  const conversations = await ids(ex.select({ id: schema.conversations.id }).from(schema.conversations).where(eq(schema.conversations.clientId, mergedId)));
+  const touchpoints = await ids(ex.select({ id: schema.touchpoints.id }).from(schema.touchpoints).where(eq(schema.touchpoints.clientId, mergedId)));
+  const tasks = await ids(ex.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.clientId, mergedId)));
+  const attachments = await ids(ex.select({ id: schema.attachments.id }).from(schema.attachments).where(eq(schema.attachments.clientId, mergedId)));
+
+  // Контакти: переносимо ті, яких немає в головній картці
+  const pContacts = await ex.select().from(schema.clientContacts).where(eq(schema.clientContacts.clientId, primaryId));
+  const mContacts = await ex.select().from(schema.clientContacts).where(eq(schema.clientContacts.clientId, mergedId));
+  const movedContacts = mContacts.filter((mc) => !pContacts.some((pc) => pc.kind === mc.kind && pc.value === mc.value)).map((c) => c.id);
+
+  // Угоди
+  const mDeals = await ex.select().from(schema.deals).where(and(eq(schema.deals.clientId, mergedId), isNull(schema.deals.deletedAt)));
+  const pOpen = await ex.select().from(schema.deals).where(and(eq(schema.deals.clientId, primaryId), eq(schema.deals.status, "open"), isNull(schema.deals.deletedAt)));
+  const hiddenDeals: string[] = [];
+  const relinkedTouchpoints: { id: string; dealId: string }[] = [];
+  const movedDeals: string[] = [];
+  for (const d of mDeals) {
+    const clash = d.status === "open" ? pOpen.find((o) => o.pipelineId === d.pipelineId) : undefined;
+    if (!clash) { movedDeals.push(d.id); continue; }
+    // Лишаємо старшу угоду відкритою
+    const [keep, hide] = clash.createdAt <= d.createdAt ? [clash, d] : [d, clash];
+    hiddenDeals.push(hide.id);
+    if (keep.id === d.id) movedDeals.push(d.id);
+    await ex.update(schema.deals).set({
+      deletedAt: new Date(),
+      customFields: sql`${schema.deals.customFields} || ${JSON.stringify({ mergedIntoDealId: keep.id })}::jsonb`,
+    }).where(eq(schema.deals.id, hide.id));
+    const rel = await ex.update(schema.touchpoints).set({ dealId: keep.id }).where(eq(schema.touchpoints.dealId, hide.id)).returning({ id: schema.touchpoints.id });
+    relinkedTouchpoints.push(...rel.map((r) => ({ id: r.id, dealId: hide.id })));
+    await ex.update(schema.deals).set({ unreadCount: sql`${schema.deals.unreadCount} + ${hide.unreadCount}`, lastActivityAt: hide.lastActivityAt > keep.lastActivityAt ? hide.lastActivityAt : keep.lastActivityAt }).where(eq(schema.deals.id, keep.id));
+  }
+  // угоди, приховані з боку головного клієнта, не переносяться, тому з movedDeals виключаємо лише приховані merged
+  const movedDealsFinal = movedDeals.filter((id) => !hiddenDeals.includes(id));
+
+  const mTags = await ex.select().from(schema.clientTags).where(eq(schema.clientTags.clientId, mergedId));
+  const pTags = await ex.select().from(schema.clientTags).where(eq(schema.clientTags.clientId, primaryId));
+  const addedTags = mTags.filter((t) => !pTags.some((x) => x.tagId === t.tagId)).map((t) => t.tagId);
+
+  if (identities.length) await ex.update(schema.channelIdentities).set({ clientId: primaryId }).where(inArray(schema.channelIdentities.id, identities));
+  if (conversations.length) await ex.update(schema.conversations).set({ clientId: primaryId }).where(inArray(schema.conversations.id, conversations));
+  await ex.update(schema.messages).set({ clientId: primaryId }).where(eq(schema.messages.clientId, mergedId));
+  if (touchpoints.length) await ex.update(schema.touchpoints).set({ clientId: primaryId }).where(inArray(schema.touchpoints.id, touchpoints));
+  if (tasks.length) await ex.update(schema.tasks).set({ clientId: primaryId }).where(inArray(schema.tasks.id, tasks));
+  if (attachments.length) await ex.update(schema.attachments).set({ clientId: primaryId }).where(inArray(schema.attachments.id, attachments));
+  if (movedContacts.length) await ex.update(schema.clientContacts).set({ clientId: primaryId }).where(inArray(schema.clientContacts.id, movedContacts));
+  if (movedDealsFinal.length) await ex.update(schema.deals).set({ clientId: primaryId }).where(inArray(schema.deals.id, movedDealsFinal));
+  if (addedTags.length) await ex.insert(schema.clientTags).values(addedTags.map((tagId) => ({ clientId: primaryId, tagId }))).onConflictDoNothing();
+
+  // Порожні поля головної картки заповнюємо з обʼєднаної
+  const fill: Record<string, unknown> = {};
+  for (const k of ["firstName", "lastName", "birthDate", "primaryPhone", "primaryEmail", "responsibleUserId"] as const) {
+    if (p[k] == null && m[k] != null) fill[k] = m[k];
+  }
+  if (m.firstTouchAt && (!p.firstTouchAt || m.firstTouchAt < p.firstTouchAt)) fill.firstTouchAt = m.firstTouchAt;
+  if (m.lastActivityAt && (!p.lastActivityAt || m.lastActivityAt > p.lastActivityAt)) fill.lastActivityAt = m.lastActivityAt;
+  if (Object.keys(fill).length) await ex.update(schema.clients).set({ ...fill, updatedAt: new Date() }).where(eq(schema.clients.id, primaryId));
+  await ex.update(schema.clients).set({ mergedIntoId: primaryId, deletedAt: new Date() }).where(eq(schema.clients.id, mergedId));
+  await ex.update(schema.duplicateSuggestions).set({ status: "merged" })
+    .where(or(and(eq(schema.duplicateSuggestions.clientA, primaryId), eq(schema.duplicateSuggestions.clientB, mergedId)),
+      and(eq(schema.duplicateSuggestions.clientA, mergedId), eq(schema.duplicateSuggestions.clientB, primaryId))));
+
+  const snapshot = { identities, conversations, touchpoints, tasks, attachments, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, filled: Object.keys(fill), before: p };
+  const [rec] = await ex.insert(schema.clientMerges).values({ primaryClientId: primaryId, mergedClientId: mergedId, reason, byUserId: actor.userId, snapshot }).returning();
+  await audit(ex, actor, "client.merge", "client", primaryId, { mergedId, reason, mergeId: rec!.id });
+  return rec!;
+}
+
+type MergeSnapshot = {
+  identities: string[]; conversations: string[]; touchpoints: string[]; tasks: string[]; attachments: string[];
+  movedContacts: string[]; movedDeals: string[]; hiddenDeals: string[]; relinkedTouchpoints: { id: string; dealId: string }[]; addedTags: string[]; filled: string[];
+  before: Record<string, unknown>;
+};
+
+/** Скасування склейки: усе, що перенесли, повертається на другу картку */
+export async function undoMerge(ex: Executor, actor: Actor, mergeId: string) {
+  const rec = await ex.query.clientMerges.findFirst({ where: eq(schema.clientMerges.id, mergeId) });
+  if (!rec) throw notFound("Обʼєднання");
+  if (rec.undoneAt) throw new AppError("already_undone", "Це обʼєднання вже скасовано");
+  const s = rec.snapshot as MergeSnapshot;
+  const back = rec.mergedClientId;
+  if (s.identities.length) await ex.update(schema.channelIdentities).set({ clientId: back }).where(inArray(schema.channelIdentities.id, s.identities));
+  if (s.conversations.length) {
+    await ex.update(schema.conversations).set({ clientId: back }).where(inArray(schema.conversations.id, s.conversations));
+    await ex.update(schema.messages).set({ clientId: back }).where(inArray(schema.messages.conversationId, s.conversations));
+  }
+  if (s.touchpoints.length) await ex.update(schema.touchpoints).set({ clientId: back }).where(inArray(schema.touchpoints.id, s.touchpoints));
+  if (s.tasks.length) await ex.update(schema.tasks).set({ clientId: back }).where(inArray(schema.tasks.id, s.tasks));
+  if (s.attachments.length) await ex.update(schema.attachments).set({ clientId: back }).where(inArray(schema.attachments.id, s.attachments));
+  if (s.movedContacts.length) await ex.update(schema.clientContacts).set({ clientId: back }).where(inArray(schema.clientContacts.id, s.movedContacts));
+  if (s.movedDeals.length) await ex.update(schema.deals).set({ clientId: back }).where(inArray(schema.deals.id, s.movedDeals));
+  if (s.hiddenDeals.length) await ex.update(schema.deals).set({ deletedAt: null }).where(inArray(schema.deals.id, s.hiddenDeals));
+  for (const t of s.relinkedTouchpoints ?? []) await ex.update(schema.touchpoints).set({ dealId: t.dealId }).where(eq(schema.touchpoints.id, t.id));
+  if (s.addedTags.length) await ex.delete(schema.clientTags).where(and(eq(schema.clientTags.clientId, rec.primaryClientId), inArray(schema.clientTags.tagId, s.addedTags)));
+  if (s.filled.length) {
+    const restore: Record<string, unknown> = {};
+    for (const k of s.filled) {
+      const v = s.before[k];
+      restore[k] = (k === "firstTouchAt" || k === "lastActivityAt") && typeof v === "string" ? new Date(v) : v ?? null;
+    }
+    await ex.update(schema.clients).set(restore).where(eq(schema.clients.id, rec.primaryClientId));
+  }
+  await ex.update(schema.clients).set({ mergedIntoId: null, deletedAt: null }).where(eq(schema.clients.id, back));
+  await ex.update(schema.clientMerges).set({ undoneAt: new Date() }).where(eq(schema.clientMerges.id, mergeId));
+  await audit(ex, actor, "client.merge_undo", "client", rec.primaryClientId, { mergeId, restoredClientId: back });
+}
+
+const EDITABLE = ["displayName", "firstName", "lastName", "birthDate", "notes", "responsibleUserId", "customFields"] as const;
+type ClientPatch = Partial<Record<(typeof EDITABLE)[number], unknown>>;
+
+/**
+ * Редагування картки. expected - значення полів, які бачив менеджер до правки.
+ * Якщо хтось інший встиг змінити те саме поле - 409 з поточними значеннями, нічого не зберігається.
+ */
+export async function updateClient(ex: Executor, actor: Actor, clientId: string, patch: ClientPatch, expected?: ClientPatch) {
+  const c = await ex.query.clients.findFirst({ where: eq(schema.clients.id, clientId) });
+  if (!c || c.deletedAt) throw notFound("Клієнта");
+  const keys = Object.keys(patch).filter((k): k is (typeof EDITABLE)[number] => (EDITABLE as readonly string[]).includes(k));
+  if (expected) {
+    const conflicts = keys.filter((k) => k in expected && JSON.stringify(c[k] ?? null) !== JSON.stringify(expected[k] ?? null))
+      .map((k) => ({ field: k, current: c[k] ?? null, yours: patch[k] }));
+    if (conflicts.length) throw new ConflictError("Поки ви редагували, ці поля змінив інший користувач", { conflicts });
+  }
+  const set: Record<string, unknown> = {};
+  for (const k of keys) set[k] = patch[k];
+  if (!Object.keys(set).length) return c;
+  const [u] = await ex.update(schema.clients).set({ ...set, updatedAt: new Date() }).where(eq(schema.clients.id, clientId)).returning();
+  await recordFieldChanges(ex, actor, "client", clientId, c as Record<string, unknown>, set);
+  return u!;
+}
+
+/** Додати телефон/email вручну. Якщо він уже є в іншого клієнта - підказка дубля. */
+export async function addManualContact(ex: Executor, actor: Actor, clientId: string, kind: ContactKind, raw: string) {
+  const value = kind === "phone" ? normalizePhone(raw) : normalizeEmail(raw);
+  if (!value) throw new AppError("bad_contact", kind === "phone" ? "Невірний формат телефону" : "Невірний формат email");
+  const others = (await findClientsByContact(ex, kind, value)).filter((r) => r.clientId !== clientId);
+  await addContact(ex, clientId, kind, value, "manual");
+  for (const o of others) await suggestDuplicate(ex, clientId, o.clientId, `Однаковий ${kind === "phone" ? "телефон" : "email"}: ${value}`);
+  await audit(ex, actor, "client.contact_add", "client", clientId, { kind });
+  return { value, duplicates: others.map((o) => o.clientId) };
+}
+
+export async function getClientCard(ex: Executor, clientId: string) {
+  const id = await resolveClientId(ex, clientId);
+  const c = await ex.query.clients.findFirst({ where: eq(schema.clients.id, id) });
+  if (!c) throw notFound("Клієнта");
+  const [contacts, identities, deals, touchpoints, tags] = await Promise.all([
+    ex.select().from(schema.clientContacts).where(eq(schema.clientContacts.clientId, id)),
+    ex.select({ identity: schema.channelIdentities, account: schema.channelAccounts }).from(schema.channelIdentities)
+      .innerJoin(schema.channelAccounts, eq(schema.channelAccounts.id, schema.channelIdentities.channelAccountId))
+      .where(eq(schema.channelIdentities.clientId, id)),
+    ex.select().from(schema.deals).where(and(eq(schema.deals.clientId, id), isNull(schema.deals.deletedAt))).orderBy(desc(schema.deals.createdAt)),
+    ex.select().from(schema.touchpoints).where(eq(schema.touchpoints.clientId, id)).orderBy(desc(schema.touchpoints.occurredAt)),
+    ex.select({ code: schema.tags.code, name: schema.tags.name, color: schema.tags.color }).from(schema.clientTags)
+      .innerJoin(schema.tags, eq(schema.tags.id, schema.clientTags.tagId)).where(eq(schema.clientTags.clientId, id)),
+  ]);
+  return { client: c, contacts, identities, deals, touchpoints, tags };
+}
+
+export async function searchClients(ex: Executor, q: string, limit = 30, responsibleUserId?: string) {
+  const term = q.trim();
+  const phone = normalizePhone(term);
+  const conds = [isNull(schema.clients.deletedAt)];
+  if (responsibleUserId) conds.push(eq(schema.clients.responsibleUserId, responsibleUserId));
+  if (term) {
+    const like = `%${term}%`;
+    const byContact = ex.select({ id: schema.clientContacts.clientId }).from(schema.clientContacts)
+      .where(eq(schema.clientContacts.value, phone ?? term.toLowerCase()));
+    const byUsername = ex.select({ id: schema.channelIdentities.clientId }).from(schema.channelIdentities)
+      .where(ilike(schema.channelIdentities.username, term.replace(/^@/, "")));
+    conds.push(or(ilike(schema.clients.displayName, like), inArray(schema.clients.id, byContact), inArray(schema.clients.id, byUsername))!);
+  }
+  return ex.select().from(schema.clients).where(and(...conds)).orderBy(desc(schema.clients.lastActivityAt)).limit(limit);
+}
+
+export async function listDuplicateSuggestions(ex: Executor, limit = 100) {
+  return ex.select().from(schema.duplicateSuggestions).where(eq(schema.duplicateSuggestions.status, "open"))
+    .orderBy(desc(schema.duplicateSuggestions.createdAt)).limit(limit);
+}
+
+export async function dismissDuplicate(ex: Executor, actor: Actor, id: string) {
+  await ex.update(schema.duplicateSuggestions).set({ status: "dismissed" }).where(eq(schema.duplicateSuggestions.id, id));
+  await audit(ex, actor, "duplicate.dismiss", "duplicate", id);
+}
+
+export async function setClientTag(ex: Executor, actor: Actor, clientId: string, tagCode: string, on: boolean) {
+  const t = await ex.query.tags.findFirst({ where: eq(schema.tags.code, tagCode) });
+  if (!t) throw notFound("Мітку");
+  if (on) await ex.insert(schema.clientTags).values({ clientId, tagId: t.id, addedByUserId: actor.userId }).onConflictDoNothing();
+  else await ex.delete(schema.clientTags).where(and(eq(schema.clientTags.clientId, clientId), eq(schema.clientTags.tagId, t.id)));
+}

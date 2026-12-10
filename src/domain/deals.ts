@@ -1,0 +1,219 @@
+/**
+ * Угоди: створення, рух по етапах, автоматичні правила.
+ * - Нове звернення без відкритої угоди → угода «Нове звернення».
+ * - Повідомлення клієнта по відкритій угоді → угода піднімається (останнє повідомлення, лічильник непрочитаних),
+ *   «Не відповідає»/«Фоллоуап» → «В роботі», «Підписався» → «Нове звернення».
+ * - Перша відповідь менеджера на «Новому зверненні» → «В роботі» автоматично.
+ * Сімʼя = 1 угода, кілька броней (брони - етап ERP).
+ */
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { schema, type Executor } from "../db/client";
+import { AppError, ConflictError, notFound } from "../lib/errors";
+import { audit, recordFieldChanges, SYSTEM, type Actor } from "./audit";
+import { PIPELINES, REVIVE_STAGES, STAGE, pipelineId, stageId, tagId } from "./refs";
+import { tagForInquiry, type InquiryType } from "./touchpoints";
+import type { Permissions } from "../lib/permissions";
+
+export async function findOpenDeal(ex: Executor, clientId: string, pipelineCode: string = PIPELINES.main) {
+  const pid = await pipelineId(ex, pipelineCode);
+  return ex.query.deals.findFirst({
+    where: and(eq(schema.deals.clientId, clientId), eq(schema.deals.pipelineId, pid), eq(schema.deals.status, "open"), isNull(schema.deals.deletedAt)),
+  });
+}
+
+export async function hasEarlierDeals(ex: Executor, clientId: string) {
+  const r = await ex.select({ n: sql<number>`count(*)::int` }).from(schema.deals)
+    .where(and(eq(schema.deals.clientId, clientId), isNull(schema.deals.deletedAt)));
+  return (r[0]?.n ?? 0) > 0;
+}
+
+export async function createDeal(ex: Executor, actor: Actor, input: {
+  clientId: string; pipelineCode?: string; stageCode?: string; title?: string; responsibleUserId?: string | null;
+  inquiryType?: InquiryType | null; isRepeat?: boolean; directionId?: string | null; departureId?: string | null;
+  amountEur?: string | null; at?: Date; touchpointId?: string | null;
+}) {
+  const pipelineCode = input.pipelineCode ?? PIPELINES.main;
+  const pid = await pipelineId(ex, pipelineCode);
+  const sid = await stageId(ex, pipelineCode, input.stageCode ?? STAGE.newInquiry);
+  const client = await ex.query.clients.findFirst({ where: eq(schema.clients.id, input.clientId) });
+  if (!client) throw notFound("Клієнта");
+  let title = input.title;
+  if (!title) {
+    const dir = input.directionId ? await ex.query.directions.findFirst({ where: eq(schema.directions.id, input.directionId) }) : null;
+    title = `${client.displayName} · ${dir?.name ?? "Звернення"}`;
+  }
+  const at = input.at ?? new Date();
+  const inserted = await ex.insert(schema.deals).values({
+    clientId: input.clientId, pipelineId: pid, stageId: sid, title,
+    responsibleUserId: input.responsibleUserId ?? client.responsibleUserId ?? null,
+    inquiryType: input.inquiryType ?? null, isRepeat: input.isRepeat ?? false,
+    directionId: input.directionId ?? null, departureId: input.departureId ?? null, amountEur: input.amountEur ?? null,
+    firstTouchpointId: input.touchpointId ?? null, lastTouchpointId: input.touchpointId ?? null,
+    lastActivityAt: at, stageChangedAt: at, createdAt: at,
+  }).onConflictDoNothing().returning();
+  const d = inserted[0];
+  if (!d) {
+    // Паралельно вже створили відкриту угоду - повертаємо її
+    const existing = await findOpenDeal(ex, input.clientId, pipelineCode);
+    if (existing) return { deal: existing, created: false };
+    throw new AppError("deal_create_failed", "Не вдалося створити угоду");
+  }
+  await ex.insert(schema.dealStageHistory).values({ dealId: d.id, fromStageId: null, toStageId: sid, byUserId: actor.userId, reason: "created", at });
+  if (input.inquiryType) await tagDeal(ex, d.id, tagForInquiry(input.inquiryType));
+  if (input.isRepeat) await tagDeal(ex, d.id, "repeat");
+  await audit(ex, actor, "deal.create", "deal", d.id, { pipeline: pipelineCode, inquiryType: input.inquiryType });
+  return { deal: d, created: true };
+}
+
+export async function tagDeal(ex: Executor, dealId: string, code: string | null, userId: string | null = null) {
+  if (!code) return;
+  const tid = await tagId(ex, code);
+  if (tid) await ex.insert(schema.dealTags).values({ dealId, tagId: tid, addedByUserId: userId }).onConflictDoNothing();
+}
+
+async function stageById(ex: Executor, id: string) {
+  const s = await ex.query.stages.findFirst({ where: eq(schema.stages.id, id) });
+  if (!s) throw notFound("Етап");
+  return s;
+}
+
+/** Переміщення угоди на етап. expectedStageId - захист від одночасного переміщення двома людьми. */
+export async function moveDeal(ex: Executor, actor: Actor, dealId: string, toStageId: string, opts: {
+  reason?: string; expectedStageId?: string; lostReason?: string | null; at?: Date;
+} = {}) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || d.deletedAt) throw notFound("Угоду");
+  if (opts.expectedStageId && opts.expectedStageId !== d.stageId) {
+    throw new ConflictError("Угоду вже перемістив інший користувач", { currentStageId: d.stageId });
+  }
+  if (d.stageId === toStageId) return d;
+  const to = await stageById(ex, toStageId);
+  if (to.pipelineId !== d.pipelineId) throw new AppError("wrong_pipeline", "Етап належить іншій воронці");
+  if (to.kind === "lost" && !opts.lostReason && actor.userId) throw new AppError("lost_reason_required", "Вкажіть причину відмови");
+  const at = opts.at ?? new Date();
+  const status = to.kind === "won" ? "won" : to.kind === "lost" ? "lost" : "open";
+  if (status === "open" && d.status !== "open") {
+    const other = await findOpenDealById(ex, d.clientId, d.pipelineId);
+    if (other && other.id !== d.id) throw new AppError("open_deal_exists", "У клієнта вже є відкрита угода в цій воронці");
+  }
+  const [u] = await ex.update(schema.deals).set({
+    stageId: toStageId, status, stageChangedAt: at, updatedAt: at,
+    closedAt: status === "open" ? null : at, lostReason: status === "lost" ? opts.lostReason ?? null : null,
+  }).where(eq(schema.deals.id, dealId)).returning();
+  await ex.insert(schema.dealStageHistory).values({ dealId, fromStageId: d.stageId, toStageId, byUserId: actor.userId, reason: opts.reason ?? "manual", at });
+  await audit(ex, actor, "deal.stage", "deal", dealId, { from: d.stageId, to: toStageId, reason: opts.reason ?? "manual" });
+  return u!;
+}
+
+async function findOpenDealById(ex: Executor, clientId: string, pid: string) {
+  return ex.query.deals.findFirst({
+    where: and(eq(schema.deals.clientId, clientId), eq(schema.deals.pipelineId, pid), eq(schema.deals.status, "open"), isNull(schema.deals.deletedAt)),
+  });
+}
+
+/** Нове повідомлення клієнта по відкритій угоді */
+export async function bumpDealOnInbound(ex: Executor, dealId: string, at: Date) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d) return null;
+  await ex.update(schema.deals).set({
+    lastActivityAt: sql`greatest(${schema.deals.lastActivityAt}, ${at.toISOString()}::timestamptz)`,
+    unreadCount: sql`${schema.deals.unreadCount} + 1`, updatedAt: new Date(),
+  }).where(eq(schema.deals.id, dealId));
+  const st = await stageById(ex, d.stageId);
+  const pipe = await ex.query.pipelines.findFirst({ where: eq(schema.pipelines.id, d.pipelineId) });
+  if (pipe?.code !== PIPELINES.main) return d;
+  if (REVIVE_STAGES.includes(st.code)) {
+    return moveDeal(ex, SYSTEM, dealId, await stageId(ex, PIPELINES.main, STAGE.inWork), { reason: "client_replied", at });
+  }
+  if (st.code === STAGE.subscribed) {
+    return moveDeal(ex, SYSTEM, dealId, await stageId(ex, PIPELINES.main, STAGE.newInquiry), { reason: "client_wrote_after_subscription", at });
+  }
+  return d;
+}
+
+/** Відповідь менеджера (з CRM або з телефону) */
+export async function onManagerReply(ex: Executor, dealId: string, at: Date, userId: string | null) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || d.status !== "open") return d ?? null;
+  await ex.update(schema.deals).set({
+    unreadCount: 0, firstResponseAt: d.firstResponseAt ?? at,
+    lastActivityAt: sql`greatest(${schema.deals.lastActivityAt}, ${at.toISOString()}::timestamptz)`,
+    responsibleUserId: d.responsibleUserId ?? userId, updatedAt: new Date(),
+  }).where(eq(schema.deals.id, dealId));
+  const st = await stageById(ex, d.stageId);
+  if (st.code === STAGE.newInquiry || st.code === STAGE.subscribed) {
+    const pipe = await ex.query.pipelines.findFirst({ where: eq(schema.pipelines.id, d.pipelineId) });
+    if (pipe?.code === PIPELINES.main) {
+      return moveDeal(ex, { userId }, dealId, await stageId(ex, PIPELINES.main, STAGE.inWork), { reason: "manager_replied", at });
+    }
+  }
+  return d;
+}
+
+const DEAL_EDITABLE = ["title", "responsibleUserId", "amountEur", "directionId", "departureId", "inquiryType", "customFields"] as const;
+type DealPatch = Partial<Record<(typeof DEAL_EDITABLE)[number], unknown>>;
+
+export async function updateDeal(ex: Executor, actor: Actor, dealId: string, patch: DealPatch, expected?: DealPatch) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || d.deletedAt) throw notFound("Угоду");
+  const keys = Object.keys(patch).filter((k): k is (typeof DEAL_EDITABLE)[number] => (DEAL_EDITABLE as readonly string[]).includes(k));
+  if (expected) {
+    const conflicts = keys.filter((k) => k in expected && JSON.stringify(d[k] ?? null) !== JSON.stringify(expected[k] ?? null))
+      .map((k) => ({ field: k, current: d[k] ?? null, yours: patch[k] }));
+    if (conflicts.length) throw new ConflictError("Поки ви редагували, ці поля змінив інший користувач", { conflicts });
+  }
+  const set: Record<string, unknown> = {};
+  for (const k of keys) set[k] = patch[k];
+  if (!keys.length) return d;
+  const [u] = await ex.update(schema.deals).set({ ...set, updatedAt: new Date() }).where(eq(schema.deals.id, dealId)).returning();
+  await recordFieldChanges(ex, actor, "deal", dealId, d as Record<string, unknown>, set);
+  return u!;
+}
+
+export async function markDealRead(ex: Executor, dealId: string) {
+  await ex.update(schema.deals).set({ unreadCount: 0 }).where(eq(schema.deals.id, dealId));
+}
+
+/** Перелік угод для дошки/списку з урахуванням прав (усі / свої / свої воронки) */
+export async function listDeals(ex: Executor, user: { id: string; permissions: Permissions }, f: {
+  pipelineCode?: string; stageId?: string; responsibleUserId?: string; status?: "open" | "won" | "lost";
+  inquiryType?: InquiryType; unreadOnly?: boolean; limit?: number; offset?: number;
+} = {}) {
+  const conds: (SQL | undefined)[] = [isNull(schema.deals.deletedAt)];
+  if (f.pipelineCode) conds.push(eq(schema.deals.pipelineId, await pipelineId(ex, f.pipelineCode)));
+  if (f.stageId) conds.push(eq(schema.deals.stageId, f.stageId));
+  if (f.responsibleUserId) conds.push(eq(schema.deals.responsibleUserId, f.responsibleUserId));
+  if (f.status) conds.push(eq(schema.deals.status, f.status));
+  if (f.inquiryType) conds.push(eq(schema.deals.inquiryType, f.inquiryType));
+  if (f.unreadOnly) conds.push(sql`${schema.deals.unreadCount} > 0`);
+  conds.push(...(await scopeConds(ex, user)));
+  return ex.select({ deal: schema.deals, clientName: schema.clients.displayName })
+    .from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
+    .where(and(...conds)).orderBy(desc(schema.deals.lastActivityAt))
+    .limit(Math.min(f.limit ?? 100, 500)).offset(f.offset ?? 0);
+}
+
+export async function scopeConds(ex: Executor, user: { id: string; permissions: Permissions }): Promise<SQL[]> {
+  const p = user.permissions;
+  const out: SQL[] = [];
+  if (p.scope === "own") out.push(eq(schema.deals.responsibleUserId, user.id));
+  if (p.pipelines !== "*") {
+    const ids = (await ex.select({ id: schema.pipelines.id }).from(schema.pipelines).where(inArray(schema.pipelines.code, p.pipelines.length ? p.pipelines : ["__none__"]))).map((r) => r.id);
+    out.push(inArray(schema.deals.pipelineId, ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]));
+  }
+  return out;
+}
+
+export async function getPipelinesWithStages(ex: Executor) {
+  const ps = await ex.select().from(schema.pipelines).where(eq(schema.pipelines.isActive, true)).orderBy(asc(schema.pipelines.sort));
+  const ss = await ex.select().from(schema.stages).orderBy(asc(schema.stages.sort));
+  return ps.map((p) => ({ ...p, stages: ss.filter((s) => s.pipelineId === p.id) }));
+}
+
+export async function dealHistory(ex: Executor, dealId: string) {
+  const [stagesH, fields] = await Promise.all([
+    ex.select().from(schema.dealStageHistory).where(eq(schema.dealStageHistory.dealId, dealId)).orderBy(asc(schema.dealStageHistory.at)),
+    ex.select().from(schema.fieldHistory).where(and(eq(schema.fieldHistory.entity, "deal"), eq(schema.fieldHistory.entityId, dealId))).orderBy(asc(schema.fieldHistory.at)),
+  ]);
+  return { stages: stagesH, fields };
+}
