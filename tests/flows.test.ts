@@ -234,3 +234,23 @@ describe("демо-дані тестової копії", () => {
     expect((await getClientCard(db, d0.clientA)).merges).toHaveLength(0);
   });
 });
+
+describe("ключі інтеграцій", () => {
+  it("зберігаються зашифрованими, мають пріоритет над .env, секрети вебхуків створюються самі", async () => {
+    const st = await import("../src/lib/settings");
+    process.env.ZERNIO_API_KEY = "from-env";
+    st.clearSettingsCache();
+    expect(await st.getSecret("ZERNIO_API_KEY")).toBe("from-env");
+    await st.setSecret("ZERNIO_API_KEY", "from-db-1234", null);
+    expect(await st.getSecret("ZERNIO_API_KEY")).toBe("from-db-1234");
+    const [row] = await db.select().from(schema.integrationSettings).where(eq(schema.integrationSettings.key, "ZERNIO_API_KEY"));
+    expect(row!.valueEnc).not.toContain("from-db");
+    await st.setSecret("ZERNIO_API_KEY", null, null);
+    expect(await st.getSecret("ZERNIO_API_KEY")).toBe("from-env");
+    delete process.env.ZERNIO_API_KEY;
+    delete process.env.TILDA_WEBHOOK_SECRET;
+    st.clearSettingsCache();
+    await st.ensureWebhookSecrets(null);
+    expect((await st.getSecret("TILDA_WEBHOOK_SECRET"))!.length).toBeGreaterThan(20);
+  });
+});

@@ -6,7 +6,7 @@
 import type { NormalizedEvent, ParsedWebhook } from "./types";
 import { attachmentKind, checkSharedSecret, pick, str, toDate } from "./util";
 
-export const verifyUnipile = (headers: Headers, url: URL) => checkSharedSecret(process.env.UNIPILE_WEBHOOK_SECRET, headers, url);
+export const verifyUnipile = (headers: Headers, url: URL, secret: string | undefined = process.env.UNIPILE_WEBHOOK_SECRET) => checkSharedSecret(secret, headers, url);
 
 export function parseUnipile(body: any): ParsedWebhook {
   const eventType = String(pick(body, "event") ?? "unknown");

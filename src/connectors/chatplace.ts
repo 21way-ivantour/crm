@@ -8,7 +8,7 @@
 import type { ParsedWebhook } from "./types";
 import { checkSharedSecret, pick, sha, str, toDate } from "./util";
 
-export const verifyChatplace = (headers: Headers, url: URL) => checkSharedSecret(process.env.CHATPLACE_WEBHOOK_SECRET, headers, url);
+export const verifyChatplace = (headers: Headers, url: URL, secret: string | undefined = process.env.CHATPLACE_WEBHOOK_SECRET) => checkSharedSecret(secret, headers, url);
 
 export function parseChatplace(body: any): ParsedWebhook {
   const eventType = String(pick(body, "event") ?? "subscription");

@@ -1,0 +1,134 @@
+"use client";
+import { useState } from "react";
+import { api, ApiError } from "./api";
+import { Empty, PlatformPill, toast } from "./components";
+import { dateTime } from "./format";
+import { useData } from "./useData";
+
+type Key = { key: string; label: string; kind: "api" | "webhook"; source: "db" | "env" | null; preview: string | null };
+type Account = { id: string; provider: string; platform: string; externalId: string; name: string; isActive: boolean; lastEventAt: string | null };
+type Data = { keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[] };
+
+const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, referral.received, conversation.started";
+
+async function copy(text: string) {
+  try { await navigator.clipboard.writeText(text); toast("Скопійовано"); } catch { toast("Не вдалося скопіювати - виділіть і скопіюйте вручну", true); }
+}
+
+/** Інтеграції: ключі посередників вводяться тут, без терміналу. Адреси вебхуків - готові до копіювання. */
+export function IntegrationsScreen() {
+  const { data, error, reload } = useData<Data>("/api/admin/integrations");
+  if (error) return <div className="page"><Empty>{error}</Empty></div>;
+  if (!data) return <div className="page muted">Завантаження…</div>;
+  const k = (name: string) => data.keys.find((x) => x.key === name)!;
+  const igAccounts = data.accounts.filter((a) => a.platform === "instagram" && a.provider === "zernio");
+
+  return (
+    <div className="page" style={{ maxWidth: 980 }}>
+      <div className="page-head"><h1>Інтеграції</h1></div>
+      <p className="muted" style={{ marginBottom: 20 }}>Ключі зберігаються в базі зашифрованими і більше не показуються повністю. Секрети вебхуків створено автоматично.</p>
+
+      <div className="card">
+        <h3>Zernio · Instagram, Facebook, WhatsApp</h3>
+        <KeyRow k={k("ZERNIO_API_KEY")} onSaved={reload} placeholder="Ключ API з кабінету Zernio" />
+        <CopyRow label="Адреса вебхука" value={data.webhooks.zernio} />
+        <CopyRow label="Секрет вебхука" value={k("ZERNIO_WEBHOOK_SECRET").preview ?? ""} />
+        <CopyRow label="Події" value={ZERNIO_EVENTS} />
+        <Regenerate k={k("ZERNIO_WEBHOOK_SECRET")} onDone={reload} />
+      </div>
+
+      <div className="card">
+        <h3>Unipile · Telegram</h3>
+        <KeyRow k={k("UNIPILE_DSN")} onSaved={reload} placeholder="Наприклад api1.unipile.com:13111" />
+        <KeyRow k={k("UNIPILE_API_KEY")} onSaved={reload} placeholder="Токен доступу з кабінету Unipile" />
+        <CopyRow label="Адреса вебхука" value={data.webhooks.unipile} />
+        <Regenerate k={k("UNIPILE_WEBHOOK_SECRET")} onDone={reload} />
+      </div>
+
+      <div className="card">
+        <h3>ChatPlace · підписки</h3>
+        <CopyRow label="Адреса (POST)" value={data.webhooks.chatplace} />
+        {igAccounts.length === 0
+          ? <div className="small muted" style={{ marginTop: 8 }}>Тіло запиту зʼявиться тут після першого повідомлення з Instagram через Zernio.</div>
+          : igAccounts.map((a) => (
+            <CopyRow key={a.id} label={`Тіло для ${a.name}`} value={JSON.stringify({ event: "subscription", subscriber_id: "{{id}}", username: "{{username}}", name: "{{name}}", account: a.externalId, trigger: "ТУР" })} />
+          ))}
+        <Regenerate k={k("CHATPLACE_WEBHOOK_SECRET")} onDone={reload} />
+      </div>
+
+      <div className="card">
+        <h3>Сайт на Tilda · заявки</h3>
+        <CopyRow label="Адреса вебхука" value={data.webhooks.tilda} />
+        <div className="small muted" style={{ marginTop: 8 }}>Приховане поле форми <code>direction</code> одразу визначає напрямок туру.</div>
+        <Regenerate k={k("TILDA_WEBHOOK_SECRET")} onDone={reload} />
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginBottom: 8 }}>Підключені акаунти</h3>
+        <div className="small muted" style={{ marginBottom: 8 }}>Зʼявляються самі після першої події з акаунта. Назву можна змінити - її бачать менеджери в чатах.</div>
+        {data.accounts.length === 0 ? <div className="small muted">Поки жодного</div> : data.accounts.map((a) => <AccountRow key={a.id} a={a} onSaved={reload} />)}
+      </div>
+    </div>
+  );
+}
+
+function KeyRow({ k, onSaved, placeholder }: { k: Key; onSaved: () => void; placeholder: string }) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(value: string | null) {
+    setBusy(true);
+    try { await api("/api/admin/integrations", { body: { key: k.key, value } }); setV(""); toast(value ? "Збережено" : "Видалено"); onSaved(); }
+    catch (e) { toast((e as ApiError).message, true); }
+    setBusy(false);
+  }
+  return (
+    <div className="int-row">
+      <div className="label" style={{ margin: 0 }}>{k.label}</div>
+      <div style={{ display: "flex", gap: 8, flex: 1 }}>
+        <input className="input" type={k.key === "UNIPILE_DSN" ? "text" : "password"} autoComplete="off" value={v} onChange={(e) => setV(e.target.value)}
+          placeholder={k.preview ? `Задано: ${k.preview}${k.source === "env" ? " (з налаштувань сервера)" : ""}` : placeholder} />
+        <button className="btn btn-primary" disabled={busy || !v.trim()} onClick={() => save(v.trim())}>Зберегти</button>
+        {k.source === "db" && <button className="btn btn-ghost" disabled={busy} onClick={() => { if (confirm("Видалити ключ?")) save(null); }}>Видалити</button>}
+      </div>
+    </div>
+  );
+}
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="int-row">
+      <div className="label" style={{ margin: 0 }}>{label}</div>
+      <div style={{ display: "flex", gap: 8, flex: 1, minWidth: 0 }}>
+        <code className="int-code">{value}</code>
+        <button className="btn btn-sm" onClick={() => copy(value)}>Копіювати</button>
+      </div>
+    </div>
+  );
+}
+
+function Regenerate({ k, onDone }: { k: Key; onDone: () => void }) {
+  async function go() {
+    if (!confirm("Створити новий секрет? Старий перестане працювати, адресу треба буде оновити в сервісі.")) return;
+    try { await api("/api/admin/integrations", { body: { key: k.key, regenerate: true } }); toast("Новий секрет створено"); onDone(); }
+    catch (e) { toast((e as ApiError).message, true); }
+  }
+  return <button className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={go}>Створити новий секрет</button>;
+}
+
+function AccountRow({ a, onSaved }: { a: Account; onSaved: () => void }) {
+  const [name, setName] = useState(a.name);
+  async function save(patch: { name?: string; isActive?: boolean }) {
+    try { await api(`/api/channels/${a.id}`, { method: "PATCH", body: patch }); toast("Збережено"); onSaved(); }
+    catch (e) { toast((e as ApiError).message, true); }
+  }
+  return (
+    <div className="int-row" style={{ alignItems: "center" }}>
+      <PlatformPill platform={a.platform} />
+      <input className="input" style={{ flex: 1 }} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== a.name && save({ name: name.trim() })} />
+      <span className="small muted" style={{ width: 170 }}>{a.lastEventAt ? `остання подія ${dateTime(a.lastEventAt)}` : "подій ще не було"}</span>
+      <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <input type="checkbox" checked={a.isActive} onChange={(e) => save({ isActive: e.target.checked })} /> активний
+      </label>
+    </div>
+  );
+}

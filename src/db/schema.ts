@@ -472,3 +472,12 @@ export const fieldHistory = pgTable("field_history", {
   userId: uuid("user_id"),
   at: createdAt(),
 }, (t) => [index("field_history_entity_idx").on(t.entity, t.entityId, t.at)]);
+
+// ---------- Ключі інтеграцій (вводить адміністратор у CRM, зберігаються зашифрованими) ----------
+export const integrationSettings = pgTable("integration_settings", {
+  key: text("key").primaryKey(),
+  /** AES-256-GCM, base64 */
+  valueEnc: text("value_enc").notNull(),
+  updatedByUserId: uuid("updated_by_user_id").references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

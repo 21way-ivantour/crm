@@ -9,6 +9,8 @@
 4. Тестовая копия: отдельная папка, в `.env` другие `COMPOSE_PROJECT_NAME`, `APP_PORT`, `POSTGRES_PASSWORD`, свой поддомен.
 
 ## Адреса вебхуков
+Ключи посредников и секреты вебхуков вводятся в самой CRM: «Інтеграції» (нужно право «Налаштування → Зміна»). Там же готовые адреса с секретами для копирования. Значения из базы важнее значений из .env; в базе они зашифрованы (FILES_ENCRYPTION_KEY, иначе ключ из SESSION_SECRET).
+
 - Zernio: `https://<домен>/api/webhooks/zernio` (подпись HMAC, секрет `ZERNIO_WEBHOOK_SECRET`).
 - Unipile: `https://<домен>/api/webhooks/unipile` с заголовком `X-CRM-Secret: <UNIPILE_WEBHOOK_SECRET>`.
 - ChatPlace: шаг «HTTP-запрос» в автоматизации подписки, `POST https://<домен>/api/webhooks/chatplace?secret=<CHATPLACE_WEBHOOK_SECRET>`, тело JSON:

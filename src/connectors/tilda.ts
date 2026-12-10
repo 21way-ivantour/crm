@@ -5,7 +5,7 @@
 import type { ParsedWebhook } from "./types";
 import { checkSharedSecret, sha, str, toDate } from "./util";
 
-export const verifyTilda = (headers: Headers, url: URL) => checkSharedSecret(process.env.TILDA_WEBHOOK_SECRET, headers, url);
+export const verifyTilda = (headers: Headers, url: URL, secret: string | undefined = process.env.TILDA_WEBHOOK_SECRET) => checkSharedSecret(secret, headers, url);
 
 const SERVICE = new Set(["tranid", "formid", "formname", "COOKIES", "test", "secret", "account", "direction", "Direction", "Напрямок"]);
 

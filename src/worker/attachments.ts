@@ -2,6 +2,7 @@
 import { and, asc, eq, lt } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { storage } from "../lib/storage";
+import { getSecret } from "../lib/settings";
 
 const MAX_BYTES = 50 * 1024 * 1024;
 
@@ -9,8 +10,8 @@ async function fetchBytes(url: string): Promise<{ data: Buffer; mime: string | n
   let res: Response;
   if (url.startsWith("unipile://")) {
     const [messageId, attId] = url.slice("unipile://".length).split("/");
-    const dsn = process.env.UNIPILE_DSN;
-    const key = process.env.UNIPILE_API_KEY;
+    const dsn = await getSecret("UNIPILE_DSN");
+    const key = await getSecret("UNIPILE_API_KEY");
     if (!dsn || !key) throw new Error("Не задано UNIPILE_DSN / UNIPILE_API_KEY");
     res = await fetch(`https://${dsn.replace(/^https?:\/\//, "")}/api/v1/messages/${messageId}/attachments/${attId}`, { headers: { "X-API-KEY": key } });
   } else {

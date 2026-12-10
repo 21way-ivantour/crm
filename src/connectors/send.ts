@@ -3,14 +3,15 @@
  * Адреси API позначені [перевірити] - звірити з документацією під час підключення акаунтів.
  */
 import type { Provider } from "./types";
+import { getSecret } from "../lib/settings";
 
 export type SendInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; text: string | null };
 export type SendResult = { externalId: string };
 export interface Sender { send(input: SendInput): Promise<SendResult> }
 
 async function zernioSend(i: SendInput): Promise<SendResult> {
-  const key = process.env.ZERNIO_API_KEY;
-  if (!key) throw new Error("Не задано ZERNIO_API_KEY");
+  const key = await getSecret("ZERNIO_API_KEY");
+  if (!key) throw new Error("Не задано ключ API Zernio (сторінка «Інтеграції»)");
   // [перевірити] шлях і поля відповіді
   const res = await fetch(`https://zernio.com/api/v1/inbox/conversations/${encodeURIComponent(i.conversationExternalId)}/messages`, {
     method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -24,9 +25,9 @@ async function zernioSend(i: SendInput): Promise<SendResult> {
 }
 
 async function unipileSend(i: SendInput): Promise<SendResult> {
-  const dsn = process.env.UNIPILE_DSN;
-  const key = process.env.UNIPILE_API_KEY;
-  if (!dsn || !key) throw new Error("Не задано UNIPILE_DSN / UNIPILE_API_KEY");
+  const dsn = await getSecret("UNIPILE_DSN");
+  const key = await getSecret("UNIPILE_API_KEY");
+  if (!dsn || !key) throw new Error("Не задано DSN або токен Unipile (сторінка «Інтеграції»)");
   const form = new FormData();
   form.set("text", i.text ?? "");
   const res = await fetch(`https://${dsn.replace(/^https?:\/\//, "")}/api/v1/chats/${encodeURIComponent(i.conversationExternalId)}/messages`, {

@@ -20,6 +20,7 @@ const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name
   { href: "/analytics", label: "Аналітика", icon: "chart", section: "analytics" },
   { href: "/problems", label: "Проблеми", icon: "alert", section: "settings", badge: "problems" },
   { href: "/admin/users", label: "Користувачі", icon: "shield", section: "users" },
+  { href: "/admin/integrations", label: "Інтеграції", icon: "link", section: "settings" },
 ];
 
 export function Shell({ user, children }: { user: Me; children: ReactNode }) {

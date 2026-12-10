@@ -12,6 +12,7 @@ import { parsePayload } from "../../../../connectors";
 import type { Provider } from "../../../../connectors/types";
 import { processEvent, storeEvent } from "../../../../domain/events";
 import type { Ctx } from "../../../../server/http";
+import { getSecret } from "../../../../lib/settings";
 
 const PROVIDERS = new Set(["zernio", "unipile", "chatplace", "tilda"]);
 
@@ -20,10 +21,10 @@ export async function POST(req: NextRequest, ctx: Ctx<{ provider: string }>) {
   if (!PROVIDERS.has(provider)) return NextResponse.json({ error: "unknown provider" }, { status: 404 });
   const raw = await req.text();
   const url = new URL(req.url);
-  const ok = provider === "zernio" ? verifyZernio(raw, req.headers)
-    : provider === "unipile" ? verifyUnipile(req.headers, url)
-    : provider === "chatplace" ? verifyChatplace(req.headers, url)
-    : verifyTilda(req.headers, url);
+  const ok = provider === "zernio" ? verifyZernio(raw, req.headers, await getSecret("ZERNIO_WEBHOOK_SECRET"))
+    : provider === "unipile" ? verifyUnipile(req.headers, url, await getSecret("UNIPILE_WEBHOOK_SECRET"))
+    : provider === "chatplace" ? verifyChatplace(req.headers, url, await getSecret("CHATPLACE_WEBHOOK_SECRET"))
+    : verifyTilda(req.headers, url, await getSecret("TILDA_WEBHOOK_SECRET"));
   if (!ok) return NextResponse.json({ error: "bad signature" }, { status: 401 });
 
   let payload: unknown;

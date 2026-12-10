@@ -208,3 +208,9 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--ink); }
 .stats-row .card + .card { margin-top: 0; }
 .fbar { display: grid; grid-template-columns: 180px 1fr 40px; gap: 12px; align-items: center; padding: 6px 0; }
 @media (max-width: 1100px) { .stats-row { grid-template-columns: 1fr 1fr; } }
+
+/* Інтеграції */
+.int-row { display: flex; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--hairline-soft); flex-wrap: wrap; }
+.int-row:first-of-type { margin-top: 12px; }
+.int-row > .label { width: 180px; flex-shrink: 0; }
+.int-code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface-soft); border-radius: var(--r-sm); padding: 8px 12px; font-size: 12px; user-select: all; }
