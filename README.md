@@ -30,3 +30,9 @@
 
 ## Для разработки
 `npm install`, `npm run db:migrate`, `npm run db:seed`, `npm run dev` (сайт), `npm run worker` (обработчик), `npm test`.
+
+## Автообновление на сервере
+- Ветка `main` → тестовая копия https://test-crm.21way.com.ua (`~/crm-test`, порт 3001).
+- Ветка `production` → рабочая копия https://crm.21way.com.ua (`~/crm-prod`, порт 3000). Пуш в `production` = «выкладывай».
+- Раз в минуту `~/deploy/update.sh` (systemd-таймер `crm-deploy.timer`) проверяет GitHub: при новом коммите - сборка, миграции, перезапуск, проверка `/api/health`; при ошибке - возврат прежнего коммита. Перед обновлением рабочей копии - бэкап базы в `~/backups`.
+- Журнал: `~/deploy/log`.
