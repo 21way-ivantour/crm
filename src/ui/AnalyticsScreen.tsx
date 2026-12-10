@@ -1,0 +1,91 @@
+"use client";
+import { useState } from "react";
+import { Empty } from "./components";
+import { eur, minutes } from "./format";
+import { INQUIRY } from "./labels";
+import type { Pipeline } from "./types";
+import { useData, useRef0 } from "./useData";
+
+type SrcRow = { key: string | null; deals: number; won: number; lost: number; repeat: number; revenue_eur: string; avg_first_response_min: number | null };
+type Sub = { subscribed: number; wrote: number; bought: number };
+type Funnel = { code: string; name: string; sort: number; deals: number }[];
+
+const GROUPS: Record<string, string> = {
+  inquiry_type: "Тип звернення", audience: "Аудиторія", campaign: "Кампанія", adset: "Група оголошень", ad: "Оголошення",
+  direction: "Напрямок", geo: "Гео", utm_source: "UTM джерело", utm_campaign: "UTM кампанія",
+};
+const AUD: Record<string, string> = { cold: "Холодна", retarget: "Ретаргет", lookalike: "Схожа", other: "Інша" };
+const PERIODS = [7, 30, 90];
+const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+
+/** Аналітика: звідки приходять заявки і що з них купують, конверсія підписок, воронка зараз */
+export function AnalyticsScreen() {
+  const [days, setDays] = useState(30);
+  const [groupBy, setGroupBy] = useState("inquiry_type");
+  const [pipe, setPipe] = useState("main");
+  const pipelines = useRef0<Pipeline[]>("/api/pipelines");
+  const from = new Date(Date.now() - days * 86400000).toISOString();
+  const { data: rows } = useData<SrcRow[]>(`/api/analytics/sources?groupBy=${groupBy}&from=${from.slice(0, 10)}`);
+  const { data: sub } = useData<Sub>(`/api/analytics/subscriptions?from=${from.slice(0, 10)}`);
+  const { data: funnel } = useData<Funnel>(`/api/analytics/funnel?pipeline=${pipe}`);
+  const total = (rows ?? []).reduce((a, r) => ({ deals: a.deals + r.deals, won: a.won + r.won, rev: a.rev + Number(r.revenue_eur) }), { deals: 0, won: 0, rev: 0 });
+  const label = (k: string | null) => (k == null ? "Не визначено" : groupBy === "inquiry_type" ? INQUIRY[k] ?? k : groupBy === "audience" ? AUD[k] ?? k : k);
+  const maxF = Math.max(1, ...(funnel ?? []).map((f) => f.deals));
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Аналітика</h1>
+        <div className="chips">{PERIODS.map((p) => <button key={p} className={`chip ${days === p ? "active" : ""}`} onClick={() => setDays(p)}>{p} днів</button>)}</div>
+      </div>
+
+      <div className="stats-row">
+        <div className="card"><div className="small muted">Нових угод</div><div className="stat">{total.deals}</div></div>
+        <div className="card"><div className="small muted">Успішних</div><div className="stat">{total.won}</div><div className="small muted">конверсія {pct(total.won, total.deals)}</div></div>
+        <div className="card"><div className="small muted">Виручка</div><div className="stat">{eur(total.rev)}</div></div>
+        <div className="card"><div className="small muted">Підписки → написали → купили</div>
+          <div className="stat">{sub ? `${sub.subscribed} → ${sub.wrote} → ${sub.bought}` : "…"}</div>
+          {sub && <div className="small muted">написали {pct(sub.wrote, sub.subscribed)}, купили {pct(sub.bought, sub.subscribed)}</div>}
+        </div>
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+          <h3 style={{ flex: 1 }}>Джерела заявок</h3>
+          <select className="select" style={{ width: 220 }} value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
+            {Object.entries(GROUPS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </div>
+        {!rows ? <div className="muted">Завантаження…</div> : rows.length === 0 ? <Empty>За цей період заявок немає</Empty> : (
+          <table className="table">
+            <thead><tr><th>{GROUPS[groupBy]}</th><th>Угод</th><th>Успішних</th><th>Конверсія</th><th>Відмов</th><th>Повторних</th><th>Виручка</th><th>Перша відповідь</th></tr></thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={`${r.key}-${i}`}>
+                  <td><b>{label(r.key)}</b></td><td>{r.deals}</td><td>{r.won}</td><td>{pct(r.won, r.deals)}</td><td>{r.lost}</td><td>{r.repeat}</td>
+                  <td>{eur(r.revenue_eur)}</td><td className="muted">{r.avg_first_response_min != null ? minutes(Math.round(r.avg_first_response_min)) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
+          <h3 style={{ flex: 1 }}>Воронка зараз</h3>
+          <select className="select" style={{ width: 220 }} value={pipe} onChange={(e) => setPipe(e.target.value)}>
+            {pipelines?.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+          </select>
+        </div>
+        {funnel?.map((f) => (
+          <div key={f.code} className="fbar">
+            <span className="small ellipsis">{f.name}</span>
+            <div className="meter" style={{ height: 10 }}><span style={{ width: `${(f.deals / maxF) * 100}%`, background: "var(--ink)" }} /></div>
+            <b className="small">{f.deals}</b>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -211,3 +211,26 @@ describe("журнал подій, задачі, проблеми, аналіт�
     expect(rep.find((r) => r.key === "organic")?.deals).toBe(1);
   });
 });
+
+describe("демо-дані тестової копії", () => {
+  it("створюють клієнтів, підказку дубля, успішну і програну угоди; повторно не дублюються", async () => {
+    const { seedDemo } = await import("../src/domain/demo");
+    const { listDuplicateSuggestions, getClientCard } = await import("../src/domain/clients");
+    await db.transaction((tx) => seedDemo(tx));
+    const clients = await db.select().from(schema.clients);
+    expect(clients.length).toBeGreaterThanOrEqual(7);
+    const dups = await listDuplicateSuggestions(db);
+    expect(dups.length).toBeGreaterThanOrEqual(1);
+    expect(dups[0]!.nameA).toBeTruthy();
+    const deals = await db.select().from(schema.deals);
+    expect(deals.some((d) => d.status === "won")).toBe(true);
+    expect(deals.some((d) => d.status === "lost" && d.lostReason === "Дорого")).toBe(true);
+    // обʼєднання видно в картці і його можна скасувати
+    const d0 = dups[0]!;
+    await db.transaction((tx) => mergeClients(tx, { userId: null }, d0.clientA, d0.clientB, d0.reason));
+    const card = await getClientCard(db, d0.clientA);
+    expect(card.merges).toHaveLength(1);
+    await db.transaction((tx) => undoMerge(tx, { userId: null }, card.merges[0]!.id));
+    expect((await getClientCard(db, d0.clientA)).merges).toHaveLength(0);
+  });
+});

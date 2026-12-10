@@ -241,7 +241,16 @@ export async function getClientCard(ex: Executor, clientId: string) {
     ex.select({ code: schema.tags.code, name: schema.tags.name, color: schema.tags.color }).from(schema.clientTags)
       .innerJoin(schema.tags, eq(schema.tags.id, schema.clientTags.tagId)).where(eq(schema.clientTags.clientId, id)),
   ]);
-  return { client: c, contacts, identities, deals, touchpoints, tags };
+  const mergeRows = await ex.select().from(schema.clientMerges)
+    .where(and(eq(schema.clientMerges.primaryClientId, id), isNull(schema.clientMerges.undoneAt))).orderBy(desc(schema.clientMerges.createdAt));
+  const mergedNames = mergeRows.length
+    ? await ex.select({ id: schema.clients.id, displayName: schema.clients.displayName }).from(schema.clients).where(inArray(schema.clients.id, mergeRows.map((m) => m.mergedClientId)))
+    : [];
+  const merges = mergeRows.map((m) => ({
+    id: m.id, mergedClientId: m.mergedClientId, reason: m.reason, createdAt: m.createdAt,
+    mergedName: mergedNames.find((n) => n.id === m.mergedClientId)?.displayName ?? "—",
+  }));
+  return { client: c, contacts, identities, deals, touchpoints, tags, merges };
 }
 
 export async function searchClients(ex: Executor, q: string, limit = 30, responsibleUserId?: string) {
@@ -260,9 +269,20 @@ export async function searchClients(ex: Executor, q: string, limit = 30, respons
   return ex.select().from(schema.clients).where(and(...conds)).orderBy(desc(schema.clients.lastActivityAt)).limit(limit);
 }
 
-export async function listDuplicateSuggestions(ex: Executor, limit = 100) {
-  return ex.select().from(schema.duplicateSuggestions).where(eq(schema.duplicateSuggestions.status, "open"))
+export async function listDuplicateSuggestions(ex: Executor, limit = 100, clientId?: string) {
+  const conds = [eq(schema.duplicateSuggestions.status, "open")];
+  if (clientId) conds.push(or(eq(schema.duplicateSuggestions.clientA, clientId), eq(schema.duplicateSuggestions.clientB, clientId))!);
+  const rows = await ex.select().from(schema.duplicateSuggestions).where(and(...conds))
     .orderBy(desc(schema.duplicateSuggestions.createdAt)).limit(limit);
+  const ids = [...new Set(rows.flatMap((r) => [r.clientA, r.clientB]))];
+  const names = ids.length
+    ? await ex.select({ id: schema.clients.id, displayName: schema.clients.displayName, mergedIntoId: schema.clients.mergedIntoId }).from(schema.clients).where(inArray(schema.clients.id, ids))
+    : [];
+  const byId = new Map(names.map((n) => [n.id, n]));
+  // Підказки, де одну з карток уже обʼєднано, не показуємо
+  return rows.filter((r) => !byId.get(r.clientA)?.mergedIntoId && !byId.get(r.clientB)?.mergedIntoId).map((r) => ({
+    ...r, nameA: byId.get(r.clientA)?.displayName ?? "—", nameB: byId.get(r.clientB)?.displayName ?? "—",
+  }));
 }
 
 export async function dismissDuplicate(ex: Executor, actor: Actor, id: string) {

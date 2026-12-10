@@ -1,9 +1,6 @@
 "use client";
 import { useState, type FormEvent } from "react";
 
-const box = { maxWidth: 360, margin: "12vh auto", background: "#fff", padding: 32, borderRadius: 12, boxShadow: "0 2px 12px rgba(0,0,0,.08)" } as const;
-const input = { width: "100%", padding: "10px 12px", margin: "6px 0 14px", border: "1px solid #d0d5dd", borderRadius: 8, fontSize: 15, boxSizing: "border-box" } as const;
-
 export default function LoginPage() {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
@@ -18,19 +15,20 @@ export default function LoginPage() {
     const j = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) return setError(j.message ?? "Не вдалося увійти");
-    location.href = j.mustChangePassword ? "/password" : "/";
+    location.href = j.mustChangePassword ? "/password" : "/chats";
   }
 
   return (
-    <form onSubmit={submit} style={box}>
-      <h1 style={{ fontSize: 22, marginTop: 0 }}>Вхід до CRM</h1>
-      <label>Логін<input style={input} value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" required /></label>
-      <label>Пароль<input style={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
-      {error && <p style={{ color: "#b42318" }}>{error}</p>}
-      <button disabled={busy} style={{ width: "100%", padding: 12, background: "#1d4ed8", color: "#fff", border: 0, borderRadius: 8, fontSize: 15 }}>
-        {busy ? "Входимо…" : "Увійти"}
-      </button>
-      <p style={{ color: "#667085", fontSize: 13 }}>Логін і пароль видає адміністратор.</p>
-    </form>
+    <div className="auth">
+      <form onSubmit={submit} className="auth-card">
+        <div className="brand" style={{ padding: "0 0 24px" }}><span className="brand-mark">21°</span>21° WAY CRM</div>
+        <h1>Вхід</h1>
+        <p className="muted" style={{ margin: "0 0 24px" }}>Логін і пароль видає адміністратор.</p>
+        <div className="field"><label className="label">Логін</label><input className="input" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" autoFocus required /></div>
+        <div className="field"><label className="label">Пароль</label><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></div>
+        {error && <p className="error-text">{error}</p>}
+        <button disabled={busy} className="btn btn-primary" style={{ width: "100%", height: 48 }}>{busy ? "Входимо…" : "Увійти"}</button>
+      </form>
+    </div>
   );
 }

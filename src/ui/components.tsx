@@ -1,0 +1,87 @@
+"use client";
+import { useEffect, useState, type ReactNode } from "react";
+import { colorFor, initials } from "./format";
+import { INQUIRY, INQUIRY_COLOR, PLATFORM } from "./labels";
+
+const P: Record<string, string> = {
+  chat: "M21 12a8 8 0 0 1-11.8 7L4 20l1-4.2A8 8 0 1 1 21 12Z",
+  board: "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z",
+  users: "M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM22 19v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8",
+  check: "M9 11l3 3 8-8M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9",
+  chart: "M3 3v18h18M7 15l4-4 3 3 5-6",
+  alert: "M12 9v4M12 17h.01M10.3 3.9 2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
+  search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3",
+  send: "M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z",
+  plus: "M12 5v14M5 12h14",
+  x: "M18 6 6 18M6 6l12 12",
+  back: "M15 18l-6-6 6-6",
+  link: "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
+  merge: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9",
+  map: "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2ZM9 4v14M15 6v14",
+  clock: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 6v6l4 2",
+};
+
+export function Icon({ name, size = 20, stroke = 1.8 }: { name: keyof typeof P; size?: number; stroke?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={P[name]} />
+    </svg>
+  );
+}
+
+export function Avatar({ name, platform, size }: { name: string | null | undefined; platform?: string | null; size?: "sm" }) {
+  const p = platform ? PLATFORM[platform] : null;
+  return (
+    <div className={`avatar ${size ?? ""}`} style={{ background: colorFor(name ?? "?") }}>
+      {initials(name)}
+      {p && <span className="platform" style={{ background: p.color }} title={p.name}>{p.short}</span>}
+    </div>
+  );
+}
+
+export function SourcePill({ type }: { type: string | null | undefined }) {
+  if (!type) return null;
+  const c = INQUIRY_COLOR[type] ?? "#6a6a6a";
+  return <span className="pill" style={{ background: c + "14", color: c }}>{INQUIRY[type] ?? type}</span>;
+}
+
+export function PlatformPill({ platform }: { platform: string }) {
+  const p = PLATFORM[platform];
+  if (!p) return null;
+  return <span className="pill" style={{ background: p.color + "18", color: p.color }}>{p.name}</span>;
+}
+
+export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" style={wide ? { maxWidth: 860 } : undefined} role="dialog" aria-label={title}>
+        <div className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Закрити"><Icon name="x" size={18} /></button></div>
+        {children}
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+let pushToast: ((t: { text: string; error?: boolean }) => void) | null = null;
+export function toast(text: string, error = false) { pushToast?.({ text, error }); }
+
+export function Toaster() {
+  const [t, setT] = useState<{ text: string; error?: boolean } | null>(null);
+  useEffect(() => {
+    pushToast = (x) => { setT(x); setTimeout(() => setT(null), 3500); };
+    return () => { pushToast = null; };
+  }, []);
+  return t ? <div className={`toast ${t.error ? "error" : ""}`}>{t.text}</div> : null;
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="empty">{children}</div>;
+}

@@ -1,0 +1,184 @@
+"use client";
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { api, ApiError } from "./api";
+import { Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
+import { dateTime, eur } from "./format";
+import { INQUIRY } from "./labels";
+import { canDo, useMe } from "./Shell";
+import type { ClientCard, Deal, Direction, Pipeline, Touchpoint, UserLite } from "./types";
+import { useData, useRef0 } from "./useData";
+
+const AUDIENCE: Record<string, string> = { cold: "холодна", retarget: "ретаргет", lookalike: "схожа", other: "інша" };
+
+/** Права панель: клієнт, його відкрита угода (етап, напрямок, сума, відповідальний) і джерела звернень */
+export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient }: { clientId: string; focusDealId?: string; onChanged?: () => void; hideClient?: boolean }) {
+  const me = useMe();
+  const { data: card, reload } = useData<ClientCard>(`/api/clients/${clientId}`, 15000);
+  const pipelines = useRef0<Pipeline[]>("/api/pipelines");
+  const users = useRef0<UserLite[]>("/api/users");
+  const directions = useRef0<Direction[]>("/api/directions");
+  const [lost, setLost] = useState<{ deal: Deal; stageId: string } | null>(null);
+
+  const deals = card?.deals ?? [];
+  const deal = useMemo(() => deals.find((d) => d.id === focusDealId) ?? deals.find((d) => d.status === "open") ?? deals[0], [deals, focusDealId]);
+  if (!card) return <div className="muted">Завантаження…</div>;
+  const c = card.client;
+  const pipe = pipelines?.find((p) => p.id === deal?.pipelineId);
+  const canEdit = canDo(me, "deals", "edit");
+
+  async function moveStage(d: Deal, stageId: string, lostReason?: string) {
+    const st = pipe?.stages.find((s) => s.id === stageId);
+    if (st?.kind === "lost" && !lostReason) return setLost({ deal: d, stageId });
+    try {
+      await api(`/api/deals/${d.id}/stage`, { body: { stageId, expectedStageId: d.stageId, lostReason } });
+      toast(`Етап: ${st?.name}`);
+      reload(); onChanged?.();
+    } catch (e) {
+      toast((e as ApiError).message, true); reload();
+    }
+  }
+
+  async function patchDeal(d: Deal, field: keyof Deal, value: string | null) {
+    try {
+      await api(`/api/deals/${d.id}`, { method: "PATCH", body: { patch: { [field]: value }, expected: { [field]: d[field] } } });
+      reload(); onChanged?.();
+    } catch (e) {
+      toast((e as ApiError).message, true); reload();
+    }
+  }
+
+  const tpOf = (d: Deal) => card.touchpoints.filter((t) => t.dealId === d.id);
+
+  return (
+    <>
+      {!hideClient && <>
+      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        <Avatar name={c.displayName} />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <Link href={`/clients/${c.id}`} className="ellipsis" style={{ fontWeight: 600, fontSize: 16, display: "block" }}>{c.displayName}</Link>
+          <div className="small muted">Клієнт з {new Date(c.firstTouchAt ?? c.createdAt).toLocaleDateString("uk-UA")}</div>
+        </div>
+      </div>
+
+      {card.tags.length > 0 && <div className="chips">{card.tags.map((t) => <span key={t.code} className="pill">{t.name}</span>)}</div>}
+
+      <dl className="kv">
+        {c.primaryPhone && <><dt>Телефон</dt><dd>{c.primaryPhone}</dd></>}
+        {c.primaryEmail && <><dt>Email</dt><dd className="ellipsis">{c.primaryEmail}</dd></>}
+        {c.birthDate && <><dt>День народження</dt><dd>{new Date(c.birthDate).toLocaleDateString("uk-UA", { day: "numeric", month: "long" })}</dd></>}
+        <dt>Канали</dt>
+        <dd style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {card.identities.map((i) => (
+            <span key={i.identity.id} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <PlatformPill platform={i.account.platform} />
+              <span className="small ellipsis">{i.identity.username ? `@${i.identity.username}` : i.identity.displayName ?? ""}</span>
+            </span>
+          ))}
+        </dd>
+      </dl>
+
+      <div className="divider" style={{ margin: 0 }} />
+      </>}
+
+      {!deal && <div className="muted">Угод ще немає.</div>}
+      {deal && (
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+            <h3 style={{ flex: 1 }} className="ellipsis">{deal.title}</h3>
+            {deal.status !== "open" && <span className="pill">{deal.status === "won" ? "Успішно" : "Відмова"}</span>}
+          </div>
+          <div className="field">
+            <label className="label">Етап{pipe ? ` · ${pipe.name}` : ""}</label>
+            <select className="select" disabled={!canEdit} value={deal.stageId} onChange={(e) => moveStage(deal, e.target.value)}>
+              {pipe?.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label className="label">Напрямок</label>
+            <select className="select" disabled={!canEdit} value={deal.directionId ?? ""} onChange={(e) => patchDeal(deal, "directionId", e.target.value || null)}>
+              <option value="">— не визначено —</option>
+              {directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </div>
+          <div className="grid-2" style={{ gap: 10 }}>
+            <div className="field">
+              <label className="label">Сума, €</label>
+              <input className="input" disabled={!canEdit} defaultValue={deal.amountEur ?? ""} key={deal.id + (deal.amountEur ?? "")} inputMode="decimal"
+                onBlur={(e) => { const v = e.target.value.replace(",", ".").replace(/\s/g, ""); if (v !== (deal.amountEur ?? "")) patchDeal(deal, "amountEur", v || null); }} />
+            </div>
+            <div className="field">
+              <label className="label">Відповідальний</label>
+              <select className="select" disabled={!canEdit} value={deal.responsibleUserId ?? ""} onChange={(e) => patchDeal(deal, "responsibleUserId", e.target.value || null)}>
+                <option value="">—</option>
+                {users?.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
+              </select>
+            </div>
+          </div>
+          <dl className="kv">
+            <dt>Джерело</dt><dd><SourcePill type={deal.inquiryType} /> {deal.isRepeat && deal.inquiryType !== "repeat" && <span className="pill">Повторне</span>}</dd>
+            <dt>Створено</dt><dd>{dateTime(deal.createdAt)}</dd>
+            <dt>Перша відповідь</dt><dd>{deal.firstResponseAt ? dateTime(deal.firstResponseAt) : <span style={{ color: "var(--accent-active)" }}>ще немає</span>}</dd>
+            {deal.lostReason && <><dt>Причина відмови</dt><dd>{deal.lostReason}</dd></>}
+          </dl>
+          {tpOf(deal).length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <div className="label">Звідки прийшов</div>
+              {tpOf(deal).map((t) => <TouchpointRow key={t.id} t={t} />)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {deals.length > 1 && (
+        <div>
+          <div className="label">Усі угоди клієнта</div>
+          {deals.map((d) => (
+            <div key={d.id} className="small" style={{ display: "flex", gap: 8, padding: "6px 0", borderBottom: "1px solid var(--hairline-soft)" }}>
+              <span className="ellipsis" style={{ flex: 1 }}>{d.title}</span>
+              <span className="muted">{d.status === "open" ? "відкрита" : d.status === "won" ? "успішна" : "відмова"}</span>
+              <span>{eur(d.amountEur)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {lost && (
+        <LostReasonModal onClose={() => setLost(null)} onSave={(r) => { const l = lost; setLost(null); moveStage(l.deal, l.stageId, r); }} />
+      )}
+    </>
+  );
+}
+
+function TouchpointRow({ t }: { t: Touchpoint }) {
+  const details = [t.campaignName, t.adsetName, t.adTitle ?? (t.adId ? `оголошення ${t.adId}` : null), t.utmSource && `utm: ${t.utmSource}`].filter(Boolean);
+  return (
+    <div style={{ padding: "8px 0", borderBottom: "1px solid var(--hairline-soft)" }}>
+      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <span className="pill">{INQUIRY[t.inquiryType] ?? t.inquiryType}</span>
+        {t.audience && t.audience !== "other" && <span className="small muted">аудиторія: {AUDIENCE[t.audience]}</span>}
+        {t.geo && <span className="pill">{t.geo}</span>}
+        <span className="small muted" style={{ marginLeft: "auto" }}>{dateTime(t.occurredAt)}</span>
+      </div>
+      {details.length > 0 && <div className="small muted" style={{ marginTop: 4 }}>{details.join(" · ")}</div>}
+    </div>
+  );
+}
+
+const LOST_REASONS = ["Дорого", "Не підійшли дати", "Передумав", "Обрав інший тур/компанію", "Не відповідає", "Віза", "Здоровʼя", "Інше"];
+
+export function LostReasonModal({ onClose, onSave }: { onClose: () => void; onSave: (r: string) => void }) {
+  const [r, setR] = useState("");
+  const [other, setOther] = useState("");
+  const value = r === "Інше" ? other.trim() : r;
+  return (
+    <Modal title="Причина відмови" onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={!value} onClick={() => onSave(value)}>Зберегти</button></>}>
+      <div className="chips">
+        {LOST_REASONS.map((x) => <button key={x} className={`chip ${r === x ? "active" : ""}`} onClick={() => setR(x)}>{x}</button>)}
+      </div>
+      {r === "Інше" && <input className="input" style={{ marginTop: 12 }} placeholder="Опишіть причину" value={other} onChange={(e) => setOther(e.target.value)} autoFocus />}
+    </Modal>
+  );
+}
+
