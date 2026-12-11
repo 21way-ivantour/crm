@@ -257,7 +257,7 @@ function ArchiveImport({ accounts }: { accounts: Account[] }) {
 function BookingSheetImport() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<{ departures: number; clients: number; bookings: number; payments: number; deals: number; skipped: number } | null>(null);
+  const [res, setRes] = useState<{ departures: number; departuresRemoved: number; clients: number; bookings: number; cancelled: number; payments: number; deals: number; skipped: number } | null>(null);
   async function upload() {
     if (!file) return;
     setBusy(true);
@@ -272,12 +272,12 @@ function BookingSheetImport() {
   return (
     <div className="card">
       <h3>Таблиця бронювань і оплат</h3>
-      <div className="small muted" style={{ marginBottom: 10 }}>У Google Таблиці: Файл → Завантажити → Microsoft Excel (.xlsx), потім виберіть файл тут. Беруться аркуші «Тури», «Клієнти», «Бронювання», «Платежі». Повторне завантаження оновлює дані, дублів не створює: виїзд - за №, бронь - за № договору, оплата - за ID платежу.</div>
+      <div className="small muted" style={{ marginBottom: 10 }}>У Google Таблиці: Файл → Завантажити → Microsoft Excel (.xlsx), потім виберіть файл тут. Беруться аркуші «Тури», «Бронювання», «Клієнти»; оплати - з історії оплат кожної броні. Повторне завантаження оновлює дані без дублів: виїзд - за датою і напрямком, бронь - за «Код запису». Виїзди, яких немає в таблиці, прибираються.</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <button className="btn btn-primary" disabled={!file || busy} onClick={upload}>{busy ? "Завантажую…" : "Завантажити таблицю"}</button>
       </div>
-      {res && <div className="small" style={{ marginTop: 8 }}>Виїздів {res.departures} · клієнтів {res.clients} · броней {res.bookings} · оплат {res.payments} · нових угод {res.deals}{res.skipped ? ` · пропущено рядків ${res.skipped}` : ""}</div>}
+      {res && <div className="small" style={{ marginTop: 8 }}>Виїздів {res.departures}{res.departuresRemoved ? ` (прибрано старих ${res.departuresRemoved})` : ""} · клієнтів {res.clients} · броней {res.bookings}{res.cancelled ? `, з них відмін ${res.cancelled}` : ""} · оплат {res.payments} · нових угод {res.deals}{res.skipped ? ` · пропущено рядків ${res.skipped}` : ""}</div>}
     </div>
   );
 }

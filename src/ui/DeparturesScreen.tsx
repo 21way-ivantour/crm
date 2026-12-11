@@ -7,7 +7,7 @@ import { useData } from "./useData";
 
 type Row = {
   departure: { id: string; code: string; title: string; startDate: string | null; endDate: string | null; seatLimit: number | null; priceEur: string | null; advanceEur: string | null; fullPaymentDaysBefore: number | null; status: string | null };
-  direction: string | null; openDeals: number; wonDeals: number; booked: number; paidEur: string; expectedEur: string;
+  direction: string | null; openDeals: number; wonDeals: number; booked: number; fromBookings: boolean; paidEur: string; expectedEur: string;
 };
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString("uk-UA", { day: "numeric", month: "short", year: "numeric" }) : "—");
 
@@ -34,7 +34,8 @@ function DepCard({ r }: { r: Row }) {
   const [open, setOpen] = useState(false);
   const d = r.departure;
   const limit = d.seatLimit ?? 0;
-  const sold = Math.max(r.booked ?? 0, r.wonDeals);
+  // Місця рахуємо з броней (як «Заброньовано місць» у таблиці); без броней - за успішними угодами
+  const sold = r.fromBookings ? r.booked : r.wonDeals;
   const pct = limit ? Math.min(100, Math.round((sold / limit) * 100)) : 0;
   return (
     <div className="card clickable" style={{ cursor: "pointer" }} onClick={() => setOpen(true)} title="Список угод виїзду">
@@ -50,7 +51,7 @@ function DepCard({ r }: { r: Row }) {
       <dl className="kv" style={{ marginTop: 14 }}>
         <dt>Ціна</dt><dd>{eur(d.priceEur)}</dd>
         <dt>Аванс</dt><dd>{eur(d.advanceEur)}</dd>
-        {r.booked > 0 && <><dt>Сплачено</dt><dd>{eur(r.paidEur)}</dd><dt>Ще очікуємо</dt><dd>{eur(r.expectedEur)}</dd></>}
+        {r.fromBookings && <><dt>Сплачено</dt><dd>{eur(r.paidEur)}</dd><dt>Ще очікуємо</dt><dd>{eur(r.expectedEur)}</dd></>}
         {d.fullPaymentDaysBefore != null && <><dt>Повна оплата</dt><dd>за {d.fullPaymentDaysBefore} днів до старту</dd></>}
         {d.status && <><dt>Статус</dt><dd>{d.status}</dd></>}
       </dl>

@@ -18,7 +18,7 @@
     "@fontsource-variable/inter": "^5.3.1",
     "bcryptjs": "^3.0.3",
     "drizzle-orm": "^0.45.4",
-    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
     "libphonenumber-js": "^1.13.18",
     "next": "^15.5.29",
     "postgres": "3.4",
@@ -30,6 +30,7 @@
     "@types/node": "^22.20.7",
     "@types/react": "^19.3.3",
     "drizzle-kit": "^0.31.11",
+    "exceljs": "^4.4.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"

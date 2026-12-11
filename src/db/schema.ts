@@ -603,15 +603,19 @@ export const importItems = pgTable("import_items", {
 /** Бронь = місце туриста у виїзді за договором. Платник може бути іншою людиною (інша бронь). */
 export const bookings = pgTable("bookings", {
   id: id(),
-  /** № договору з таблиці або CRM */
-  contractNo: text("contract_no").unique(),
+  /** № договору з таблиці або CRM (у таблиці бувають повтори, тому не унікальний) */
+  contractNo: text("contract_no"),
+  /** «Код запису» з таблиці (Р00001) - ключ для повторного імпорту */
+  externalKey: text("external_key").unique(),
+  /** Кількість місць у броні */
+  seats: integer("seats").notNull().default(1),
   contractDate: date("contract_date"),
   departureId: uuid("departure_id").references(() => departures.id),
   clientId: uuid("client_id").notNull().references(() => clients.id),
   dealId: uuid("deal_id").references(() => deals.id),
   managerName: text("manager_name"),
   managerUserId: uuid("manager_user_id").references(() => users.id),
-  /** Аванс / 2 оплата / Оплачено / Відміна */
+  /** Очікує оплати / Прострочено / Оплачено / Дитина / Відміна (як у таблиці) */
   status: text("status").notNull().default("Аванс"),
   priceEur: numeric("price_eur", { precision: 12, scale: 2 }),
   basePriceEur: numeric("base_price_eur", { precision: 12, scale: 2 }),
@@ -626,7 +630,7 @@ export const bookings = pgTable("bookings", {
   source: text("source").$type<"sheet" | "crm">().notNull().default("crm"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [index("bookings_client_idx").on(t.clientId), index("bookings_departure_idx").on(t.departureId)]);
+}, (t) => [index("bookings_client_idx").on(t.clientId), index("bookings_departure_idx").on(t.departureId), index("bookings_contract_idx").on(t.contractNo)]);
 
 export const payments = pgTable("payments", {
   id: id(),

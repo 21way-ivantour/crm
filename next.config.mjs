@@ -2,6 +2,6 @@
 const nextConfig = {
   output: "standalone",
   poweredByHeader: false,
-  serverExternalPackages: ["postgres", "bcryptjs", "exceljs"],
+  serverExternalPackages: ["postgres", "bcryptjs"],
 };
 export default nextConfig;

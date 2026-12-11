@@ -94,7 +94,10 @@ export async function seedReference(ex: Executor) {
   for (const t of TAG_DEFS) await ex.insert(schema.tags).values({ ...t, isSystem: true }).onConflictDoNothing();
   for (const d of DIRECTIONS) await ex.insert(schema.directions).values(d).onConflictDoNothing();
   const dirs = await ex.select().from(schema.directions);
-  for (const d of DEPARTURES) {
+  // Стартовий список виїздів - лише в порожню базу. Далі виїзди живуть з імпорту таблиці бронювань,
+  // інакше кожне оновлення перезаписувало б їх старими даними за номером.
+  const hasDepartures = (await ex.select({ id: schema.departures.id }).from(schema.departures).limit(1)).length > 0;
+  for (const d of hasDepartures ? [] : DEPARTURES) {
     const code = directionCodeByName(d.direction);
     const directionId = dirs.find((x) => x.code === code)?.id ?? null;
     const values = {

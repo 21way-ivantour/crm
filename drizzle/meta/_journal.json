@@ -71,6 +71,13 @@
       "when": 1797013757446,
       "tag": "0009_bookings_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797015546770,
+      "tag": "0010_booking_sheet_fix",
+      "breakpoints": true
     }
   ]
 }

@@ -13,5 +13,6 @@ export const GET = handle(async (req: NextRequest) => {
     .leftJoin(schema.directions, eq(schema.directions.id, schema.departures.directionId)).orderBy(asc(schema.departures.startDate));
   // Броні й оплати по виїзду (записи 53-54): продано місць, сплачено, очікується
   const money = new Map((await departureMoney(db)).map((m) => [m.id, m]));
-  return rows.map((r) => { const m = money.get(r.departure.id); return { ...r, booked: m?.booked ?? 0, paidEur: m?.paid ?? "0", expectedEur: m?.expected ?? "0" }; });
+  const anyBookings = money.size > 0;
+  return rows.map((r) => { const m = money.get(r.departure.id); return { ...r, booked: m?.booked ?? 0, fromBookings: anyBookings, paidEur: m?.paid ?? "0", expectedEur: m?.expected ?? "0" }; });
 });

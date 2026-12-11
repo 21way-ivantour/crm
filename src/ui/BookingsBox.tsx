@@ -8,7 +8,7 @@ import { useData } from "./useData";
 
 type Payment = { id: string; paidAt: string; amountEur: string; type: string; account: string | null; comment: string | null };
 type Booking = {
-  id: string; contractNo: string; contractDate: string | null; status: string; priceEur: string | null; dueDate: string | null; dealId: string | null;
+  id: string; contractNo: string; seats: number; contractDate: string | null; status: string; priceEur: string | null; dueDate: string | null; dealId: string | null;
   departureTitle: string | null; departureStart: string | null; paidEur: string; balanceEur: string; cancelReason: string | null; managerName: string | null;
   payerName: string | null; contractUrl: string | null; comment: string | null; payments: Payment[];
 };
@@ -17,7 +17,8 @@ type Dep = { departure: { id: string; title: string; startDate: string | null; p
 const day = (s: string | null) => (s ? new Date(`${s}T12:00:00Z`).toLocaleDateString("uk-UA") : "—");
 const today = () => new Date().toISOString().slice(0, 10);
 const num = (s: string) => s.replace(",", ".").replace(/[\s€]/g, "");
-const STATUS_COLOR: Record<string, string> = { "Аванс": "var(--accent2)", "2 оплата": "var(--accent2)", "Оплачено": "var(--accent)", "Відміна": "var(--muted)" };
+const STATUS_COLOR: Record<string, string> = { "Очікує оплати": "var(--accent2)", "Прострочено": "#dc2626", "Оплачено": "var(--accent)", "Дитина": "var(--muted)", "Відміна": "var(--muted)" };
+const ACCOUNTS = ["ФОП Колєнов Міхаіл", "ФОП Решетник Іван", "Європейський рахунок", "Готівка"];
 
 /** Броні й оплати клієнта (запис 53): договір, виїзд, сплачено/залишок, оплати, додати оплату, відміна з причиною */
 export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string; dealId?: string; onChanged?: () => void }) {
@@ -55,17 +56,19 @@ export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string;
       {data?.map((b) => (
         <div key={b.id} className="booking-card">
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <b className="ellipsis" style={{ flex: 1 }}>№{b.contractNo} · {b.departureTitle ?? "виїзд не вказано"}</b>
+            <b className="ellipsis" style={{ flex: 1 }}>№{b.contractNo} · {b.departureTitle ?? "виїзд не вказано"}{b.seats > 1 ? ` · ${b.seats} місця` : ""}</b>
             <span className="pill" style={{ color: STATUS_COLOR[b.status] }}>{b.status}</span>
           </div>
           <div className="booking-sums small">
             <span>Вартість <b>{eur(b.priceEur)}</b></span>
             <span>Сплачено <b>{eur(b.paidEur)}</b></span>
-            <span>Залишок <b style={{ color: Number(b.balanceEur) > 0 ? "var(--accent2-active)" : undefined }}>{eur(b.balanceEur)}</b></span>
+            {Number(b.balanceEur) < 0
+              ? <span>Переплата <b>{eur(-Number(b.balanceEur))}</b></span>
+              : <span>Залишок <b style={{ color: Number(b.balanceEur) > 0 ? "var(--accent2-active)" : undefined }}>{eur(b.balanceEur)}</b></span>}
           </div>
           <div className="small muted">
             Договір {day(b.contractDate)}{b.dueDate && b.status !== "Відміна" ? ` · оплатити до ${day(b.dueDate)}` : ""}{b.managerName ? ` · ${b.managerName}` : ""}
-            {b.payerName ? ` · платник ${b.payerName}` : ""}
+            {b.payerName ? ` · ${b.status === "Дитина" ? "батьки" : "платник"} ${b.payerName}` : ""}
           </div>
           {b.status === "Відміна" && b.cancelReason && <div className="small">Причина відміни: {b.cancelReason}</div>}
           {b.payments.length > 0 && (
@@ -94,7 +97,7 @@ export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string;
 
 function PaymentModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
   const first = booking.payments.filter((p) => p.type !== "Повернення").length === 0;
-  const [f, setF] = useState({ paidAt: today(), amountEur: first ? "" : booking.balanceEur, type: first ? "Аванс" : "2 оплата", account: "ФОП", comment: "" });
+  const [f, setF] = useState({ paidAt: today(), amountEur: first ? "" : booking.balanceEur, type: first ? "Аванс" : "2 оплата", account: booking.payments.find((p) => p.account)?.account ?? ACCOUNTS[0]!, comment: "" });
   const [busy, setBusy] = useState(false);
   async function save() {
     setBusy(true);
@@ -115,7 +118,7 @@ function PaymentModal({ booking, onClose, onDone }: { booking: Booking; onClose:
           </select></div>
         <div className="field"><label className="label">Рахунок</label>
           <select className="select" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value })}>
-            {["ФОП", "Європейський рахунок", "Готівка"].map((t) => <option key={t}>{t}</option>)}
+            {[...new Set([f.account, ...ACCOUNTS])].map((t) => <option key={t}>{t}</option>)}
           </select></div>
       </div>
       <div className="field"><label className="label">Коментар</label><input className="input" value={f.comment} onChange={(e) => setF({ ...f, comment: e.target.value })} /></div>
