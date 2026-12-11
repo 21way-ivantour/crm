@@ -9,6 +9,9 @@ import { clearChatCache, remote, setRemote } from "../src/connectors/remote";
 import { backfillConversation, runHistoryBackfill, runSyncJobs, startAccountSync } from "../src/domain/history";
 import { storeEvent, processEvent } from "../src/domain/events";
 import { isAdReferral } from "../src/domain/touchpoints";
+import { shareRefs } from "../src/connectors/zernio";
+import { catalogRow, matchSharedPosts, syncAdCatalog } from "../src/domain/ads";
+import { setSecret } from "../src/lib/settings";
 import { dealsOf, dealTags, igMessage } from "./helpers";
 
 const original = { ...remote };
@@ -106,7 +109,7 @@ describe("минула переписка (записи 40-41)", () => {
     expect((await db.query.conversations.findFirst({ where: eq(schema.conversations.id, conv!.id) }))!.historySyncedAt).not.toBeNull();
   });
 
-  it("повне завантаження Telegram: розмови зі списку, свіжа - з угодою, давня - без угоди, канали пропускаються", async () => {
+  it("повне завантаження Telegram: розмови зі списку, свіжа - з угодою, давня - без угоди, канали теж зберігаються", async () => {
     const [account] = await db.insert(schema.channelAccounts).values({ provider: "unipile", platform: "telegram", externalId: "acc_tg1", name: "Telegram Іван" }).returning();
     const now = Date.now();
     setRemote({
@@ -118,7 +121,7 @@ describe("минула переписка (записи 40-41)", () => {
         ], next: null,
       }),
       unipileMessages: async (_a: string, chat: string) => ({
-        items: chat === "chat-new"
+        items: chat === "chan" ? [] : chat === "chat-new"
           ? [{ id: "t2", chat_id: "chat-new", is_sender: true, text: "Так, надішлю програму", timestamp: new Date(now - 86400_000).toISOString(), attachments: [] },
             { id: "t1", chat_id: "chat-new", is_sender: false, sender_id: "u-anna", sender: { id: "u-anna", display_name: "Анна" }, text: "Добрий день, цікавить Ісландія", timestamp: new Date(now - 2 * 86400_000).toISOString(),
               attachments: [{ id: "att1", type: "img", mimetype: "image/jpeg" }] }]
@@ -130,9 +133,12 @@ describe("минула переписка (записи 40-41)", () => {
     await runSyncJobs();
     const job = await db.query.syncJobs.findFirst();
     expect(job!.status).toBe("done");
-    expect(job!.chatsFound).toBe(2);
+    expect(job!.chatsFound).toBe(3);
     await db.update(schema.conversations).set({ createdAt: new Date(now - 60_000) });
-    expect(await runHistoryBackfill(10)).toBe(2);
+    expect(await runHistoryBackfill(10)).toBe(3);
+    const chan = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "chan") });
+    expect(chan!.kind).toBe("group");
+    expect(chan!.clientId).toBeNull();
     const anna = await clientOf("u-anna");
     const [d] = await dealsOf(anna);
     expect(d!.d.inquiryType).toBe("organic");
@@ -203,5 +209,49 @@ describe("Unipile v2 (запис 40)", () => {
     expect(e.message.attachments[0].url).toBe("unipile2://acc_1/c1/m1/a1");
     const svc = parseUnipile({ id: "evt2", type: "message.new", account_id: "acc_1", account_provider: "TELEGRAM", payload: { id: "m2", chat_id: "c1", is_event: true, event_type: 3, timestamp: "2026-12-11T10:00:00Z" } });
     expect(svc.events[0]!.kind).toBe("ignored");
+  });
+});
+
+describe("рекламний кабінет і пересланий пост (записи 44, 56)", () => {
+  it("номери пересланого поста дістаються з вкладення і посилання", () => {
+    const r = shareRefs([{ type: "image", originalType: "ig_post", url: "https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=179001&signature=x",
+      payload: { ig_post_media_id: "179002", permalink: "https://www.instagram.com/p/DAbc123xyz/" } }]);
+    expect(r.shareIds).toEqual(expect.arrayContaining(["179001", "179002"]));
+    expect(r.shortcodes).toEqual(["DAbc123xyz"]);
+  });
+
+  it("клієнт переслав рекламний пост - органіка стає рекламою з назвою оголошення", async () => {
+    await setSecret("ZERNIO_API_KEY", "test-key", null);
+    setRemote({
+      zernioAds: async () => ({ more: false, items: [{
+        platformAdId: "6001", name: "Грузія | відео", platform: "instagram", status: "active", campaignName: "Грузія зима", adSetName: "COLD | Грузія | UA",
+        platformCampaignId: "c1", platformAdSetId: "s1", platformAdAccountId: "act_1",
+        creative: { effectiveInstagramMediaId: "179002", instagramPermalinkUrl: "https://www.instagram.com/p/DAbc123xyz/", thumbnailUrl: "https://x/t.jpg" },
+        metrics: { spend: 120.5, clicks: 300 },
+      }] }),
+    });
+    expect(catalogRow({ name: "без ID" })).toBeNull();
+    // Спочатку переписка прийшла до підключення кабінету - угода «Органіка»
+    const ev = igMessage({ user: "andrew", username: "andrew_jack_11", text: null as unknown as string });
+    ev.message.meta = { share: "post", shareIds: ["179002"] };
+    await ingest(ev);
+    await ingest(igMessage({ user: "andrew", text: "Можна дізнатися більше про цю пропозицію?" }));
+    const clientId = await clientOf("andrew");
+    let [d] = await dealsOf(clientId!);
+    expect(d!.d.inquiryType).toBe("organic");
+    // Кабінет підключено - каталог і звірка виправляють угоду
+    expect(await syncAdCatalog()).toBe(1);
+    expect(await matchSharedPosts()).toBe(1);
+    [d] = await dealsOf(clientId!);
+    expect(d!.d.inquiryType).toBe("ad_cold");
+    expect(await dealTags(d!.d.id)).not.toContain("organic");
+    const tp = await db.query.touchpoints.findFirst({ where: eq(schema.touchpoints.dealId, d!.d.id) });
+    expect(tp!.adId).toBe("6001");
+    // Новий клієнт пересилає той самий пост - одразу реклама
+    const ev2 = igMessage({ user: "olena", text: null as unknown as string });
+    ev2.message.meta = { share: "reel", shortcodes: ["DAbc123xyz"] };
+    await ingest(ev2);
+    const [d2] = await dealsOf((await clientOf("olena"))!);
+    expect(d2!.d.inquiryType).toBe("ad_cold");
   });
 });

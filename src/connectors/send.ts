@@ -118,6 +118,18 @@ export async function zernioListConversations(accountId: string, cursor: string 
   return { items: (b?.data ?? []) as any[], next: (b?.pagination?.nextCursor ?? null) as string | null };
 }
 
+/** Оголошення з рекламних кабінетів, підключених у Zernio (source=all - разом зі створеними поза Zernio), сторінками до 500 */
+export async function zernioListAds(page: number, dateStart: string, dateEnd: string) {
+  const key = await zernioKey();
+  const q = new URLSearchParams({ source: "all", page: String(page), limit: "500", dateStart, dateEnd });
+  const res = await fetch(`${ZERNIO_V1}/ads?${q}`, { headers: { Authorization: `Bearer ${key}` } });
+  const b: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(b).slice(0, 300)}`);
+  const items = (b?.ads ?? b?.data ?? []) as any[];
+  const pages = Number(b?.pagination?.pages ?? 1);
+  return { items, more: page < pages && items.length > 0 };
+}
+
 /** Свіже посилання на вкладення Zernio (Instagram/Facebook підписують посилання і обмежують їх у часі) */
 export async function zernioAttachmentUrl(conversationId: string, messageId: string, index: number, accountId: string): Promise<string | null> {
   const key = await zernioKey();

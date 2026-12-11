@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { asc } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { db, schema } from "../../../../db/client";
@@ -35,7 +35,8 @@ export const GET = handle(async (req: NextRequest) => {
     externalId: schema.channelAccounts.externalId, name: schema.channelAccounts.name, isActive: schema.channelAccounts.isActive,
     lastEventAt: schema.channelAccounts.lastEventAt, ownerUserId: schema.channelAccounts.ownerUserId,
   }).from(schema.channelAccounts).orderBy(asc(schema.channelAccounts.platform), asc(schema.channelAccounts.name));
-  return { keys, webhooks, accounts, sync: await syncStatus() };
+  const [ads] = await db.execute(sql`select count(*)::int as total, count(*) filter (where status = 'active')::int as active, max(synced_at) as synced from ad_catalog where synced_at is not null`) as unknown as { total: number; active: number; synced: string | null }[];
+  return { keys, webhooks, accounts, sync: await syncStatus(), ads };
 });
 
 /** Зберегти ключ (value: null - видалити) або створити новий секрет вебхука (regenerate: true) */

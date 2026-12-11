@@ -43,6 +43,13 @@
       "when": 1796994646358,
       "tag": "0005_history_media",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797008456043,
+      "tag": "0006_ads_full_sync",
+      "breakpoints": true
     }
   ]
 }

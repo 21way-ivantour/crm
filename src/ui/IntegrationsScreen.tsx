@@ -10,13 +10,13 @@ type Key = { key: string; label: string; kind: "api" | "webhook"; source: "db" |
 type Account = { id: string; provider: string; platform: string; externalId: string; name: string; isActive: boolean; lastEventAt: string | null; ownerUserId?: string | null };
 type Job = { id: string; channelAccountId: string; status: "queued" | "running" | "done" | "failed"; chatsFound: number; error: string | null; createdAt: string; finishedAt: string | null };
 type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
-type Data = { keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[]; sync: Sync };
+type Data = { keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null } };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
 const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
 
 async function action(b: { action: string; accountId?: string }) {
-  return api<{ ok: boolean; found?: number; added?: number }>("/api/admin/integrations/actions", { body: b });
+  return api<{ ok: boolean; found?: number; added?: number; ads?: number }>("/api/admin/integrations/actions", { body: b });
 }
 
 async function copy(text: string) {
@@ -43,6 +43,14 @@ export function IntegrationsScreen() {
         <CopyRow label="Секрет вебхука" value={k("ZERNIO_WEBHOOK_SECRET").preview ?? ""} />
         <CopyRow label="Події" value={ZERNIO_EVENTS} />
         <Regenerate k={k("ZERNIO_WEBHOOK_SECRET")} onDone={reload} />
+        <div className="int-row">
+          <div className="label" style={{ margin: 0 }}>Рекламний кабінет</div>
+          <div style={{ flex: 1 }} className="small">
+            {data.ads?.total ? `Оголошень: ${data.ads.total}, активних: ${data.ads.active}. Оновлено ${data.ads.synced ? dateTime(data.ads.synced) : "-"}` : "Оголошень ще немає - підключіть рекламний кабінет у Zernio."}
+            <div className="muted">Оновлюється сам раз на 30 хвилин. Потрібен, щоб клієнт, який переслав рекламний пост у директ, рахувався з реклами.</div>
+          </div>
+          <UnipileButton label="Оновити зараз" busyLabel="Оновлюю…" run={async () => { const r = await action({ action: "ads_sync" }); toast(`Оголошень отримано: ${r.ads ?? 0}`); reload(); }} />
+        </div>
       </div>
 
       <div className="card">
@@ -81,7 +89,7 @@ export function IntegrationsScreen() {
 
       <div className="card">
         <h3 style={{ marginBottom: 8 }}>Підключені акаунти</h3>
-        <div className="small muted" style={{ marginBottom: 8 }}>Зʼявляються самі після першої події з акаунта (Telegram - також кнопкою «Знайти Telegram-акаунти»). Назву можна змінити - її бачать менеджери в чатах.</div>
+        <div className="small muted" style={{ marginBottom: 8 }}>Зʼявляються самі: Instagram, Facebook і WhatsApp - після першої події, Telegram - протягом 10 хвилин після введення ключа Unipile. Уся минула переписка кожного акаунта завантажується автоматично. Назву можна змінити - її бачать менеджери в чатах.</div>
         {data.accounts.length === 0 ? <div className="small muted">Поки жодного</div> : data.accounts.map((a) => <AccountRow key={a.id} a={a} sync={data.sync} onSaved={reload} />)}
       </div>
     </div>

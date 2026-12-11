@@ -13,6 +13,7 @@ import { telegramAvatarPath } from "../connectors/unipile";
 import { addContact, createClient, findClientsByContact, mergeClients, suggestDuplicate } from "./clients";
 import { SYSTEM } from "./audit";
 import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManagerReply, tagDeal } from "./deals";
+import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
 import {
   classifyAd, isAdReferral, matchDirection, loadDirections, recordTouchpoint, tagForInquiry, type InquiryType, type Referral,
@@ -336,8 +337,9 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   const account = await ensureAccount(ex, ev);
   if (ev.chatLookup) {
     const chat = await resolveChat(ex, account, ev);
-    if (chat.kind === "channel") return { status: "ignored" };
-    ev = { ...ev, conversationKind: chat.kind, groupTitle: chat.kind === "group" ? chat.title : null, contact: chat.contact, chatLookup: false };
+    // Канали зберігаємо як групу (запис 57: усі чати без відбору)
+    const kind = chat.kind === "channel" ? "group" as const : chat.kind;
+    ev = { ...ev, conversationKind: kind, groupTitle: kind === "group" ? chat.title : null, contact: kind === "direct" ? chat.contact : null, chatLookup: false };
   }
   const m = ev.message;
   let identityId: string | null = null;
@@ -419,7 +421,9 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
       .where(eq(schema.clients.id, clientId));
     if (inbound) {
       await contactsFromText(ex, clientId, m.text);
-      dealId = await dealForInbound(ex, clientId, account.id, m.sentAt, ev.referral, m.text, ev.inquiryHint);
+      // Пересланий рекламний пост: Meta не каже, що це реклама, - звіряємо з каталогом оголошень (запис 44)
+      const referral = ev.referral ?? (m.meta && (m.meta as { share?: string }).share ? await adForShare(ex, m.meta) : null);
+      dealId = await dealForInbound(ex, clientId, account.id, m.sentAt, referral, m.text, ev.inquiryHint);
     } else if (senderType === "user" || senderType === "native_app") {
       dealId = await dealForOutbound(ex, clientId, account.id, m.sentAt, senderUserId ?? conv.assignedUserId ?? null);
     }

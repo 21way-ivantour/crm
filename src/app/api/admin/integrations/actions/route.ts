@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db, schema } from "../../../../../db/client";
 import { audit } from "../../../../../domain/audit";
 import { startAccountSync } from "../../../../../domain/history";
+import { runAdSync } from "../../../../../domain/ads";
 import { unipileCreateWebhook, unipileListAccounts } from "../../../../../connectors/unipileApi";
 import { setSecret } from "../../../../../lib/settings";
 import { AppError } from "../../../../../lib/errors";
@@ -13,11 +14,12 @@ import { actorOf, body, handle, requireUser } from "../../../../../server/http";
  * Дії на сторінці «Інтеграції» (запис 40):
  * - unipile_webhook: створити вебхук у Unipile на адресу CRM і зберегти його секрет (без копіювання вручну);
  * - unipile_accounts: підтягнути з Unipile список підключених Telegram-акаунтів;
- * - sync: завантажити всю минулу переписку акаунта.
+ * - sync: завантажити всю минулу переписку акаунта;
+ * - ads_sync: оновити каталог оголошень з рекламного кабінету (записи 44, 56).
  */
 export const POST = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "settings", "edit");
-  const b = await body(req, z.object({ action: z.enum(["unipile_webhook", "unipile_accounts", "sync"]), accountId: z.string().uuid().optional() }));
+  const b = await body(req, z.object({ action: z.enum(["unipile_webhook", "unipile_accounts", "sync", "ads_sync"]), accountId: z.string().uuid().optional() }));
   const actor = actorOf(u, req);
   const wrap = async <T>(f: () => Promise<T>) => {
     try { return await f(); } catch (e) { throw new AppError("provider_error", (e as Error).message.slice(0, 300)); }
@@ -39,6 +41,11 @@ export const POST = handle(async (req: NextRequest) => {
       added++;
     }
     return { ok: true, found: list.length, added };
+  }
+  if (b.action === "ads_sync") {
+    const n = await wrap(() => runAdSync(true));
+    await audit(db, actor, "integration.ads_sync", "integration", undefined, { ads: n });
+    return { ok: true, ads: n };
   }
   if (!b.accountId) throw new AppError("bad_request", "Не вказано акаунт");
   const acc = await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, b.accountId) });

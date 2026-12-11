@@ -419,8 +419,22 @@ export const adCatalog = pgTable("ad_catalog", {
   audience: text("audience").$type<"cold" | "retarget" | "lookalike" | "other">(),
   geo: text("geo"),
   directionId: uuid("direction_id").references(() => directions.id),
+  /** Дані з рекламного кабінету через Zernio (записи 44, 56) */
+  platform: text("platform"),
+  status: text("status"),
+  adAccountId: text("ad_account_id"),
+  adAccountName: text("ad_account_name"),
+  /** ID медіа в Instagram і поста у Facebook, які крутить оголошення - для звірки пересланого в директ поста */
+  igMediaId: text("ig_media_id"),
+  objectStoryId: text("object_story_id"),
+  permalink: text("permalink"),
+  shortcode: text("shortcode"),
+  thumbnailUrl: text("thumbnail_url"),
+  /** Витрати, покази, кліки за період з кабінету (сирі, для майбутньої наскрізної аналітики - запис 59) */
+  metrics: jsonb("metrics"),
+  syncedAt: ts("synced_at"),
   updatedAt: updatedAt(),
-});
+}, (t) => [index("ad_catalog_ig_media_idx").on(t.igMediaId), index("ad_catalog_shortcode_idx").on(t.shortcode)]);
 
 // ---------- Мітки ----------
 export const tags = pgTable("tags", {

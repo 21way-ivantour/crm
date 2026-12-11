@@ -86,9 +86,38 @@ export function zernioShareMeta(msg: unknown): Record<string, unknown> | null {
   const storyReply = pick(msg, "storyReply", "reply_to.story", "replyTo.story");
   if (types.includes("story_mention") || pick(msg, "isStoryMention") === true) return { story: "mention" };
   if (storyReply || types.includes("ig_story") || types.includes("story")) return { story: "reply", ...(typeof storyReply === "object" && storyReply ? { storyId: str(pick(storyReply, "id")) } : {}) };
-  if (types.includes("ig_reel") || types.includes("reel")) return { share: "reel" };
-  if (types.includes("ig_post") || types.includes("post")) return { share: "post" };
+  if (types.includes("ig_reel") || types.includes("reel")) return { share: "reel", ...shareRefs(atts) };
+  if (types.includes("ig_post") || types.includes("post") || types.includes("share")) return { share: "post", ...shareRefs(atts) };
   return null;
+}
+
+/**
+ * Номери пересланого поста (запис 44): ID медіа Instagram (у полях вкладення або в asset_id посилання) і короткий код
+ * з адреси instagram.com/p/… - щоб звірити з каталогом оголошень рекламного кабінету.
+ */
+export function shareRefs(atts: unknown[]): { shareIds?: string[]; shortcodes?: string[] } {
+  const ids = new Set<string>();
+  const codes = new Set<string>();
+  const visit = (v: unknown, key: string, depth: number) => {
+    if (depth > 4 || v == null) return;
+    if (typeof v === "string" || typeof v === "number") {
+      const sv = String(v);
+      if (/(media|post|asset|story|object)_?id$/i.test(key) && /^[\w-]{5,}$/.test(sv)) ids.add(sv);
+      if (/^https?:\/\//.test(sv)) {
+        try {
+          const u = new URL(sv);
+          for (const k of ["asset_id", "ig_media_id", "media_id", "story_fbid"]) { const q = u.searchParams.get(k); if (q) ids.add(q); }
+          const m = u.pathname.match(/\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]{5,})/);
+          if (m && /instagram\.com$/.test(u.hostname)) codes.add(m[1]!);
+        } catch { /* не адреса */ }
+      }
+      return;
+    }
+    if (Array.isArray(v)) { v.forEach((x) => visit(x, key, depth + 1)); return; }
+    if (typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) visit(x, k, depth + 1);
+  };
+  visit(atts, "", 0);
+  return { ...(ids.size ? { shareIds: [...ids] } : {}), ...(codes.size ? { shortcodes: [...codes] } : {}) };
 }
 
 /**

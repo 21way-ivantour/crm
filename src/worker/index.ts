@@ -10,6 +10,8 @@ import { downloadPendingAttachments } from "./attachments";
 import { runProductAutomation } from "../domain/automation";
 import { enrichZernioProfiles } from "../domain/enrich";
 import { runHistoryBackfill, runSyncJobs } from "../domain/history";
+import { runAdSync } from "../domain/ads";
+import { runAutoSetup } from "../domain/autosetup";
 
 let stopping = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -23,8 +25,11 @@ async function tick(n: number) {
   if (n % 20 === 5) await enrichZernioProfiles(10).catch((e) => console.error("Профілі Zernio:", e));
   // Минула переписка і реклама нових розмов (записи 39-41) та повне завантаження історії акаунта (запис 40)
   let history = 0;
-  if (n % 3 === 1) history += await runHistoryBackfill(2).catch((e) => { console.error("Догрузка історії:", e); return 0; });
+  if (n % 2 === 1) history += await runHistoryBackfill(4).catch((e) => { console.error("Догрузка історії:", e); return 0; });
   if (n % 5 === 2) history += await runSyncJobs().catch((e) => { console.error("Завантаження історії акаунта:", e); return 0; });
+  // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
+  if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
+  if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));
   // Переходи воронки «Продукт» за датами виїзду - приблизно щогодини
   if (n % 1200 === 10) await runProductAutomation(db).catch((e) => console.error("Автоматика «Продукт»:", e));
   return events + sent + files + history;

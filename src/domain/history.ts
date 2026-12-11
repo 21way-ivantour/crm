@@ -18,12 +18,14 @@ import { applyAdToDeal, applyEvent, isAdInquiry, resolveIdentity } from "./inges
 import { createDeal, findOpenDeal, hasEarlierDeals, tagDeal } from "./deals";
 import { SYSTEM } from "./audit";
 import { STAGE } from "./refs";
+import { adForShare } from "./adMatch";
 import { classifyAd, isAdReferral, recordTouchpoint, tagForInquiry, type InquiryType, type Referral } from "./touchpoints";
 
-/** Instagram віддає не більше 500 повідомлень на розмову; у групах Telegram беремо останні 1000 */
-const ZERNIO_MAX = 500;
-const GROUP_MAX = 1000;
-const DIRECT_MAX = 20000;
+/**
+ * Вантажимо все, що віддає посередник (записи 57-58: без відбору, чистимо потім).
+ * Instagram через Zernio віддає до 500 останніх повідомлень на розмову; ліміт нижче - лише запобіжник від нескінченного циклу.
+ */
+const MAX_PER_CHAT = 200_000;
 /** Угода з минулої переписки створюється, лише якщо остання розмова була нещодавно */
 const RECENT_MS = 14 * 86400_000;
 
@@ -81,9 +83,8 @@ export async function backfillConversation(conv: Conv, account: Account) {
         if (ev) { await ingestHistory(ev); count++; }
       }
       cursor = page.next;
-    } while (cursor && count < ZERNIO_MAX);
+    } while (cursor && count < MAX_PER_CHAT);
   } else if (account.provider === "unipile") {
-    const max = conv.kind === "group" ? GROUP_MAX : DIRECT_MAX;
     let cursor: string | null = null;
     do {
       const page = await remote.unipileMessages(account.externalId, conv.externalId, cursor);
@@ -92,7 +93,7 @@ export async function backfillConversation(conv: Conv, account: Account) {
         if (ev) { await ingestHistory(ev); count++; }
       }
       cursor = page.items.length ? page.next : null;
-    } while (cursor && count < max);
+    } while (cursor && count < MAX_PER_CHAT);
   }
   await db.transaction((tx) => afterHistory(tx, conv.id, account, referral));
   return count;
@@ -113,7 +114,14 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
   const first = await ex.query.messages.findFirst({
     where: and(eq(schema.messages.conversationId, convId), sql`${schema.messages.senderType} <> 'automation'`), orderBy: asc(schema.messages.sentAt),
   });
-  const ad = referral && isAdReferral(referral) ? referral : null;
+  let ad = referral && isAdReferral(referral) ? referral : null;
+  // Перші повідомлення клієнта - пересланий рекламний пост? (запис 44)
+  if (!ad) {
+    const shares = await ex.select({ meta: schema.messages.meta }).from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "in"), sql`${schema.messages.meta}->>'share' is not null`))
+      .orderBy(asc(schema.messages.sentAt)).limit(3);
+    for (const r of shares) { ad = await adForShare(ex, r.meta); if (ad) break; }
+  }
   const open = await findOpenDeal(ex, clientId);
   if (open) {
     // «Менеджер написав першим», хоча клієнт писав раніше - це вхідне звернення
@@ -185,17 +193,17 @@ async function conversationFromList(account: Account, item: any) {
   let title: string | null = null;
   let contact: ContactInfo | null = null;
   if (account.provider === "unipile") {
-    if (item.is_channel || item.type === "channel") return false;
-    kind = item.is_group || item.type === "group" ? "group" : "direct";
+    // Канали теж зберігаємо (запис 57) - як групу, без клієнта
+    kind = item.is_group || item.is_channel || item.type === "group" || item.type === "channel" ? "group" : "direct";
     title = str(item.name);
     const uid = str(pick(item, "user_id", "attendee_provider_id"));
     if (kind === "direct" && uid) contact = { externalUserId: uid, displayName: title, avatarUrl: telegramAvatarPath(account.externalId, uid) };
   } else {
-    if (item.isGroup) return false;
-    kind = "direct";
+    kind = item.isGroup ? "group" : "direct";
+    if (kind === "group") title = str(pick(item, "name", "title", "participantName"));
     const pid = str(pick(item, "participantId"));
     const name = str(pick(item, "participantName"));
-    if (pid) contact = { externalUserId: pid, displayName: name && !name.startsWith("@") ? name : null, username: name?.startsWith("@") ? name.slice(1) : null, avatarUrl: str(pick(item, "participantPicture")), phone: account.platform === "whatsapp" ? pid : null };
+    if (pid && kind === "direct") contact = { externalUserId: pid, displayName: name && !name.startsWith("@") ? name : null, username: name?.startsWith("@") ? name.slice(1) : null, avatarUrl: str(pick(item, "participantPicture")), phone: account.platform === "whatsapp" ? pid : null };
   }
   const lastAt = str(pick(item, "last_message_timestamp", "updatedTime", "updatedAt"));
   await db.transaction(async (tx) => {
