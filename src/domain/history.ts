@@ -162,6 +162,8 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
   const { deal } = await createDeal(ex, SYSTEM, {
     clientId, inquiryType, isRepeat: false, at: first.sentAt, touchpointId: tp.id, directionId: tp.directionId,
     stageCode: anyOut ? STAGE.inWork : STAGE.newInquiry,
+    // Відповідальний - менеджер, чий це акаунт (Telegram менеджера), якщо задано на «Інтеграціях»
+    responsibleUserId: account.ownerUserId ?? null,
   });
   await ex.update(schema.touchpoints).set({ dealId: deal.id }).where(eq(schema.touchpoints.id, tp.id));
   await ex.update(schema.deals).set({ lastActivityAt: last, ...(anyOut ? { firstResponseAt: anyOut.sentAt } : {}) }).where(eq(schema.deals.id, deal.id));

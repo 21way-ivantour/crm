@@ -52,29 +52,43 @@ export function TasksScreen() {
     <div className="page">
       <div className="page-head">
         <h1>Задачі</h1>
-        <div className="chips">
-          <button className={`chip ${who === "mine" ? "active" : ""}`} onClick={() => setWho("mine")}>Мої</button>
-          {me.permissions.scope !== "own" && <button className={`chip ${who === "all" ? "active" : ""}`} onClick={() => setWho("all")}>Усі</button>}
+        <div className="spacer" />
+        {canExtra(me, "task_templates") && <button className="btn" onClick={() => setTplOpen(true)}>Шаблони задач</button>}
+        {canDo(me, "tasks", "create") && <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Задача</button>}
+      </div>
+      {/* Запис 52: фільтри задач - окремою панеллю з підписами, а не одним рядком кнопок */}
+      <div className="card task-toolbar">
+        <div className="tb-group">
+          <span className="tb-label">Чиї</span>
+          <div className="seg">
+            <button className={who === "mine" ? "on" : ""} onClick={() => setWho("mine")}>Мої</button>
+            {me.permissions.scope !== "own" && <button className={who === "all" ? "on" : ""} onClick={() => setWho("all")}>Усі</button>}
+          </div>
           {me.permissions.scope !== "own" && (
-            <select className="chip" value={who === "mine" || who === "all" ? "" : who} onChange={(e) => setWho(e.target.value || "all")} aria-label="Менеджер">
+            <select className="select tb-select" value={who === "mine" || who === "all" ? "" : who} onChange={(e) => setWho(e.target.value || "all")} aria-label="Менеджер">
               <option value="">Менеджер…</option>
               {users?.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
             </select>
           )}
-          <span style={{ width: 12 }} />
-          <button className={`chip ${status === "open" ? "active" : ""}`} onClick={() => setStatus("open")}>Відкриті</button>
-          <button className={`chip ${status === "done" ? "active" : ""}`} onClick={() => setStatus("done")}>Виконані</button>
-          <span style={{ width: 12 }} />
-          {(["any", "today", "overdue", "range"] as When[]).map((w) => (
-            <button key={w} className={`chip ${when === w ? "active" : ""}`} onClick={() => setWhen(w)}>
-              {w === "any" ? "Будь-коли" : w === "today" ? "Сьогодні" : w === "overdue" ? "Прострочені" : "Період"}
-            </button>
-          ))}
+        </div>
+        <div className="tb-group">
+          <span className="tb-label">Стан</span>
+          <div className="seg">
+            <button className={status === "open" ? "on" : ""} onClick={() => setStatus("open")}>Відкриті</button>
+            <button className={status === "done" ? "on" : ""} onClick={() => setStatus("done")}>Виконані</button>
+          </div>
+        </div>
+        <div className="tb-group">
+          <span className="tb-label">Термін</span>
+          <div className="seg">
+            {(["any", "today", "overdue", "range"] as When[]).map((w) => (
+              <button key={w} className={when === w ? "on" : ""} onClick={() => setWhen(w)}>
+                {w === "any" ? "Будь-коли" : w === "today" ? "Сьогодні" : w === "overdue" ? "Прострочені" : "Період"}
+              </button>
+            ))}
+          </div>
           {when === "range" && <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />}
         </div>
-        <div className="spacer" />
-        {canExtra(me, "task_templates") && <button className="btn" onClick={() => setTplOpen(true)}>Шаблони</button>}
-        {canDo(me, "tasks", "create") && <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Задача</button>}
       </div>
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>{status === "open" ? "Відкритих задач немає" : "Ще нічого не виконано"}</Empty> : (
         <div className="card" style={{ padding: 0 }}>
@@ -177,14 +191,17 @@ function TemplatesModal({ onClose }: { onClose: () => void }) {
       footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy || !data} onClick={save}>Зберегти</button></>}>
       {!data ? <div className="muted">Завантаження…</div> : (
         <>
+          <div className="tpl-row tpl-head small muted"><span>Назва задачі</span><span>Термін після створення</span><span /></div>
           {list.map((r, i) => (
-            <div key={r.id ?? `new-${i}`} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
-              <input className="input" style={{ flex: 1 }} value={r.title} placeholder="Назва задачі" onChange={(e) => set(i, { title: e.target.value })} />
-              <span className="small muted">через</span>
-              <input className="input" style={{ width: 70 }} inputMode="numeric" value={r.n} placeholder="—" onChange={(e) => set(i, { n: e.target.value.replace(/[^0-9.]/g, "") })} />
-              <select className="select" style={{ width: 80 }} value={r.unit} onChange={(e) => set(i, { unit: Number(e.target.value) })}>
-                {UNITS.map((u) => <option key={u.v} value={u.v}>{u.label}</option>)}
-              </select>
+            <div key={r.id ?? `new-${i}`} className="tpl-row">
+              <input className="input" value={r.title} placeholder="Назва задачі" onChange={(e) => set(i, { title: e.target.value })} />
+              <div className="tpl-due">
+                <span className="small muted">через</span>
+                <input className="input" inputMode="numeric" value={r.n} placeholder="—" onChange={(e) => set(i, { n: e.target.value.replace(/[^0-9.]/g, "") })} />
+                <select className="select" value={r.unit} onChange={(e) => set(i, { unit: Number(e.target.value) })}>
+                  {UNITS.map((u) => <option key={u.v} value={u.v}>{u.label}</option>)}
+                </select>
+              </div>
               <button className="icon-btn" aria-label="Прибрати шаблон" onClick={() => setRows(list.filter((_, j) => j !== i))}><Icon name="trash" size={16} /></button>
             </div>
           ))}

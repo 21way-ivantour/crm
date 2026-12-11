@@ -135,16 +135,16 @@ export function DealsBoard() {
           {pipelines?.map((x) => <button key={x.code} className={`chip ${p?.code === x.code ? "active" : ""}`} onClick={() => { setPipe(x.code); setFilter({ ...filter, stageIds: undefined }); }}>{x.name}</button>)}
           {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>
-        <div className="board-filters">
-          <button className={`chip ${quick.mine ? "active" : ""}`} onClick={() => setQuick({ ...quick, mine: !quick.mine })}>Мої</button>
-          <button className={`chip ${quick.unread ? "active" : ""}`} onClick={() => setQuick({ ...quick, unread: !quick.unread })}>Непрочитані</button>
-          <button className={`chip ${quick.waiting ? "active" : ""}`} onClick={() => setQuick({ ...quick, waiting: !quick.waiting })}>Чекають відповіді</button>
-        </div>
         <span className="spacer" />
-        <div className="search" style={{ minWidth: 220, height: 40, boxShadow: "none" }}><Icon name="search" size={16} /><input placeholder="Імʼя, телефон, @нік" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <FilterButton value={filter} onChange={setFilter} pipelineCode={p?.code}
+          search={{ value: q, onChange: setQ, placeholder: "Пошук: імʼя, телефон, @нік" }}
+          quick={<>
+            <button className={`chip ${quick.mine ? "active" : ""}`} onClick={() => setQuick({ ...quick, mine: !quick.mine })}>Мої</button>
+            <button className={`chip ${quick.unread ? "active" : ""}`} onClick={() => setQuick({ ...quick, unread: !quick.unread })}>Непрочитані</button>
+            <button className={`chip ${quick.waiting ? "active" : ""}`} onClick={() => setQuick({ ...quick, waiting: !quick.waiting })}>Чекають відповіді</button>
+          </>}
+          footerExtra={isAdmin(me) ? <button className="btn btn-ghost" onClick={() => setTrash(true)}><Icon name="trash" size={14} /> Видалені угоди</button> : null}
           fields={["responsible", "stages", "source", "direction", "tags", "status", "created", "messages", "utm", "platforms", "unread"]} />
-        {isAdmin(me) && <button className="icon-btn" title="Видалені угоди" aria-label="Видалені угоди" onClick={() => setTrash(true)}><Icon name="trash" size={16} /></button>}
         {canSetup && p && <button className="icon-btn" title="Налаштування воронки" aria-label="Налаштування воронки" onClick={() => setSettings(true)}><Icon name="gear" size={18} /></button>}
       </div>
       {!p ? <Empty>Завантаження…</Empty> : (

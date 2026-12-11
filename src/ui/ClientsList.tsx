@@ -20,10 +20,12 @@ export function ClientsList() {
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [adding, setAdding] = useState(false);
+  // Усі контакти (у т.ч. з архівів і старої переписки без угод) або лише ті, хто вніс аванс; пошук завжди по всіх
+  const [all, setAll] = useState(false);
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   const hasF = filterCount(filter) > 0;
   // Лише ті, хто вніс аванс (запис 33); усі звернення - на дошці «Угоди»
-  const { data } = useData<Client[]>(`/api/clients?limit=${hasF ? 500 : 200}&f=${fq({ ...filter, q: term.trim() || undefined })}`);
+  const { data } = useData<Client[]>(`/api/clients?limit=${hasF || all ? 500 : 200}&f=${fq({ ...filter, q: term.trim() || undefined, ...(all || term.trim() ? { customersOnly: false } : {}) })}`);
   const canMerge = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canMerge ? "/api/duplicates" : null);
   const userName = (id: string | null) => users?.find((u) => u.id === id)?.fullName ?? "—";
@@ -32,13 +34,12 @@ export function ClientsList() {
     <div className="page">
       <div className="page-head">
         <h1>Клієнти</h1>
-        <span className="small muted">ті, хто вніс аванс</span>
+        <div className="chips">
+          <button className={`chip ${!all ? "active" : ""}`} onClick={() => setAll(false)}>Внесли аванс</button>
+          <button className={`chip ${all ? "active" : ""}`} onClick={() => setAll(true)}>Усі контакти</button>
+        </div>
         <div className="spacer" />
-        <label className="search">
-          <Icon name="search" size={18} />
-          <input placeholder="Імʼя, телефон, email або @нік" value={q} onChange={(e) => setQ(e.target.value)} />
-        </label>
-        <FilterButton value={filter} onChange={setFilter} fields={CLIENT_FIELDS} />
+        <FilterButton value={filter} onChange={setFilter} fields={CLIENT_FIELDS} search={{ value: q, onChange: setQ, placeholder: "Пошук по всіх контактах: імʼя, телефон, @нік" }} />
         {hasF && canDo(me, "clients", "edit") && <button className="btn" onClick={() => setSaving(true)}>Зберегти як кластер</button>}
         {canDo(me, "clients", "create") && <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Новий клієнт</button>}
       </div>

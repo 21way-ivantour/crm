@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "./components";
 import { INQUIRY, PLATFORM } from "./labels";
 import type { Direction, Pipeline, UserLite } from "./types";
@@ -11,7 +11,7 @@ export type Filter = {
   directionIds?: string[]; tagCodes?: string[]; status?: ("open" | "won" | "lost")[];
   createdFrom?: string; createdTo?: string; msgFrom?: string; msgTo?: string; msgClientOnly?: boolean;
   utmSource?: string; utmMedium?: string; utmCampaign?: string; campaign?: string; geo?: string;
-  platforms?: string[]; unreadOnly?: boolean; departureId?: string; excludedOnly?: boolean;
+  platforms?: string[]; unreadOnly?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
 };
 type Tag = { code: string; name: string; group: string | null };
 export type FilterField = "stages" | "responsible" | "source" | "direction" | "tags" | "status" | "created" | "messages" | "utm" | "platforms" | "unread" | "excluded";
@@ -50,28 +50,62 @@ function Multi({ options, value, onChange }: { options: { v: string; label: stri
   );
 }
 
-/** Кнопка «Фільтри» з великою панеллю будь-яких комбінацій (запис 7) */
-export function FilterButton({ value, onChange, fields, pipelineCode }: { value: Filter; onChange: (f: Filter) => void; fields: FilterField[]; pipelineCode?: string }) {
+/**
+ * Пошук і фільтри в одному вікні по центру екрана (записи 45, 47): кнопка виглядає як поле пошуку,
+ * у вікні - рядок пошуку, швидкі перемикачі і всі поля фільтра. Застосовується одразу, «Готово» закриває.
+ */
+export function FilterButton({ value, onChange, fields, pipelineCode, search, quick, footerExtra }: {
+  value: Filter; onChange: (f: Filter) => void; fields: FilterField[]; pipelineCode?: string;
+  search?: { value: string; onChange: (v: string) => void; placeholder: string };
+  quick?: ReactNode; footerExtra?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, [open]);
-  const n = filterCount(value);
+  const n = filterCount(value) + (quickCount(quick));
+  const label = search?.value ? search.value : search ? search.placeholder : "Фільтри";
   return (
-    <div ref={ref} style={{ position: "relative" }}>
-      <button className={`chip ${n ? "active" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><Icon name="filter" size={14} /> Фільтри{n ? <span className="fcount" style={{ background: "#fff", color: "var(--ink)" }}>{n}</span> : null}</span>
+    <>
+      <button className={`search-trigger ${n || search?.value ? "active" : ""}`} onClick={() => setOpen(true)} aria-haspopup="dialog">
+        <Icon name={search ? "search" : "filter"} size={16} />
+        <span className={`ellipsis ${search?.value ? "" : "muted"}`}>{label}</span>
+        {n > 0 && <span className="fcount">{n}</span>}
       </button>
-      {open && <div className="filter-panel"><FilterBody value={value} onChange={onChange} fields={fields} pipelineCode={pipelineCode} onClose={() => setOpen(false)} /></div>}
-    </div>
+      {open && (
+        <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+          <div className="modal search-modal" role="dialog" aria-label="Пошук і фільтри">
+            <div className="modal-head"><h2>{search ? "Пошук і фільтри" : "Фільтри"}</h2><button className="icon-btn" onClick={() => setOpen(false)} aria-label="Закрити"><Icon name="x" size={18} /></button></div>
+            {search && (
+              <div className="search" style={{ boxShadow: "none", width: "100%", marginBottom: 16 }}>
+                <Icon name="search" size={16} />
+                <input autoFocus placeholder={search.placeholder} value={search.value} onChange={(e) => search.onChange(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") setOpen(false); }} />
+                {search.value && <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => search.onChange("")} aria-label="Очистити"><Icon name="x" size={14} /></button>}
+              </div>
+            )}
+            {quick && <div className="field" style={{ marginBottom: 16 }}><label className="label">Швидко</label><div className="multi">{quick}</div></div>}
+            <FilterBody value={value} onChange={onChange} fields={fields} pipelineCode={pipelineCode} onClose={() => setOpen(false)} footerExtra={footerExtra} />
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
-export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose }: { value: Filter; onChange: (f: Filter) => void; fields: FilterField[]; pipelineCode?: string; onClose?: () => void }) {
+/** Скільки швидких перемикачів увімкнено (кнопки з класом active) */
+function quickCount(q: ReactNode): number {
+  let n = 0;
+  const walk = (x: ReactNode) => {
+    if (Array.isArray(x)) return x.forEach(walk);
+    if (x && typeof x === "object" && "props" in x) {
+      const props = (x as { props: { className?: string; children?: ReactNode } }).props;
+      if (typeof props.className === "string" && /\bactive\b/.test(props.className)) n++;
+      else walk(props.children);
+    }
+  };
+  walk(q);
+  return n;
+}
+
+export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, footerExtra }: { value: Filter; onChange: (f: Filter) => void; fields: FilterField[]; pipelineCode?: string; onClose?: () => void; footerExtra?: ReactNode }) {
   const users = useRef0<UserLite[]>("/api/users");
   const directions = useRef0<Direction[]>("/api/directions");
   const tags = useRef0<Tag[]>("/api/tags");
@@ -117,6 +151,8 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose }
           <input type="checkbox" checked={!!f.excludedOnly} onChange={(e) => set({ excludedOnly: e.target.checked })} /> показати контакти «Поза воронкою»</label>}
       </div>
       <div className="modal-foot" style={{ marginTop: 16 }}>
+        {footerExtra}
+        <span className="spacer" />
         <button className="btn btn-ghost" onClick={() => onChange(cleanFilter({ q: f.q, pipelineCode: f.pipelineCode }))}>Скинути</button>
         {onClose && <button className="btn btn-primary" onClick={onClose}>Готово</button>}
       </div>

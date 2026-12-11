@@ -34,7 +34,7 @@ const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name
 
 // ---------- Вкладки клієнтів (Журнал правок, запис 3): одна вкладка на клієнта, переживають оновлення сторінки ----------
 type Tab = { id: string; name: string };
-type TabsApi = { tabs: Tab[]; open: (id: string, name?: string, opts?: { deal?: string }) => void; close: (id: string) => void; rename: (id: string, name: string) => void };
+type TabsApi = { tabs: Tab[]; open: (id: string, name?: string, opts?: { deal?: string }) => void; openMany: (items: { id: string; name: string; deal?: string | null }[]) => void; close: (id: string) => void; rename: (id: string, name: string) => void };
 const TabsCtx = createContext<TabsApi | null>(null);
 export const useTabs = () => useContext(TabsCtx)!;
 const TABS_KEY = "crm.clientTabs";
@@ -53,6 +53,18 @@ function useClientTabs(): TabsApi {
     });
     router.push(`/clients/${id}${opts?.deal ? `?deal=${opts.deal}` : ""}`);
   }, [router]);
+  /** Кілька вкладок одразу (запис 51): відкриваються всі, активна - перша */
+  const openMany = useCallback((items: { id: string; name: string; deal?: string | null }[]) => {
+    if (!items.length) return;
+    setTabs((cur) => {
+      const next = [...cur];
+      for (const it of items) if (!next.some((t) => t.id === it.id)) next.push({ id: it.id, name: it.name || "Клієнт" });
+      localStorage.setItem(TABS_KEY, JSON.stringify(next));
+      return next;
+    });
+    const f = items[0]!;
+    router.push(`/clients/${f.id}${f.deal ? `?deal=${f.deal}` : ""}`);
+  }, [router]);
   const close = (id: string) => {
     const idx = tabs.findIndex((t) => t.id === id);
     const next = tabs.filter((t) => t.id !== id);
@@ -70,7 +82,7 @@ function useClientTabs(): TabsApi {
       return next;
     });
   }, []);
-  return { tabs, open, close, rename };
+  return { tabs, open, openMany, close, rename };
 }
 
 function TabsBar({ tabs }: { tabs: TabsApi }) {
@@ -130,7 +142,7 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
       <TabsCtx.Provider value={tabs}>
         <div className={`app ${collapsed ? "collapsed" : ""}`}>
           <aside className="sidebar">
-            <div className="brand"><img src="/logo.svg" alt="21° WAY" className="brand-logo" style={{ objectFit: "contain" }} /><span className="brand-name">21° WAY CRM</span></div>
+            <div className="brand"><img src="/logo.svg" alt="21° WAY" className="brand-logo" style={{ objectFit: "contain" }} /></div>
             <button className="icon-btn collapse-btn" onClick={toggle} title={collapsed ? "Розгорнути меню" : "Згорнути меню"} aria-label={collapsed ? "Розгорнути меню" : "Згорнути меню"}>
               <Icon name={collapsed ? "chevronRight" : "back"} size={16} />
             </button>

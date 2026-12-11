@@ -3,10 +3,11 @@ import Link from "next/link";
 import { api, ApiError } from "./api";
 import { Empty, toast } from "./components";
 import { PRIORITY } from "./labels";
-import { canDo, useMe } from "./Shell";
+import { canDo, useMe, useTabs } from "./Shell";
 import { useData } from "./useData";
 
-type Problem = { code: string; severity: "high" | "medium" | "low"; title: string; count: number; sample?: Record<string, unknown>[] };
+type Target = { clientId: string; dealId: string | null; name: string };
+type Problem = { code: string; severity: "high" | "medium" | "low"; title: string; count: number; sample?: Record<string, unknown>[]; targets?: Target[] };
 const LINK: Record<string, { href: string; text: string }> = {
   unanswered: { href: "/deals", text: "До угод" },
   duplicates: { href: "/clients", text: "До клієнтів" },
@@ -16,6 +17,7 @@ const LINK: Record<string, { href: string; text: string }> = {
 /** Що зламалося або чекає людини: з кнопкою «Повторити» для подій і відправок */
 export function ProblemsScreen() {
   const me = useMe();
+  const tabs = useTabs();
   const { data, reload } = useData<Problem[]>("/api/problems", 30000);
   const canFix = canDo(me, "settings", "edit");
 
@@ -33,8 +35,16 @@ export function ProblemsScreen() {
             <span className={`pill sev-${p.severity}`}>{PRIORITY[p.severity]}</span>
             <h3 style={{ flex: 1 }}>{p.title}</h3>
             <span className="stat" style={{ fontSize: 22 }}>{p.count}</span>
-            {LINK[p.code] && <Link className="btn btn-sm" href={LINK[p.code]!.href}>{LINK[p.code]!.text}</Link>}
+            {p.targets && p.targets.length > 0
+              ? <button className="btn btn-sm btn-primary" onClick={() => tabs.openMany(p.targets!.map((t) => ({ id: t.clientId, name: t.name, deal: t.dealId })))}>
+                  Відкрити {p.targets.length === 1 ? "угоду" : `усі ${p.targets.length} у вкладках`}</button>
+              : LINK[p.code] && <Link className="btn btn-sm" href={LINK[p.code]!.href}>{LINK[p.code]!.text}</Link>}
           </div>
+          {p.targets && p.targets.length > 0 && (
+            <div className="chips" style={{ marginTop: 10 }}>
+              {p.targets.map((t) => <button key={t.clientId} className="chip" onClick={() => tabs.open(t.clientId, t.name, t.dealId ? { deal: t.dealId } : undefined)}>{t.name}</button>)}
+            </div>
+          )}
           {p.code === "events_failed" && p.sample?.map((s) => (
             <div key={String(s.id)} className="small" style={{ display: "flex", gap: 10, padding: "8px 0", borderTop: "1px solid var(--hairline-soft)", marginTop: 8 }}>
               <span className="muted">{String(s.provider)}</span><span className="ellipsis" style={{ flex: 1 }}>{String(s.error ?? "")}</span>
