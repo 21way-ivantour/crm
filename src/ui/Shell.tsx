@@ -22,6 +22,7 @@ const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name
   // Розділу «Чати» немає (запис 26): переписка - всередині угоди; значок на «Угодах» - угоди з непрочитаним
   { href: "/deals", label: "Угоди", icon: "board", section: "deals", badge: "deals" },
   { href: "/clients", label: "Клієнти", icon: "users", section: "clients" },
+  { href: "/groups", label: "Групи", icon: "chat", section: "chats" },
   { href: "/clusters", label: "Кластери", icon: "layers", section: "clients" },
   { href: "/tasks", label: "Задачі", icon: "check", section: "tasks", badge: "tasks" },
   { href: "/departures", label: "Виїзди", icon: "map", section: "departures" },

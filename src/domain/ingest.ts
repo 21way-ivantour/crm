@@ -337,9 +337,9 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   const account = await ensureAccount(ex, ev);
   if (ev.chatLookup) {
     const chat = await resolveChat(ex, account, ev);
-    // Канали зберігаємо як групу (запис 57: усі чати без відбору)
-    const kind = chat.kind === "channel" ? "group" as const : chat.kind;
-    ev = { ...ev, conversationKind: kind, groupTitle: kind === "group" ? chat.title : null, contact: kind === "direct" ? chat.contact : null, chatLookup: false };
+    // Telegram-канали не потрібні (запис 61), групи - так
+    if (chat.kind === "channel") return { status: "ignored" };
+    ev = { ...ev, conversationKind: chat.kind, groupTitle: chat.kind === "group" ? chat.title : null, contact: chat.kind === "direct" ? chat.contact : null, chatLookup: false };
   }
   const m = ev.message;
   let identityId: string | null = null;

@@ -195,6 +195,8 @@ export const conversations = pgTable("conversations", {
   /** Коли догружено прошлу переписку і перевірено рекламне джерело у посередника (записи 39-41) */
   historySyncedAt: ts("history_synced_at"),
   historyAttempts: integer("history_attempts").notNull().default(0),
+  /** Telegram-канал (не група): не завантажуємо і не показуємо - запис 61 */
+  isChannel: boolean("is_channel").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("conversations_ext_uq").on(t.channelAccountId, t.externalId),

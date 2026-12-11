@@ -38,5 +38,13 @@ export async function runAutoSetup(force = false) {
     await db.insert(schema.syncJobs).values({ channelAccountId: a.id });
     changes++;
   }
+  // Постійна синхронізація (запис 61): кожні 6 годин - свіжий список чатів; нові чати і пропущені повідомлення догружаються
+  const stale = await db.execute(sql`select a.id from channel_accounts a
+    where a.provider in ('zernio','unipile') and a.external_id <> 'unknown' and a.is_active
+    and not exists (select 1 from sync_jobs j where j.channel_account_id = a.id and (j.status in ('queued','running') or j.created_at > now() - interval '6 hours'))`);
+  for (const r of stale as unknown as { id: string }[]) {
+    await db.insert(schema.syncJobs).values({ channelAccountId: r.id });
+    changes++;
+  }
   return changes;
 }

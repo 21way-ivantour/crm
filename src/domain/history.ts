@@ -59,6 +59,7 @@ async function ingestHistory(ev: MessageEvent) {
 
 /** Догрузка однієї розмови */
 export async function backfillConversation(conv: Conv, account: Account) {
+  const incremental = conv.historyAttempts < 0;
   let referral: Referral | null = null;
   let count = 0;
   if (account.provider === "zernio") {
@@ -78,21 +79,25 @@ export async function backfillConversation(conv: Conv, account: Account) {
     let cursor: string | null = null;
     do {
       const page = await remote.zernioMessages(conv.externalId, account.externalId, cursor);
+      let fresh = 0;
       for (const m of page.items) {
         const ev = zernioHistoryMessage(account, conv.externalId, m, contact);
-        if (ev) { await ingestHistory(ev); count++; }
+        if (ev) { const r = await ingestHistory(ev); count++; if (r.status === "done") fresh++; }
       }
       cursor = page.next;
+      if (incremental && fresh === 0) break;
     } while (cursor && count < MAX_PER_CHAT);
   } else if (account.provider === "unipile") {
     let cursor: string | null = null;
     do {
       const page = await remote.unipileMessages(account.externalId, conv.externalId, cursor);
+      let fresh = 0;
       for (const m of page.items) {
         const ev = unipileMessageToEvent(account.externalId, account.name, m, { history: true });
-        if (ev) { await ingestHistory(ev); count++; }
+        if (ev) { const r = await ingestHistory(ev); count++; if (r.status === "done") fresh++; }
       }
       cursor = page.items.length ? page.next : null;
+      if (incremental && fresh === 0) break;
     } while (cursor && count < MAX_PER_CHAT);
   }
   await db.transaction((tx) => afterHistory(tx, conv.id, account, referral));
@@ -106,7 +111,7 @@ export async function backfillConversation(conv: Conv, account: Account) {
 export async function afterHistory(ex: Executor, convId: string, account: Account, referral: Referral | null) {
   const conv = await ex.query.conversations.findFirst({ where: eq(schema.conversations.id, convId) });
   if (!conv) return;
-  await ex.update(schema.conversations).set({ historySyncedAt: new Date() }).where(eq(schema.conversations.id, convId));
+  await ex.update(schema.conversations).set({ historySyncedAt: new Date(), historyAttempts: 0 }).where(eq(schema.conversations.id, convId));
   if (conv.kind !== "direct" || !conv.clientId) return;
   const clientId = conv.clientId;
   const client = await ex.query.clients.findFirst({ where: eq(schema.clients.id, clientId), columns: { excludedAt: true } });
@@ -138,9 +143,11 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
     if (ad) await applyAdToDeal(ex, open.id, clientId, account.id, ad, first?.sentAt ?? open.createdAt, 30 * 86400_000);
     return;
   }
-  // Розмова лише з минулого: угода, якщо переписка свіжа і в клієнта не було угод
+  // Розмова лише з минулого: угода, якщо в клієнта не було угод. Telegram - без обмеження давності (запис 61),
+  // Instagram/Facebook/WhatsApp - лише свіжа переписка
   const last = conv.lastMessageAt;
-  if (!first || !last || Date.now() - last.getTime() > RECENT_MS) return;
+  if (!first || !last) return;
+  if (account.provider !== "unipile" && Date.now() - last.getTime() > RECENT_MS) return;
   if (await hasEarlierDeals(ex, clientId)) return;
   const anyOut = await ex.query.messages.findFirst({ where: and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "out"), sql`${schema.messages.senderType} <> 'automation'`) });
   let inquiryType: InquiryType = first.direction === "in" ? "organic" : "outbound";
@@ -165,7 +172,7 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
 export async function runHistoryBackfill(limit = 3) {
   const rows = await db.select({ c: schema.conversations, a: schema.channelAccounts }).from(schema.conversations)
     .innerJoin(schema.channelAccounts, eq(schema.channelAccounts.id, schema.conversations.channelAccountId))
-    .where(and(isNull(schema.conversations.historySyncedAt), lt(schema.conversations.historyAttempts, 5),
+    .where(and(isNull(schema.conversations.historySyncedAt), lt(schema.conversations.historyAttempts, 5), eq(schema.conversations.isChannel, false),
       sql`${schema.channelAccounts.provider} in ('zernio','unipile')`,
       sql`${schema.conversations.externalId} not like 'comments:%'`,
       lt(schema.conversations.createdAt, new Date(Date.now() - 15_000))))
@@ -193,8 +200,13 @@ async function conversationFromList(account: Account, item: any) {
   let title: string | null = null;
   let contact: ContactInfo | null = null;
   if (account.provider === "unipile") {
-    // Канали теж зберігаємо (запис 57) - як групу, без клієнта
-    kind = item.is_group || item.is_channel || item.type === "group" || item.type === "channel" ? "group" : "direct";
+    // Telegram-канали не завантажуємо (запис 61); групи (у т.ч. групи заїздів) - так
+    if (item.is_channel || item.type === "channel") {
+      await db.update(schema.conversations).set({ isChannel: true, historySyncedAt: new Date() })
+        .where(and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ext)));
+      return false;
+    }
+    kind = item.is_group || item.type === "group" ? "group" : "direct";
     title = str(item.name);
     const uid = str(pick(item, "user_id", "attendee_provider_id"));
     if (kind === "direct" && uid) contact = { externalUserId: uid, displayName: title, avatarUrl: telegramAvatarPath(account.externalId, uid) };
@@ -208,7 +220,15 @@ async function conversationFromList(account: Account, item: any) {
   const lastAt = str(pick(item, "last_message_timestamp", "updatedTime", "updatedAt"));
   await db.transaction(async (tx) => {
     const exists = await tx.query.conversations.findFirst({ where: and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ext)) });
-    if (exists) return;
+    if (exists) {
+      // Постійна досинхронізація (запис 61): у посередника є новіші повідомлення, ніж у CRM (вебхук міг пропустити) - догрузити
+      const at = lastAt ? toDate(lastAt) : null;
+      if (at && exists.historySyncedAt && (!exists.lastMessageAt || at.getTime() - exists.lastMessageAt.getTime() > 60_000)) {
+        // historyAttempts = -1 - «лише нове»: догрузка зупиниться на першій сторінці без нових повідомлень
+        await tx.update(schema.conversations).set({ historySyncedAt: null, historyAttempts: -1 }).where(eq(schema.conversations.id, exists.id));
+      }
+      return;
+    }
     let identityId: string | null = null;
     let clientId: string | null = null;
     if (contact) {

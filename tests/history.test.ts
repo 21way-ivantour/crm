@@ -109,7 +109,7 @@ describe("минула переписка (записи 40-41)", () => {
     expect((await db.query.conversations.findFirst({ where: eq(schema.conversations.id, conv!.id) }))!.historySyncedAt).not.toBeNull();
   });
 
-  it("повне завантаження Telegram: розмови зі списку, свіжа - з угодою, давня - без угоди, канали теж зберігаються", async () => {
+  it("повне завантаження Telegram: розмови зі списку, і свіжа, і давня - з угодою, канали пропускаються", async () => {
     const [account] = await db.insert(schema.channelAccounts).values({ provider: "unipile", platform: "telegram", externalId: "acc_tg1", name: "Telegram Іван" }).returning();
     const now = Date.now();
     setRemote({
@@ -133,17 +133,24 @@ describe("минула переписка (записи 40-41)", () => {
     await runSyncJobs();
     const job = await db.query.syncJobs.findFirst();
     expect(job!.status).toBe("done");
-    expect(job!.chatsFound).toBe(3);
+    expect(job!.chatsFound).toBe(2);
     await db.update(schema.conversations).set({ createdAt: new Date(now - 60_000) });
-    expect(await runHistoryBackfill(10)).toBe(3);
-    const chan = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "chan") });
-    expect(chan!.kind).toBe("group");
-    expect(chan!.clientId).toBeNull();
+    expect(await runHistoryBackfill(10)).toBe(2);
+    expect(await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "chan") })).toBeUndefined();
     const anna = await clientOf("u-anna");
     const [d] = await dealsOf(anna);
     expect(d!.d.inquiryType).toBe("organic");
     expect(d!.stage).toBe("in_work");
-    expect(await dealsOf(await clientOf("u-petro"))).toHaveLength(0);
+    // Telegram - без обмеження давності (запис 61)
+    expect(await dealsOf(await clientOf("u-petro"))).toHaveLength(1);
+    // Повторний список чатів: у Анни новіше повідомлення, ніж у CRM - розмова стає в чергу на догрузку лише нового
+    await db.update(schema.syncJobs).set({ status: "done", createdAt: new Date(now - 7 * 3600_000) });
+    setRemote({ unipileChats: async () => ({ items: [{ id: "chat-new", type: "1to1", name: "Анна", user_id: "u-anna", last_message_timestamp: new Date().toISOString() }], next: null }) });
+    await startAccountSync(account!.id, null);
+    await runSyncJobs();
+    const annaConv = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "chat-new") });
+    expect(annaConv!.historySyncedAt).toBeNull();
+    expect(annaConv!.historyAttempts).toBe(-1);
     const msgs = await db.select().from(schema.messages).where(eq(schema.messages.clientId, anna));
     expect(msgs).toHaveLength(2);
     expect((await db.query.clients.findFirst({ where: eq(schema.clients.id, anna) }))!.avatarUrl).toBe("/api/media/tg-avatar/acc_tg1/u-anna");
