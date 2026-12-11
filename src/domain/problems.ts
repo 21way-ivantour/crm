@@ -68,5 +68,15 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
     targets: await targetsFor(ex, sql`exists (select 1 from deals d where d.client_id = c.id and d.status = 'open' and d.responsible_user_id is null and d.deleted_at is null
       and d.last_activity_at >= ${new Date(now.getTime() - 30 * 86400_000).toISOString()}::timestamptz) and c.excluded_at is null`) });
 
+  // Паспорт закінчується: протягом 6 місяців або раніше ніж через 6 місяців після повернення з туру, на який є бронь
+  const passWhere = sql`c.passport_valid_until is not null and c.excluded_at is null and (
+      c.passport_valid_until < (${now.toISOString().slice(0, 10)}::date + interval '6 months')
+      or exists (select 1 from bookings b join departures dp on dp.id = b.departure_id
+        where b.client_id = c.id and b.cancelled_at is null and dp.end_date >= ${now.toISOString().slice(0, 10)}::date
+          and c.passport_valid_until < (dp.end_date + interval '6 months')))`;
+  const passport = await count(ex.execute(sql`select count(*)::int as n from clients c where c.deleted_at is null and ${passWhere}`) as unknown as Promise<{ n: number }[]>);
+  if (passport) out.push({ code: "passport_expiring", severity: "medium", title: "Закінчується паспорт - нагадайте клієнту оновити", count: passport,
+    targets: await targetsFor(ex, passWhere) });
+
   return out;
 }

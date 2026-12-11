@@ -1,7 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Empty } from "./components";
-import { DepartureDealsModal } from "./DashboardScreen";
 import { eur } from "./format";
 import { useData } from "./useData";
 
@@ -31,7 +30,7 @@ export function DeparturesScreen() {
 }
 
 function DepCard({ r }: { r: Row }) {
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
   const d = r.departure;
   const today = new Date().toISOString().slice(0, 10);
   const onTour = !!d.startDate && !!d.endDate && d.startDate <= today && d.endDate >= today;
@@ -41,8 +40,7 @@ function DepCard({ r }: { r: Row }) {
   const sold = r.fromBookings ? r.booked : r.wonDeals;
   const pct = limit ? Math.min(100, Math.round((sold / limit) * 100)) : 0;
   return (
-    <div className="card clickable" style={{ cursor: "pointer" }} onClick={() => setOpen(true)} title="Список угод виїзду">
-      {open && <span onClick={(e) => e.stopPropagation()}><DepartureDealsModal id={d.id} title={d.title} onClose={() => setOpen(false)} /></span>}
+    <a className="card clickable dep-card" href={`/departures/${d.id}`} onClick={(e) => { e.preventDefault(); router.push(`/departures/${d.id}`); }} title="Туристи виїзду">
       <div className="small muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <span style={{ flex: 1 }}>{r.direction ?? "Напрямок не вказано"}</span>
         {onTour && <span className="pill" style={{ background: "var(--accent)", color: "#fff" }}>Зараз у турі</span>}
@@ -61,6 +59,6 @@ function DepCard({ r }: { r: Row }) {
         {d.fullPaymentDaysBefore != null && <><dt>Повна оплата</dt><dd>за {d.fullPaymentDaysBefore} днів до старту</dd></>}
         {d.status && <><dt>Статус</dt><dd>{d.status}</dd></>}
       </dl>
-    </div>
+    </a>
   );
 }

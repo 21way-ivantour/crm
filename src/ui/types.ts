@@ -29,7 +29,7 @@ export type ClientCard = {
   merges: { id: string; mergedClientId: string; mergedName: string; reason: string; createdAt: string }[];
   passport?: Passport | null; hasPassport?: boolean;
 };
-export type Passport = { fullNameLatin?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
+export type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
 export type Duplicate = { id: string; clientA: string; clientB: string; nameA: string; nameB: string; reason: string; createdAt: string };
 export type TimelineItem = { message: Omit<Message, "attachments"> & { conversationId: string }; platform: string; account: string };
 export type InboxItem = {

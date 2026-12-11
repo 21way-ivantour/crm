@@ -154,7 +154,7 @@ export async function setExcluded(ex: Executor, actor: Actor, rawClientId: strin
   return u!;
 }
 
-export type Passport = { fullNameLatin?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
+export type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
 
 /** Паспортні дані: у базі лише зашифровано (ключ FILES_ENCRYPTION_KEY), видно тільки з правом «Паспорти» */
 export function readPassport(customFields: unknown): Passport | null {
@@ -170,7 +170,8 @@ export async function savePassport(ex: Executor, actor: Actor, rawClientId: stri
   const cf = { ...((c.customFields as Record<string, unknown>) ?? {}) };
   const clean = p ? Object.fromEntries(Object.entries(p).filter(([, v]) => typeof v === "string" && v.trim())) : {};
   if (Object.keys(clean).length) cf.passportEnc = sealValue(JSON.stringify(clean)); else delete cf.passportEnc;
-  await ex.update(schema.clients).set({ customFields: cf, updatedAt: new Date() }).where(eq(schema.clients.id, clientId));
+  const valid = typeof clean.validUntil === "string" && /^\d{4}-\d{2}-\d{2}$/.test(clean.validUntil) ? clean.validUntil : null;
+  await ex.update(schema.clients).set({ customFields: cf, passportValidUntil: valid, updatedAt: new Date() }).where(eq(schema.clients.id, clientId));
   // У журнал - лише факт зміни, без значень
   await recordFieldChanges(ex, actor, "client", clientId, { passport: c.customFields && (c.customFields as Record<string, unknown>).passportEnc ? "є" : null }, { passport: Object.keys(clean).length ? "змінено" : null });
   await audit(ex, actor, "client.passport", "client", clientId);

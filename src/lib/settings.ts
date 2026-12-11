@@ -14,6 +14,8 @@ export const SECRET_KEYS = {
   ZERNIO_WEBHOOK_SECRET: { label: "Zernio: секрет вебхука", kind: "webhook" },
   /** Версія 2: секрет видає сам Unipile при створенні вебхука - CRM записує його кнопкою або його вставляють вручну */
   UNIPILE_WEBHOOK_SECRET: { label: "Unipile: секрет вебхука (з кабінету Unipile)", kind: "api" },
+  KOMMO_DOMAIN: { label: "Kommo: адреса акаунта (наприклад ivantour.kommo.com)", kind: "api" },
+  KOMMO_TOKEN: { label: "Kommo: довгостроковий токен", kind: "api" },
   CHATPLACE_WEBHOOK_SECRET: { label: "ChatPlace: секрет", kind: "webhook" },
   TILDA_WEBHOOK_SECRET: { label: "Tilda: секрет", kind: "webhook" },
 } as const;

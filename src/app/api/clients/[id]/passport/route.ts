@@ -11,7 +11,7 @@ export const PUT = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
   const u = await requireUser(req, "clients", "edit");
   if (!canSee(u.permissions, "passport")) throw forbidden();
   const s = z.string().max(200).optional();
-  const b = await body(req, z.object({ passport: z.object({ fullNameLatin: s, number: s, issuedAt: s, validUntil: s, issuedBy: s, nationality: s }).nullable() }));
+  const b = await body(req, z.object({ passport: z.object({ fullNameLatin: s, series: s, number: s, issuedAt: s, validUntil: s, issuedBy: s, nationality: s }).nullable() }));
   const id = (await ctx.params).id;
   await db.transaction((tx) => savePassport(tx, actorOf(u, req), id, b.passport));
   return { ok: true };

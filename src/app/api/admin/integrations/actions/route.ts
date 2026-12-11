@@ -5,6 +5,9 @@ import { db, schema } from "../../../../../db/client";
 import { audit } from "../../../../../domain/audit";
 import { startAccountSync } from "../../../../../domain/history";
 import { runAdSync } from "../../../../../domain/ads";
+import { KOMMO_MAIN_PIPELINE, startKommoImport } from "../../../../../domain/kommo";
+import { autoLinkClients } from "../../../../../domain/autolink";
+import { kommoPipelineStatuses } from "../../../../../connectors/kommoApi";
 import { unipileCreateWebhook, unipileListAccounts } from "../../../../../connectors/unipileApi";
 import { setSecret } from "../../../../../lib/settings";
 import { AppError } from "../../../../../lib/errors";
@@ -19,7 +22,7 @@ import { actorOf, body, handle, requireUser } from "../../../../../server/http";
  */
 export const POST = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "settings", "edit");
-  const b = await body(req, z.object({ action: z.enum(["unipile_webhook", "unipile_accounts", "sync", "ads_sync"]), accountId: z.string().uuid().optional() }));
+  const b = await body(req, z.object({ action: z.enum(["unipile_webhook", "unipile_accounts", "sync", "ads_sync", "kommo_import", "kommo_check", "autolink"]), accountId: z.string().uuid().optional() }));
   const actor = actorOf(u, req);
   const wrap = async <T>(f: () => Promise<T>) => {
     try { return await f(); } catch (e) { throw new AppError("provider_error", (e as Error).message.slice(0, 300)); }
@@ -46,6 +49,21 @@ export const POST = handle(async (req: NextRequest) => {
     const n = await wrap(() => runAdSync(true));
     await audit(db, actor, "integration.ads_sync", "integration", undefined, { ads: n });
     return { ok: true, ads: n };
+  }
+  if (b.action === "kommo_check") {
+    const p = await wrap(() => kommoPipelineStatuses(KOMMO_MAIN_PIPELINE));
+    return { ok: true, pipeline: p.name, stages: p.statuses.length };
+  }
+  if (b.action === "kommo_import") {
+    await wrap(() => kommoPipelineStatuses(KOMMO_MAIN_PIPELINE));
+    const job = await startKommoImport(u.id);
+    await audit(db, actor, "integration.kommo_import", "integration", undefined, { job: job.id });
+    return { ok: true, jobId: job.id };
+  }
+  if (b.action === "autolink") {
+    const r = await autoLinkClients(db);
+    await audit(db, actor, "integration.autolink", "integration", undefined, r);
+    return { ok: true, ...r };
   }
   if (!b.accountId) throw new AppError("bad_request", "Не вказано акаунт");
   const acc = await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, b.accountId) });

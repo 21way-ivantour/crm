@@ -180,6 +180,7 @@ export function ClientWorkspace({ id }: { id: string }) {
             <div style={{ marginTop: 10 }}>
               <div className="label" style={{ marginBottom: 2 }}>Паспорт <span className="muted" style={{ fontWeight: 400 }}>· зберігається зашифровано</span></div>
               <InlineText label="Латиницею" value={card.passport?.fullNameLatin} save={savePassport("fullNameLatin")} disabled={!canEdit} placeholder="SURNAME NAME" />
+              <InlineText label="Серія" value={card.passport?.series} save={savePassport("series")} disabled={!canEdit} normalize={(v) => v.toUpperCase()} />
               <InlineText label="Номер" value={card.passport?.number} save={savePassport("number")} disabled={!canEdit} />
               <InlineText label="Громадянство" value={card.passport?.nationality} save={savePassport("nationality")} disabled={!canEdit} />
               <InlineText label="Дата видачі" type="date" value={card.passport?.issuedAt} save={savePassport("issuedAt")} disabled={!canEdit} />

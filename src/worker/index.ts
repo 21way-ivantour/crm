@@ -13,6 +13,8 @@ import { runHistoryBackfill, runSyncJobs } from "../domain/history";
 import { runAdSync } from "../domain/ads";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
+import { runKommoImport } from "../domain/kommo";
+import { autoLinkClients } from "../domain/autolink";
 
 let stopping = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,6 +32,10 @@ async function tick(n: number) {
   if (n % 5 === 2) history += await runSyncJobs().catch((e) => { console.error("Завантаження історії акаунта:", e); return 0; });
   // Імпорт архіву Instagram (запис 42) - порціями по 15 розмов
   if (n % 2 === 0) history += await runArchiveImport(15).catch((e) => { console.error("Імпорт архіву Instagram:", e); return 0; });
+  // Ретро-дані з Kommo (записи 69, 70) - сторінка з 250 угод приблизно раз на 10 секунд
+  if (n % 5 === 4) history += await runKommoImport().catch((e) => { console.error("Імпорт Kommo:", e); return 0; });
+  // Автозвʼязка карток (запис 62): таблиця / Kommo ↔ переписка - приблизно раз на 10 хвилин
+  if (n % 300 === 15) await autoLinkClients(db).then((r) => { if (r.merged) console.log("Автозвʼязка:", r); }).catch((e) => console.error("Автозвʼязка:", e));
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
   if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));

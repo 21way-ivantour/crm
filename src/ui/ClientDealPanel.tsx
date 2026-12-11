@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { api, ApiError } from "./api";
 import { BookingsBox } from "./BookingsBox";
+import { MembersBox } from "./MembersBox";
 import { askText, Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
 import { dateTime, eur } from "./format";
 import { INQUIRY } from "./labels";
@@ -25,7 +26,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
 
   const deals = card?.deals ?? [];
   const deal = useMemo(() => deals.find((d) => d.id === focusDealId) ?? deals.find((d) => d.status === "open") ?? deals[0], [deals, focusDealId]);
-  if (!card) return <div className="muted">Завантаження…</div>;
+  if (!card) return <div className="muted" style={{ minHeight: 360 }}>Завантаження…</div>;
   const c = card.client;
   const pipe = pipelines?.find((p) => p.id === deal?.pipelineId);
   const canEdit = canDo(me, "deals", "edit");
@@ -146,7 +147,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
               {tpOf(deal).map((t) => <TouchpointRow key={t.id} t={t} />)}
             </div>
           )}
-          <BookingsBox clientId={c.id} dealId={deal.id} onChanged={() => { reload(); onChanged?.(); }} />
+          <MembersBox dealId={deal.id} hasDeparture={!!deal.departureId} onChanged={() => { reload(); onChanged?.(); }} />
         </div>
       )}
 

@@ -8,6 +8,7 @@ import { ensureWebhookSecrets, getSecret, isSecretKey, secretSource, SECRET_KEYS
 import { AppError } from "../../../../lib/errors";
 import { actorOf, body, handle, requireUser } from "../../../../server/http";
 import { syncStatus } from "../../../../domain/history";
+import { kommoStatus } from "../../../../domain/kommo";
 
 /** Сторінка «Інтеграції»: ключі посередників, готові адреси вебхуків, підключені акаунти */
 export const GET = handle(async (req: NextRequest) => {
@@ -20,7 +21,7 @@ export const GET = handle(async (req: NextRequest) => {
     return {
       key: k, label: meta.label, kind: meta.kind, source: await secretSource(k),
       // Ключі API назад не показуємо - лише останні 4 символи; секрети вебхуків потрібні для копіювання
-      preview: !v ? null : meta.kind === "webhook" ? v : k === "UNIPILE_DSN" ? v : `••••${v.slice(-4)}`,
+      preview: !v ? null : meta.kind === "webhook" ? v : k === "UNIPILE_DSN" || k === "KOMMO_DOMAIN" ? v : `••••${v.slice(-4)}`,
     };
   }));
   const s = async (k: SecretKey) => encodeURIComponent((await getSecret(k)) ?? "");
@@ -36,7 +37,7 @@ export const GET = handle(async (req: NextRequest) => {
     lastEventAt: schema.channelAccounts.lastEventAt, ownerUserId: schema.channelAccounts.ownerUserId,
   }).from(schema.channelAccounts).orderBy(asc(schema.channelAccounts.platform), asc(schema.channelAccounts.name));
   const [ads] = await db.execute(sql`select count(*)::int as total, count(*) filter (where status = 'active')::int as active, max(synced_at) as synced from ad_catalog where synced_at is not null`) as unknown as { total: number; active: number; synced: string | null }[];
-  return { keys, webhooks, accounts, sync: await syncStatus(), ads };
+  return { keys, webhooks, accounts, sync: await syncStatus(), ads, kommo: await kommoStatus() };
 });
 
 /** Зберегти ключ (value: null - видалити) або створити новий секрет вебхука (regenerate: true) */

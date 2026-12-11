@@ -10,13 +10,14 @@ type Key = { key: string; label: string; kind: "api" | "webhook"; source: "db" |
 type Account = { id: string; provider: string; platform: string; externalId: string; name: string; isActive: boolean; lastEventAt: string | null; ownerUserId?: string | null };
 type Job = { id: string; channelAccountId: string; status: "queued" | "running" | "done" | "failed"; chatsFound: number; error: string | null; createdAt: string; finishedAt: string | null };
 type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
-type Data = { keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null } };
+type KommoJob = { id: string; status: "queued" | "running" | "done" | "failed"; total: number; leads: number; contacts: number; clientsCreated: number; clientsLinked: number; deals: number; error: string | null; createdAt: string; finishedAt: string | null };
+type Data = { kommo?: KommoJob | null; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null } };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
 const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
 
 async function action(b: { action: string; accountId?: string }) {
-  return api<{ ok: boolean; found?: number; added?: number; ads?: number }>("/api/admin/integrations/actions", { body: b });
+  return api<{ ok: boolean; found?: number; added?: number; ads?: number; pipeline?: string; stages?: number; merged?: number; skipped?: number }>("/api/admin/integrations/actions", { body: b });
 }
 
 async function copy(text: string) {
@@ -68,6 +69,8 @@ export function IntegrationsScreen() {
         <CopyRow label="Події" value={UNIPILE_EVENTS} />
         <KeyRow k={k("UNIPILE_WEBHOOK_SECRET")} onSaved={reload} placeholder="Секрет вебхука з кабінету Unipile" />
       </div>
+
+      <KommoCard data={data} k={k} reload={reload} />
 
       <ArchiveImport accounts={data.accounts.filter((a) => a.platform === "instagram")} />
       <BookingSheetImport />
@@ -257,7 +260,7 @@ function ArchiveImport({ accounts }: { accounts: Account[] }) {
 function BookingSheetImport() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<{ departures: number; departuresRemoved: number; clients: number; bookings: number; cancelled: number; payments: number; deals: number; skipped: number } | null>(null);
+  const [res, setRes] = useState<{ departures: number; departuresRemoved: number; clients: number; bookings: number; cancelled: number; payments: number; deals: number; skipped: number; linked?: number } | null>(null);
   async function upload() {
     if (!file) return;
     setBusy(true);
@@ -277,7 +280,46 @@ function BookingSheetImport() {
         <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <button className="btn btn-primary" disabled={!file || busy} onClick={upload}>{busy ? "Завантажую…" : "Завантажити таблицю"}</button>
       </div>
-      {res && <div className="small" style={{ marginTop: 8 }}>Виїздів {res.departures}{res.departuresRemoved ? ` (прибрано старих ${res.departuresRemoved})` : ""} · клієнтів {res.clients} · броней {res.bookings}{res.cancelled ? `, з них відмін ${res.cancelled}` : ""} · оплат {res.payments} · нових угод {res.deals}{res.skipped ? ` · пропущено рядків ${res.skipped}` : ""}</div>}
+      {res && <div className="small" style={{ marginTop: 8 }}>Виїздів {res.departures}{res.departuresRemoved ? ` (прибрано старих ${res.departuresRemoved})` : ""} · клієнтів {res.clients} · броней {res.bookings}{res.cancelled ? `, з них відмін ${res.cancelled}` : ""} · оплат {res.payments} · нових угод {res.deals}{res.skipped ? ` · пропущено рядків ${res.skipped}` : ""}{res.linked ? ` · звʼязано з переписками ${res.linked}` : ""}</div>}
+    </div>
+  );
+}
+
+/** Kommo (записи 69, 70, 76): адреса акаунта і довгостроковий токен вводяться тут; завантажується лише «Головна воронка» */
+function KommoCard({ data, k, reload }: { data: Data; k: (n: string) => Key; reload: () => void }) {
+  const j = data.kommo;
+  const running = j && (j.status === "queued" || j.status === "running");
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(reload, 5000);
+    return () => clearInterval(t);
+  }, [running, reload]);
+  return (
+    <div className="card">
+      <h3>Kommo · ретро-дані («Головна воронка»)</h3>
+      <KeyRow k={k("KOMMO_DOMAIN")} onSaved={reload} placeholder="ivantour.kommo.com" />
+      <KeyRow k={k("KOMMO_TOKEN")} onSaved={reload} placeholder="Довгостроковий токен (Налаштування → Інтеграції → ваша інтеграція → Ключі та доступи)" />
+      <div className="int-row">
+        <div className="label" style={{ margin: 0 }}>Завантаження</div>
+        <div style={{ flex: 1 }} className="small">
+          {!j ? "Ще не запускали." : (
+            <>
+              {j.status === "failed" ? <span style={{ color: "#dc2626" }}>Помилка: {j.error}</span> : running ? "Іде завантаження…" : `Готово ${j.finishedAt ? dateTime(j.finishedAt) : ""}.`}
+              <div>Угод {j.leads} · контактів {j.contacts} · нових клієнтів {j.clientsCreated} · знайдено існуючих {j.clientsLinked} · угод у CRM {j.deals}</div>
+            </>
+          )}
+          <div className="muted">Кожна угода Kommo стає угодою у «Продажах» з датою з Kommo, етап і «кваліфікований чи ні» зберігаються. Клієнта шукаємо за телефоном і ніками - так історія Kommo зʼєднується з переписками. Повторний запуск оновлює, без дублів.</div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <UnipileButton label="Перевірити" busyLabel="Перевіряю…" run={async () => { const r = await action({ action: "kommo_check" }); toast(`Підключено: «${r.pipeline}», етапів ${r.stages}`); }} />
+          <UnipileButton label={running ? "Іде…" : "Завантажити"} busyLabel="Запускаю…" run={async () => { await action({ action: "kommo_import" }); toast("Завантаження з Kommo запущено"); reload(); }} />
+        </div>
+      </div>
+      <div className="int-row">
+        <div className="label" style={{ margin: 0 }}>Автозвʼязка</div>
+        <div style={{ flex: 1 }} className="small muted">Звʼязує в одну картку людину з таблиці бронювань або Kommo і її переписку, якщо збігається телефон, нік Telegram або Instagram. Працює сама раз на 10 хвилин і після кожного завантаження таблиці; кожне склеювання можна скасувати в картці клієнта.</div>
+        <UnipileButton label="Звʼязати зараз" busyLabel="Звʼязую…" run={async () => { const r = await action({ action: "autolink" }); toast(`Звʼязано карток: ${r.merged ?? 0}`); reload(); }} />
+      </div>
     </div>
   );
 }

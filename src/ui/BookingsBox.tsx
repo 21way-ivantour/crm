@@ -7,7 +7,7 @@ import { canDo, useMe } from "./Shell";
 import { useData } from "./useData";
 
 type Payment = { id: string; paidAt: string; amountEur: string; type: string; account: string | null; comment: string | null };
-type Booking = {
+export type Booking = {
   id: string; contractNo: string; seats: number; contractDate: string | null; status: string; priceEur: string | null; dueDate: string | null; dealId: string | null;
   departureTitle: string | null; departureStart: string | null; paidEur: string; balanceEur: string; cancelReason: string | null; managerName: string | null;
   payerName: string | null; contractUrl: string | null; comment: string | null; payments: Payment[];
@@ -18,7 +18,7 @@ const day = (s: string | null) => (s ? new Date(`${s}T12:00:00Z`).toLocaleDateSt
 const today = () => new Date().toISOString().slice(0, 10);
 const num = (s: string) => s.replace(",", ".").replace(/[\s€]/g, "");
 const STATUS_COLOR: Record<string, string> = { "Очікує оплати": "var(--accent2)", "Прострочено": "#dc2626", "Оплачено": "var(--accent)", "Дитина": "var(--muted)", "Відміна": "var(--muted)" };
-const ACCOUNTS = ["ФОП Колєнов Міхаіл", "ФОП Решетник Іван", "Європейський рахунок", "Готівка"];
+export const ACCOUNTS = ["ФОП Колєнов Міхаіл", "ФОП Решетник Іван", "Європейський рахунок", "Готівка"];
 
 /** Броні й оплати клієнта (запис 53): договір, виїзд, сплачено/залишок, оплати, додати оплату, відміна з причиною */
 export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string; dealId?: string; onChanged?: () => void }) {
@@ -95,7 +95,7 @@ export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string;
   );
 }
 
-function PaymentModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
+export function PaymentModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
   const first = booking.payments.filter((p) => p.type !== "Повернення").length === 0;
   const [f, setF] = useState({ paidAt: today(), amountEur: first ? "" : booking.balanceEur, type: first ? "Аванс" : "2 оплата", account: booking.payments.find((p) => p.account)?.account ?? ACCOUNTS[0]!, comment: "" });
   const [busy, setBusy] = useState(false);

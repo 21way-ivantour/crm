@@ -112,6 +112,8 @@ export const clients = pgTable("clients", {
   /** Клієнт = той, хто заплатив аванс (запис 33). До цього людина живе лише як угода (лід) */
   customerSince: ts("customer_since"),
   avatarUrl: text("avatar_url"),
+  /** Дата закінчення паспорта у відкритому вигляді - тільки для нагадувань (сам паспорт зашифрований) */
+  passportValidUntil: date("passport_valid_until"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
@@ -591,6 +593,24 @@ export const importJobs = pgTable("import_jobs", {
   finishedAt: ts("finished_at"),
 });
 
+/** Імпорт «Головної воронки» з Kommo (записи 69, 70, 76): одна задача, сторінками по 250 угод */
+export const kommoJobs = pgTable("kommo_jobs", {
+  id: id(),
+  status: text("status").$type<"queued" | "running" | "done" | "failed">().notNull().default("queued"),
+  pipelineId: integer("pipeline_id").notNull(),
+  page: integer("page").notNull().default(1),
+  total: integer("total").notNull().default(0),
+  leads: integer("leads").notNull().default(0),
+  contacts: integer("contacts").notNull().default(0),
+  clientsCreated: integer("clients_created").notNull().default(0),
+  clientsLinked: integer("clients_linked").notNull().default(0),
+  deals: integer("deals").notNull().default(0),
+  error: text("error"),
+  startedByUserId: uuid("started_by_user_id").references(() => users.id),
+  createdAt: createdAt(),
+  finishedAt: ts("finished_at"),
+});
+
 export const importItems = pgTable("import_items", {
   id: id(),
   jobId: uuid("job_id").notNull().references(() => importJobs.id, { onDelete: "cascade" }),
@@ -601,6 +621,9 @@ export const importItems = pgTable("import_items", {
 
 // ---------- Броні й оплати (записи 43, 53, 54): логіка таблиці «Бронювання та оплати» ----------
 /** Бронь = місце туриста у виїзді за договором. Платник може бути іншою людиною (інша бронь). */
+export type PlanPart = { amount?: number | null; due?: string | null };
+export type BookingPlan = { advance?: PlanPart; second?: PlanPart; final?: PlanPart };
+
 export const bookings = pgTable("bookings", {
   id: id(),
   /** № договору з таблиці або CRM (у таблиці бувають повтори, тому не унікальний) */
@@ -627,6 +650,26 @@ export const bookings = pgTable("bookings", {
   retainedEur: numeric("retained_eur", { precision: 12, scale: 2 }),
   contractUrl: text("contract_url"),
   comment: text("comment"),
+  /** Роль у поїздці: Сам / Дружина / Чоловік / Син / Донька / Мама / Тато / Друг / Інше */
+  role: text("role"),
+  /** Рахунок, на який платить (ФОП …, Готівка, Європейський рахунок) */
+  account: text("account"),
+  /** Схема оплати з таблиці («Завдаток + залишок», «Складний: 50% + 50%» …) */
+  paymentScheme: text("payment_scheme"),
+  /** План оплат: { advance:{amount,due}, second:{amount,due}, final:{amount,due} } */
+  plan: jsonb("plan").$type<BookingPlan>(),
+  /** Віза: «Ми подали» / «Подався сам» / «Не потрібна» / порожньо */
+  visaSubmitted: text("visa_submitted"),
+  visaSubmittedAt: date("visa_submitted_at"),
+  visaReceived: boolean("visa_received").notNull().default(false),
+  visaReceivedAt: date("visa_received_at"),
+  extraDays: text("extra_days"),
+  /** Проживання (з ким) */
+  accommodation: text("accommodation"),
+  /** Як планує оплатити */
+  payMethod: text("pay_method"),
+  contractChanges: text("contract_changes"),
+  firstContactAt: date("first_contact_at"),
   source: text("source").$type<"sheet" | "crm">().notNull().default("crm"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

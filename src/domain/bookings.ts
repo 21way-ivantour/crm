@@ -7,6 +7,7 @@
  */
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
+import type { BookingPlan } from "../db/schema";
 import { normalizePhone, normalizeUsername } from "../lib/contacts";
 import { readXlsx } from "../lib/xlsx";
 import { AppError, notFound } from "../lib/errors";
@@ -248,7 +249,7 @@ export function paymentsOfRow(r: Record<string, unknown>) {
   return out.length ? out : hist;
 }
 
-async function clientByUsername(ex: Executor, platform: "telegram" | "instagram", nick: string | null) {
+export async function clientByUsername(ex: Executor, platform: "telegram" | "instagram", nick: string | null) {
   if (!nick) return null;
   const r = await ex.select({ clientId: schema.channelIdentities.clientId }).from(schema.channelIdentities)
     .innerJoin(schema.channelAccounts, eq(schema.channelAccounts.id, schema.channelIdentities.channelAccountId))
@@ -394,6 +395,20 @@ const STATUS_OF: Record<string, string> = { "аванс": "Очікує опла
  * Імпорт таблиці бронювань: виїзди, клієнти, броні, оплати. Повторний імпорт оновлює, а не дублює:
  * виїзд - за датою і напрямком, бронь - за «Код запису» (або № договору), оплати броні з таблиці замінюються.
  */
+/** План оплат з колонок таблиці (Аванс план / 2-й план, строк / Фінал план, строк) */
+export function planOfRow(r: Record<string, unknown>): BookingPlan | null {
+  const part = (amount: unknown, due: unknown) => {
+    const a = parseMoney(amount); const d = parseDay(due);
+    return a || d ? { amount: a ? Number(a) : null, due: d } : undefined;
+  };
+  const plan: BookingPlan = {
+    advance: part(pick(r, "Аванс план, €", "Аванс план"), pick(r, "Аванс строк")),
+    second: part(pick(r, "2-й план, €", "2-й план"), pick(r, "2-й строк")),
+    final: part(pick(r, "Фінал план, €", "Фінал план"), pick(r, "Фінал строк")),
+  };
+  return plan.advance || plan.second || plan.final ? plan : null;
+}
+
 export async function importBookingSheet(ex: Executor, actor: Actor, sheets: SheetRows) {
   const stats = { departures: 0, departuresRemoved: 0, clients: 0, bookings: 0, cancelled: 0, payments: 0, deals: 0, skipped: 0 };
   const users = await ex.select({ id: schema.users.id, fullName: schema.users.fullName }).from(schema.users);
@@ -422,6 +437,9 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
   const bookingByContract = new Map<string, string>();
   const parentLinks: { bookingId: string; parentKey: string }[] = [];
   const touched = new Set<string>();
+  const order: { bookingId: string; groupKey: string; parentKey: string | null; child: boolean }[] = [];
+  const dealOfBooking = new Map<string, string>();
+  const groupDeals = new Map<string, string>();
   for (const r of sheets["Бронювання"] ?? []) {
     const contractNo = txt(pick(r, "№ договору"));
     const fio = txt(pick(r, "П.І.Б туриста"));
@@ -436,6 +454,7 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
     const rawStatus = txt(r["Статус"]);
     const status = cancelled ? "Відміна" : STATUS_OF[norm(rawStatus)] ?? rawStatus ?? "Очікує оплати";
     const managerName = txt(r["Менеджер"]);
+    const parentKey = txt(r["Код дорослого"]);
     const values = {
       contractNo, externalKey: key, contractDate: parseDay(r["Дата договору"]), departureId: dep?.id ?? null, clientId, managerName, managerUserId: userByName(managerName),
       status, seats: Math.max(1, Math.round(Number(txt(r["Місць"])) || 1)), priceEur: parseMoney(r["Вартість, €"]), basePriceEur: parseMoney(r["Базова ціна, €"]),
@@ -443,7 +462,14 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
       payerName: txt(pick(r, "Батько / мати (для дитини)", "Платник П.І.Б")),
       cancelledAt: cancelled ? parseDay(r["Дата відміни"]) ?? today : null, cancelReason: cancelled ? txt(r["Причина відміни"]) ?? "Відміна в таблиці" : null,
       retainedEur: parseMoney(r["Утримано, €"]), contractUrl: txt(r["Посилання на договір"]),
-      comment: [txt(r["Коментар"]), txt(r["Проживання (з ким)"]), txt(r["Додаткові дні"]) && `Додаткові дні: ${txt(r["Додаткові дні"])}`].filter(Boolean).join(" · ") || null,
+      comment: txt(r["Коментар"]),
+      role: txt(pick(r, "Роль", "Роль у поїздці")) ?? (status === "Дитина" ? "Дитина" : null),
+      account: txt(r["Рахунок"]), paymentScheme: txt(r["Схема оплати"]),
+      plan: planOfRow(r),
+      visaSubmitted: txt(r["Подали на візу"]), visaSubmittedAt: parseDay(r["Дата подачі на візу"]),
+      visaReceived: yes(r["Візу отримано"]), visaReceivedAt: parseDay(r["Дата отримання візи"]),
+      extraDays: txt(r["Додаткові дні"]), accommodation: txt(r["Проживання (з ким)"]), payMethod: txt(r["Як планує оплатити"]),
+      contractChanges: txt(r["Зміни по договору"]), firstContactAt: parseDay(r["Дата першого контакту"]),
       source: "sheet" as const, updatedAt: new Date(),
     };
     const existing = await ex.query.bookings.findFirst({ where: eq(schema.bookings.externalKey, key) });
@@ -453,7 +479,6 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
     else { const [b] = await ex.insert(schema.bookings).values(values).returning(); bookingId = b!.id; }
     bookingByKey.set(key, bookingId);
     bookingByContract.set(contractNo, bookingByContract.get(contractNo) ?? bookingId);
-    const parentKey = txt(r["Код дорослого"]);
     if (parentKey) parentLinks.push({ bookingId, parentKey });
     if (cancelled) stats.cancelled++;
 
@@ -471,6 +496,17 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
       ids.length ? sql`${schema.payments.externalId} not in (${sql.join(ids.map((x) => sql`${x}`), sql`, `)})` : sql`true`));
     if (pays.length) touched.add(bookingId);
 
+    const groupKey = `c:${contractNo}:${dep?.id ?? "-"}`;
+    order.push({ bookingId, groupKey, parentKey, child: status === "Дитина" || !!parentKey });
+    // Дитина - в угоду батьків, люди з одним договором на один виїзд - в одну угоду
+    if (!dealId && !cancelled) {
+      const parentId = parentKey ? bookingByKey.get(parentKey) : undefined;
+      const groupDeal = parentId ? dealOfBooking.get(parentId) : groupDeals.get(groupKey);
+      if (groupDeal) {
+        dealId = groupDeal;
+        await ex.update(schema.bookings).set({ dealId }).where(eq(schema.bookings.id, bookingId));
+      }
+    }
     // Угода броні: угода клієнта по цьому виїзду; для майбутнього виїзду - його відкрита угода; інакше нова у «Продукт»
     if (!dealId && !cancelled) {
       const tourOver = !!dep?.endDate && dep.endDate < today;
@@ -505,6 +541,7 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
         await markAdvance(ex, SYSTEM, dealId, { amountEur: first?.amountEur ?? null, paidAt: first ? new Date(`${first.paidAt}T12:00:00Z`) : at }).catch(() => undefined);
       }
     }
+    if (dealId) { dealOfBooking.set(bookingId, dealId); if (!parentKey && !groupDeals.has(groupKey)) groupDeals.set(groupKey, dealId); }
     if (!cancelled && values.contractDate) {
       await ex.update(schema.clients).set({ customerSince: sql`coalesce(${schema.clients.customerSince}, ${values.contractDate}::timestamptz)` }).where(eq(schema.clients.id, clientId));
     }
@@ -513,6 +550,23 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
   for (const l of parentLinks) {
     const pid = bookingByKey.get(l.parentKey);
     if (pid && pid !== l.bookingId) await ex.update(schema.bookings).set({ payerBookingId: pid }).where(eq(schema.bookings.id, l.bookingId));
+  }
+  // Учасники однієї поїздки в одній угоді: дитина - до батьків, один договір - одна угода.
+  // Порожні угоди, створені імпортом під окрему людину, прибираємо (м'яко, з можливістю відновити)
+  for (const o of order) {
+    const cur = dealOfBooking.get(o.bookingId);
+    if (!cur) continue;
+    const parentId = o.parentKey ? bookingByKey.get(o.parentKey) : undefined;
+    const target = parentId ? dealOfBooking.get(parentId) : groupDeals.get(o.groupKey);
+    if (!target || target === cur) continue;
+    await ex.update(schema.bookings).set({ dealId: target }).where(eq(schema.bookings.id, o.bookingId));
+    dealOfBooking.set(o.bookingId, target);
+    const left = await ex.select({ n: sql<number>`count(*)::int` }).from(schema.bookings).where(eq(schema.bookings.dealId, cur));
+    const old = await ex.query.deals.findFirst({ where: eq(schema.deals.id, cur) });
+    if (!left[0]?.n && (old?.customFields as { fromSheet?: boolean } | null)?.fromSheet) {
+      await ex.update(schema.deals).set({ deletedAt: new Date() }).where(eq(schema.deals.id, cur));
+      stats.deals = Math.max(0, stats.deals - 1);
+    }
   }
 
   // 4. Окремий аркуш «Платежі» (стара версія таблиці)
