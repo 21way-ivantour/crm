@@ -6,14 +6,18 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { MAX_ATTEMPTS } from "./events";
 
-export type Target = { clientId: string; dealId: string | null; name: string };
+export type Target = { clientId: string; dealId: string | null; name: string; dealTitle?: string | null; stage?: string | null; responsible?: string | null; lastAt?: string | null };
 export type Problem = { code: string; severity: "high" | "medium" | "low"; title: string; count: number; sample?: unknown[]; targets?: Target[] };
 
 /** Угоди/клієнти, яких стосується проблема (запис 51) - щоб відкрити їх усі вкладками */
-async function targetsFor(ex: Executor, where: ReturnType<typeof sql>, limit = 50): Promise<Target[]> {
-  const rows = await ex.execute(sql`select c.id as "clientId", c.display_name as name,
-      (select d.id from deals d where d.client_id = c.id and d.deleted_at is null order by (d.status = 'open') desc, d.last_activity_at desc limit 1) as "dealId"
-    from clients c where c.deleted_at is null and ${where} order by c.last_activity_at desc nulls last limit ${limit}`);
+async function targetsFor(ex: Executor, where: ReturnType<typeof sql>, limit = 300): Promise<Target[]> {
+  const rows = await ex.execute(sql`select x."clientId", x.name, x."dealId", x."lastAt",
+      d.title as "dealTitle", st.name as stage, u.full_name as responsible
+    from (select c.id as "clientId", c.display_name as name, c.last_activity_at as "lastAt",
+        (select d.id from deals d where d.client_id = c.id and d.deleted_at is null order by (d.status = 'open') desc, d.last_activity_at desc limit 1) as "dealId"
+      from clients c where c.deleted_at is null and ${where} order by c.last_activity_at asc nulls last limit ${limit}) x
+    left join deals d on d.id = x."dealId" left join stages st on st.id = d.stage_id left join users u on u.id = d.responsible_user_id
+    order by x."lastAt" asc nulls last`);
   return rows as unknown as Target[];
 }
 

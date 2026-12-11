@@ -460,3 +460,15 @@ select.inline-input { appearance: auto; }
   .deals-head .search-trigger { flex: 1 1 auto; }
 }
 @media (max-width: 760px) { .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; } }
+/* Проблеми: пункти, що розгортаються (запис 63) */
+.problem { padding: 0; overflow: hidden; }
+.problem + .problem { margin-top: 12px; }
+.problem-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 16px 20px; background: none; border: 0; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.problem-head:hover { background: var(--surface-soft); }
+.problem-head h3 { flex: 1; margin: 0; }
+.problem-count { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.problem-caret { color: var(--muted); width: 16px; text-align: center; }
+.problem.open .problem-head { border-bottom: 1px solid var(--hairline-soft); }
+.problem-table { margin: 0; }
+.problem-table th:first-child, .problem-table td:first-child { padding-left: 20px; }
+.problem > .small, .problem > div:not(.problem-head) { padding-left: 20px; padding-right: 20px; }

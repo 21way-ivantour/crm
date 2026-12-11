@@ -41,3 +41,20 @@ export function useRef0<T>(url: string | null) {
 
 /** Скинути кеш довідника (після зміни налаштувань воронок тощо) */
 export function invalidateRef(url: string) { cache.delete(url); }
+
+/**
+ * Стан, що переживає перехід між сторінками (запис 72: фільтр на «Угоди» не скидається,
+ * коли менеджер відкрив угоду й повернувся). Зберігається в браузері цього користувача.
+ */
+export function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(initial);
+  // Читаємо після монтування, щоб серверна й браузерна розмітка збігалися
+  useEffect(() => {
+    try { const s = window.localStorage.getItem(key); if (s) setV(JSON.parse(s) as T); } catch { /* зіпсоване значення - лишаємо початкове */ }
+  }, [key]);
+  const set = useCallback((nv: T) => {
+    setV(nv);
+    try { window.localStorage.setItem(key, JSON.stringify(nv)); } catch { /* приватний режим */ }
+  }, [key]);
+  return [v, set];
+}

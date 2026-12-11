@@ -8,7 +8,7 @@ import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
 import { dateTime, eur, timeShort } from "./format";
 import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
 import type { Deal, Pipeline, UserLite } from "./types";
-import { invalidateRef, useData, useRef0 } from "./useData";
+import { invalidateRef, useData, useRef0, useStored } from "./useData";
 
 type Row = { deal: Deal & { closedAt: string | null }; clientName: string; clientAvatar?: string | null; lastText?: string | null; lastDir?: "in" | "out" | null };
 const CLOSED_DAYS = 30;
@@ -21,13 +21,13 @@ export function DealsBoard() {
   const tabs = useTabs();
   const { data: pipelines, reload: reloadPipes } = useData<Pipeline[]>("/api/pipelines");
   const users = useRef0<UserLite[]>("/api/users");
-  const [pipe, setPipe] = useState("main");
-  const [filter, setFilter] = useState<Filter>({});
-  const [q, setQ] = useState("");
+  const [pipe, setPipe] = useStored("crm.deals.pipe", "main");
+  const [filter, setFilter] = useStored<Filter>("crm.deals.filter", {});
+  const [q, setQ] = useStored("crm.deals.q", "");
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   // Швидкі фільтри, що переїхали з «Чатів» (запис 26)
-  const [quick, setQuick] = useState<{ mine?: boolean; unread?: boolean; waiting?: boolean }>({});
+  const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean }>("crm.deals.quick", {});
   const fullFilter: Filter = {
     ...filter, q: term || undefined,
     ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}),
