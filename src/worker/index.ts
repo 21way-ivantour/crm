@@ -12,6 +12,7 @@ import { enrichZernioProfiles } from "../domain/enrich";
 import { runHistoryBackfill, runSyncJobs } from "../domain/history";
 import { runAdSync } from "../domain/ads";
 import { runAutoSetup } from "../domain/autosetup";
+import { runArchiveImport } from "../domain/igArchive";
 
 let stopping = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -27,6 +28,8 @@ async function tick(n: number) {
   let history = 0;
   if (n % 2 === 1) history += await runHistoryBackfill(4).catch((e) => { console.error("Догрузка історії:", e); return 0; });
   if (n % 5 === 2) history += await runSyncJobs().catch((e) => { console.error("Завантаження історії акаунта:", e); return 0; });
+  // Імпорт архіву Instagram (запис 42) - порціями по 15 розмов
+  if (n % 2 === 0) history += await runArchiveImport(15).catch((e) => { console.error("Імпорт архіву Instagram:", e); return 0; });
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
   if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));

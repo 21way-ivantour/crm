@@ -50,6 +50,13 @@
       "when": 1797008456043,
       "tag": "0006_ads_full_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797008979886,
+      "tag": "0007_ig_archive",
+      "breakpoints": true
     }
   ]
 }

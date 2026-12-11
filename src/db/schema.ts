@@ -569,3 +569,30 @@ export const syncJobs = pgTable("sync_jobs", {
   createdAt: createdAt(),
   finishedAt: ts("finished_at"),
 }, (t) => [index("sync_jobs_status_idx").on(t.status)]);
+
+/** Імпорт архіву переписок Instagram («Завантажити інформацію») - запис 42. Одна розмова архіву = один рядок. */
+export const importJobs = pgTable("import_jobs", {
+  id: id(),
+  kind: text("kind").$type<"ig_archive">().notNull(),
+  channelAccountId: uuid("channel_account_id").notNull().references(() => channelAccounts.id),
+  status: text("status").$type<"queued" | "running" | "done" | "failed">().notNull().default("queued"),
+  /** Імʼя власника акаунта в архіві - його повідомлення вважаються нашими */
+  ownerName: text("owner_name"),
+  fileName: text("file_name"),
+  total: integer("total").notNull().default(0),
+  done: integer("done").notNull().default(0),
+  messages: integer("messages").notNull().default(0),
+  matched: integer("matched").notNull().default(0),
+  error: text("error"),
+  startedByUserId: uuid("started_by_user_id").references(() => users.id),
+  createdAt: createdAt(),
+  finishedAt: ts("finished_at"),
+});
+
+export const importItems = pgTable("import_items", {
+  id: id(),
+  jobId: uuid("job_id").notNull().references(() => importJobs.id, { onDelete: "cascade" }),
+  data: jsonb("data").notNull(),
+  doneAt: ts("done_at"),
+  error: text("error"),
+}, (t) => [index("import_items_job_idx").on(t.jobId, t.doneAt)]);

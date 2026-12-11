@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Empty, PlatformPill, toast } from "./components";
 import { dateTime } from "./format";
@@ -68,6 +68,8 @@ export function IntegrationsScreen() {
         <CopyRow label="Події" value={UNIPILE_EVENTS} />
         <KeyRow k={k("UNIPILE_WEBHOOK_SECRET")} onSaved={reload} placeholder="Секрет вебхука з кабінету Unipile" />
       </div>
+
+      <ArchiveImport accounts={data.accounts.filter((a) => a.platform === "instagram")} />
 
       <div className="card">
         <h3>ChatPlace · підписки</h3>
@@ -201,5 +203,51 @@ function AccountRow({ a, sync, onSaved }: { a: Account; sync: Sync; onSaved: () 
     </div>
     <HistorySync a={a} sync={sync} onDone={onSaved} />
     </>
+  );
+}
+
+type ArchiveJob = { id: string; channelAccountId: string; status: "queued" | "running" | "done" | "failed"; fileName: string | null; total: number; done: number; messages: number; matched: number; error: string | null; createdAt: string };
+
+/** Архів переписок Instagram (запис 42): файл готує скрипт пакування з «Завантажити інформацію» */
+function ArchiveImport({ accounts }: { accounts: Account[] }) {
+  const { data: jobs, reload } = useData<ArchiveJob[]>("/api/admin/import/instagram");
+  const [accountId, setAccountId] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const running = (jobs ?? []).some((j) => j.status === "queued" || j.status === "running");
+  useEffect(() => { if (!running) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [running, reload]);
+  async function upload() {
+    if (!file || !accountId) return;
+    setBusy(true);
+    try {
+      const fd = new FormData(); fd.set("file", file); fd.set("accountId", accountId);
+      const res = await fetch("/api/admin/import/instagram", { method: "POST", body: fd });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.message ?? "Помилка завантаження");
+      toast(`Архів прийнято: розмов ${j.threads}. Імпорт іде у фоні`);
+      setFile(null); reload();
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  }
+  const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? "акаунт";
+  return (
+    <div className="card">
+      <h3>Архів переписок Instagram</h3>
+      <div className="small muted" style={{ marginBottom: 10 }}>Файл «… переписки для CRM.json.gz» з архіву «Завантажити інформацію». Завантажуються всі розмови й повідомлення; фото й відео не зберігаються. Повторне завантаження того самого архіву дублів не створює.</div>
+      {accounts.length === 0 ? <div className="small muted">Акаунт Instagram зʼявиться після першого повідомлення через Zernio.</div> : (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)} style={{ maxWidth: 260 }}>
+            <option value="">Акаунт, з якого архів…</option>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          <input type="file" accept=".gz,.json,application/gzip,application/json" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <button className="btn btn-primary" disabled={!file || !accountId || busy} onClick={upload}>{busy ? "Завантажую…" : "Завантажити архів"}</button>
+        </div>
+      )}
+      {(jobs ?? []).map((j) => (
+        <div key={j.id} className="small" style={{ marginTop: 8 }}>
+          {name(j.channelAccountId)} · {j.status === "done" ? "готово" : j.status === "failed" ? `помилка: ${j.error ?? ""}` : "імпортується"} · розмов {j.done} з {j.total} · повідомлень {j.messages} · знайдено вже відомих клієнтів {j.matched} · {dateTime(j.createdAt)}
+        </div>
+      ))}
+    </div>
   );
 }

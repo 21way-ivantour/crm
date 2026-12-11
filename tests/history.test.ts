@@ -255,3 +255,41 @@ describe("рекламний кабінет і пересланий пост (з
     expect(d2!.d.inquiryType).toBe("ad_cold");
   });
 });
+
+describe("архів Instagram (запис 42)", () => {
+  it("розмови архіву: відомий нік лягає в розмову Zernio без дублів, новий - окремий клієнт без угоди, групи окремо", async () => {
+    const { createArchiveJob, runArchiveImport } = await import("../src/domain/igArchive");
+    const at = new Date("2026-12-01T10:00:00Z");
+    await ingest(igMessage({ user: "igsid-1", username: "andrew.jack_11", account: "ig-arch", text: "Привіт", at }));
+    const account = await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.externalId, "ig-arch") });
+    const owner = "Авторські тури";
+    const job = await createArchiveJob(account!.id, { format: "ig-archive-v1", account: "ivantour.blog", owner, threads: [
+      { box: "inbox", folder: "andrewjack_11_111", threadId: "111", username: "andrewjack_11", title: "Андрій", participants: ["Андрій", owner], messages: [
+        { s: "Андрій", t: at.getTime() - 86400_000, c: "Давнє питання", l: "https://www.instagram.com/p/DAbc123xyz/" },
+        { s: "Андрій", t: at.getTime(), c: "Привіт" },
+        { s: owner, t: at.getTime() + 1000, c: null, m: ["photo"], r: [{ e: "❤", a: "Андрій" }] },
+      ] },
+      { box: "inbox", folder: "olena_222", threadId: "222", username: "olena", title: "Олена", participants: ["Олена", owner], messages: [
+        { s: "Олена", t: Date.parse("2021-05-01T10:00:00Z"), c: "Скільки коштує Ісландія?" },
+        { s: "Олена", t: Date.parse("2021-05-01T10:00:01Z"), c: null },
+      ] },
+      { box: "inbox", folder: "grp_333", threadId: "333", username: "grp", title: "Ісландія 2022", participants: ["А", "Б", owner], messages: [{ s: "А", t: at.getTime(), c: "Всім привіт" }] },
+    ] }, "a.json.gz", null);
+    expect(job.total).toBe(3);
+    expect(await runArchiveImport(10)).toBe(3);
+    await runArchiveImport(10);
+    const j = await db.query.importJobs.findFirst();
+    expect(j!.status).toBe("done");
+    expect(j!.matched).toBe(1);
+    const andrew = await clientOf("igsid-1");
+    const msgs = await db.select().from(schema.messages).where(eq(schema.messages.clientId, andrew!));
+    expect(msgs).toHaveLength(3); // «Привіт» з Zernio не задублювався
+    expect(msgs.find((m) => m.text === "Давнє питання")!.meta).toMatchObject({ share: "post", archive: true });
+    const olena = await clientOf("archive:222");
+    expect(olena).toBeTruthy();
+    expect(await dealsOf(olena!)).toHaveLength(0);
+    const grp = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "archive:333") });
+    expect(grp!.kind).toBe("group");
+    expect(grp!.historySyncedAt).not.toBeNull();
+  });
+});

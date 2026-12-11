@@ -447,7 +447,9 @@ function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; auth
     <div className={cls} style={m.senderType === "automation" ? { alignSelf: "flex-end" } : undefined}>
       {label && <div className="msg-label">{label}</div>}
       {m.attachments.map((a) => <AttachmentView key={a.id} a={a} story={!!meta.story} />)}
+      {Array.isArray(meta.media) && (meta.media as string[]).map((k, i) => <div key={i} className="small" style={{ opacity: .8 }}>📎 {ARCHIVE_MEDIA[k] ?? "Файл"} (з архіву, файл не зберігається)</div>)}
       {m.text}
+      {typeof meta.shareUrl === "string" && <div><a className="link-accent small" href={meta.shareUrl} target="_blank" rel="noreferrer">Відкрити в Instagram</a></div>}
       {(reactions.client || reactions.us) && (
         <div className="msg-reactions">{reactions.client && <span title="Реакція клієнта">{reactions.client}</span>}{reactions.us && <span title="Наша реакція">{reactions.us}</span>}</div>
       )}
@@ -458,6 +460,8 @@ function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; auth
     </div>
   );
 }
+
+const ARCHIVE_MEDIA: Record<string, string> = { photo: "Фото", video: "Відео", audio: "Голосове", gif: "GIF", file: "Файл", sticker: "Стікер" };
 
 /**
  * Вкладення показується на льоту з Zernio/Unipile і в CRM не зберігається (запис 37).
