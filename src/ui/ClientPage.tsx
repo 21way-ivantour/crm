@@ -2,7 +2,7 @@
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { api, ApiError } from "./api";
-import { Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
+import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
 import { ClientDealPanel } from "./ClientDealPanel";
 import { DupRow } from "./ClientsList";
 import { dateTime, dayLabel, eur } from "./format";
@@ -39,7 +39,7 @@ export function ClientPage({ id }: { id: string }) {
     catch (e) { toast((e as ApiError).message, true); }
   }
   async function addContact() {
-    const v = prompt("Телефон або email");
+    const v = await askText({ title: "Додати контакт", label: "Телефон або email", ok: "Додати" });
     if (!v?.trim()) return;
     const kind = v.includes("@") ? "email" : "phone";
     try {
@@ -49,7 +49,7 @@ export function ClientPage({ id }: { id: string }) {
     } catch (e) { toast((e as ApiError).message, true); }
   }
   async function undo(mergeId: string, name: string) {
-    if (!confirm(`Розʼєднати картку «${name}»? Її переписка й угоди повернуться окремо.`)) return;
+    if (!(await askConfirm({ title: "Розʼєднати картки?", text: `Картка «${name}» з її перепискою й угодами знову стане окремою.`, ok: "Розʼєднати" }))) return;
     try { await api(`/api/merges/${mergeId}/undo`, { method: "POST" }); toast("Обʼєднання скасовано"); reload(); }
     catch (e) { toast((e as ApiError).message, true); }
   }
@@ -165,7 +165,7 @@ export function ClientPage({ id }: { id: string }) {
                 );
               })}
             </div>}
-          <Link href={`/chats`} className="small muted" style={{ marginTop: 12, display: "block" }}>Відповісти - у розділі «Чати»</Link>
+          <Link href={`/clients/${c.id}`} className="small muted" style={{ marginTop: 12, display: "block" }}>Відповісти - у робочому місці угоди</Link>
         </div>
       </div>
 
@@ -212,7 +212,7 @@ export function MergeModal({ primary, onClose, onDone }: { primary: Client; onCl
   const [q, setQ] = useState("");
   const { data } = useData<Client[]>(q.trim().length >= 2 ? `/api/clients?q=${encodeURIComponent(q.trim())}&limit=10` : null);
   async function merge(other: Client) {
-    if (!confirm(`Перенести в картку «${primary.displayName}» усе з картки «${other.displayName}»? Скасувати можна тут же.`)) return;
+    if (!(await askConfirm({ title: "Обʼєднати картки?", text: `Усе з картки «${other.displayName}» (переписка, угоди) переїде в «${primary.displayName}». Скасувати можна тут же.`, ok: "Обʼєднати" }))) return;
     try { await api(`/api/clients/${primary.id}/merge`, { body: { otherClientId: other.id, reason: "Вручну" } }); toast("Картки обʼєднано"); onDone(); }
     catch (e) { toast((e as ApiError).message, true); }
   }

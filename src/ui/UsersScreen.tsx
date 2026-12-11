@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, ApiError } from "./api";
-import { Avatar, Empty, Icon, Modal, toast } from "./components";
+import { askConfirm, askText, Avatar, Empty, Icon, Modal, toast } from "./components";
 import { dateTime } from "./format";
 import { ACTION, SCOPE, SECTION, SENSITIVE } from "./labels";
 import { canDo, useMe } from "./Shell";
@@ -159,8 +159,8 @@ function UserCard({ u, refs, isSelf, onClose, onChanged, onSecret }: { u: User; 
       <div className="checks">
         <div className="h" style={{ justifyContent: "flex-start" }}>Розділ</div>
         {refs.actions.map((a) => <div key={a} className="h">{ACTION[a] ?? a}</div>)}
-        {refs.sections.map((s) => (
-          <Row key={s} label={SECTION[s] ?? s}>
+        {refs.sections.filter((s) => s !== "chats").map((s) => (
+          <Row key={s} label={s === "deals" ? "Угоди і переписка" : SECTION[s] ?? s}>
             {refs.actions.map((a) => (
               <div key={a} className="c"><input type="checkbox" disabled={!custom} checked={shown.sections[s]?.includes(a) ?? false} onChange={() => toggle(s, a)} /></div>
             ))}
@@ -200,7 +200,7 @@ function UserCard({ u, refs, isSelf, onClose, onChanged, onSecret }: { u: User; 
       <div className="divider" />
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <h3 style={{ flex: 1 }}>Вхід</h3>
-        <button className="btn btn-sm" onClick={() => { if (confirm("Скинути пароль? Старий перестане працювати.")) action("reset-password", "Пароль скинуто"); }}>Скинути пароль</button>
+        <button className="btn btn-sm" onClick={async () => { if (await askConfirm({ title: "Скинути пароль?", text: "Старий пароль перестане працювати.", ok: "Скинути" })) action("reset-password", "Пароль скинуто"); }}>Скинути пароль</button>
         <button className="btn btn-sm" onClick={() => action("sessions", "Усі сеанси завершено", "DELETE")}>Вийти на всіх пристроях</button>
       </div>
       <div className="small muted" style={{ marginTop: 8 }}>

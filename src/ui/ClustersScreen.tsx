@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, ApiError } from "./api";
-import { Avatar, Empty, Icon, Modal, toast } from "./components";
+import { askConfirm, askText, Avatar, Empty, Icon, Modal, toast } from "./components";
 import { CLIENT_FIELDS } from "./ClientsList";
 import { cleanFilter, FilterBody, fq, type Filter } from "./FilterPanel";
 import { dateTime } from "./format";
@@ -20,7 +20,7 @@ export function ClustersScreen() {
   const canEdit = canDo(me, "clients", "edit");
 
   async function remove(c: Cluster) {
-    if (!confirm(`Видалити кластер «${c.name}»? Клієнти залишаться, зникне лише збережений набір фільтрів.`)) return;
+    if (!(await askConfirm({ title: `Видалити кластер «${c.name}»?`, text: "Клієнти залишаться, зникне лише збережений набір фільтрів.", ok: "Видалити", danger: true }))) return;
     try { await api(`/api/clusters/${c.id}`, { method: "DELETE" }); toast("Кластер видалено"); if (open?.id === c.id) setOpen(null); reload(); }
     catch (e) { toast((e as ApiError).message, true); }
   }

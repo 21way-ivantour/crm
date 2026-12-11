@@ -4,19 +4,23 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { Permissions, Section, Action, Extra } from "../lib/permissions";
 import { api } from "./api";
-import { Avatar, Icon, Toaster } from "./components";
+import { Avatar, DialogHost, Icon, Toaster } from "./components";
 
 export type Me = { id: string; fullName: string; roleCode: string; permissions: Permissions };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx)!;
-export const canDo = (me: Me, s: Section, a: Action = "view") => me.permissions.sections[s]?.includes(a) ?? false;
+export const canDo = (me: Me, s: Section, a: Action = "view"): boolean => {
+  // Переписка тепер у складі угод (запис 26); старе право «Чати» в збережених ролях теж діє
+  if (s === "chats") return (me.permissions.sections.chats?.includes(a) ?? false) || (me.permissions.sections.deals?.includes(a === "create" || a === "edit" ? "edit" : a) ?? false);
+  return me.permissions.sections[s]?.includes(a) ?? false;
+};
 export const isAdmin = (me: Me) => canDo(me, "users", "edit");
 export const canExtra = (me: Me, k: Extra) => me.permissions.extra?.[k] === true || isAdmin(me);
 
-const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; section: Section; badge?: "chats" | "tasks" | "problems" }[] = [
+const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; section: Section; badge?: "deals" | "tasks" | "problems" }[] = [
   { href: "/dashboard", label: "Головна", icon: "home", section: "analytics" },
-  { href: "/chats", label: "Чати", icon: "chat", section: "chats", badge: "chats" },
-  { href: "/deals", label: "Угоди", icon: "board", section: "deals" },
+  // Розділу «Чати» немає (запис 26): переписка - всередині угоди; значок на «Угодах» - угоди з непрочитаним
+  { href: "/deals", label: "Угоди", icon: "board", section: "deals", badge: "deals" },
   { href: "/clients", label: "Клієнти", icon: "users", section: "clients" },
   { href: "/clusters", label: "Кластери", icon: "layers", section: "clients" },
   { href: "/tasks", label: "Задачі", icon: "check", section: "tasks", badge: "tasks" },
@@ -78,7 +82,7 @@ function TabsBar({ tabs }: { tabs: TabsApi }) {
     let alive = true;
     const load = () => api<Record<string, number>>(`/api/clients/unread?ids=${ids}`).then((r) => alive && setUnread(r)).catch(() => {});
     load();
-    const t = setInterval(load, 10000);
+    const t = setInterval(load, 5000);
     return () => { alive = false; clearInterval(t); };
   }, [ids]);
   if (!tabs.tabs.length) return null;
@@ -111,7 +115,7 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
     let alive = true;
     const load = () => api("/api/badges").then((b) => alive && setBadges(b)).catch(() => {});
     load();
-    const t = setInterval(load, 15000);
+    const t = setInterval(load, 8000);
     return () => { alive = false; clearInterval(t); };
   }, []);
 
@@ -125,7 +129,7 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
       <TabsCtx.Provider value={tabs}>
         <div className={`app ${collapsed ? "collapsed" : ""}`}>
           <aside className="sidebar">
-            <div className="brand"><span className="brand-mark">21°</span><span className="brand-name">21° WAY CRM</span></div>
+            <div className="brand"><img src="/logo.svg" alt="21° WAY" className="brand-logo" style={{ objectFit: "contain" }} /><span className="brand-name">21° WAY CRM</span></div>
             <button className="icon-btn collapse-btn" onClick={toggle} title={collapsed ? "Розгорнути меню" : "Згорнути меню"} aria-label={collapsed ? "Розгорнути меню" : "Згорнути меню"}>
               <Icon name={collapsed ? "chevronRight" : "back"} size={16} />
             </button>
@@ -152,6 +156,7 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
           </div>
         </div>
         <Toaster />
+        <DialogHost />
       </TabsCtx.Provider>
     </MeCtx.Provider>
   );

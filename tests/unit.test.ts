@@ -47,7 +47,9 @@ describe("права", () => {
     expect(can(sales, "deals", "delete")).toBe(false);
     const p = effectivePermissions(sales, { sections: { deals: ["view", "delete"] } });
     expect(can(p, "deals", "delete")).toBe(true);
-    expect(can(p, "chats", "view")).toBe(false);
+    // Переписка - частина угоди (запис 26): бачить угоди → бачить переписку; писати - лише з правом редагувати угоди
+    expect(can(p, "chats", "view")).toBe(true);
+    expect(can(p, "chats", "create")).toBe(false);
   });
 });
 

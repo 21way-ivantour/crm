@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { api, ApiError } from "./api";
-import { Avatar, Icon, Modal, PlatformPill, SourcePill, toast } from "./components";
+import { askText, Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
 import { dateTime, eur } from "./format";
 import { INQUIRY } from "./labels";
 import { canDo, useMe, useTabs } from "./Shell";
@@ -18,7 +18,9 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
   const pipelines = useRef0<Pipeline[]>("/api/pipelines");
   const users = useRef0<UserLite[]>("/api/users");
   const directions = useRef0<Direction[]>("/api/directions");
+  const departures = useRef0<DepartureRow[]>(canDo(me, "departures", "view") ? "/api/departures" : null);
   const [lost, setLost] = useState<{ deal: Deal; stageId: string } | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
 
   const deals = card?.deals ?? [];
   const deal = useMemo(() => deals.find((d) => d.id === focusDealId) ?? deals.find((d) => d.status === "open") ?? deals[0], [deals, focusDealId]);
@@ -87,16 +89,17 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
             <h3 style={{ flex: 1 }} className="ellipsis">{deal.title}</h3>
             {deal.status !== "open" && <span className="pill">{deal.status === "won" ? "Успішно" : "Відмова"}</span>}
-            {onDeleteDeal && canDo(me, "deals", "delete") && (deal.status !== "won" || canDo(me, "users", "edit")) && (
-              <button className="icon-btn" title="Видалити угоду" aria-label="Видалити угоду" onClick={() => onDeleteDeal(deal)}><Icon name="trash" size={16} /></button>
-            )}
           </div>
           <div className="field">
-            <label className="label">Етап{pipe ? ` · ${pipe.name}` : ""}</label>
+            <label className="label" style={{ display: "flex", alignItems: "center" }}>
+              <span style={{ flex: 1 }}>Етап{pipe ? ` · воронка «${pipe.name}»` : ""}</span>
+              {canEdit && <button className="btn btn-sm btn-ghost" style={{ height: 22 }} onClick={() => setMoveOpen(true)}>Перенести в іншу воронку</button>}
+            </label>
             <select className="select" disabled={!canEdit} value={deal.stageId} onChange={(e) => moveStage(deal, e.target.value)}>
               {pipe?.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </div>
+          <AdvanceBox deal={deal} canEdit={canEdit} onDone={() => { reload(); onChanged?.(); }} />
           <div className="field">
             <label className="label">Напрямок</label>
             <select className="select" disabled={!canEdit} value={deal.directionId ?? ""} onChange={(e) => patchDeal(deal, "directionId", e.target.value || null)}>
@@ -104,6 +107,17 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
               {directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </div>
+          {departures && (
+            <div className="field">
+              <label className="label">Виїзд (заїзд)</label>
+              <select className="select" disabled={!canEdit} value={deal.departureId ?? ""} onChange={(e) => patchDeal(deal, "departureId", e.target.value || null)}>
+                <option value="">— не обрано —</option>
+                {departuresFor(departures, deal).map((d) => (
+                  <option key={d.departure.id} value={d.departure.id}>{d.departure.title}{d.departure.status ? ` · ${d.departure.status}` : ""}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="field">
               <label className="label">Сума, €</label>
@@ -147,10 +161,73 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
         </div>
       )}
 
+      {moveOpen && deal && pipelines && (
+        <MovePipelineModal deal={deal} pipelines={pipelines} onClose={() => setMoveOpen(false)} onDone={() => { setMoveOpen(false); reload(); onChanged?.(); }} />
+      )}
       {lost && (
         <LostReasonModal onClose={() => setLost(null)} onSave={(r) => { const l = lost; setLost(null); moveStage(l.deal, l.stageId, r); }} />
       )}
     </>
+  );
+}
+
+type DepartureRow = { departure: { id: string; title: string; startDate: string | null; endDate: string | null; status: string | null; directionId: string | null } };
+
+/** Виїзди для вибору: того самого напрямку (якщо він визначений), майбутні, плюс уже обраний */
+function departuresFor(list: DepartureRow[], deal: Deal) {
+  const today = new Date().toISOString().slice(0, 10);
+  return list.filter((d) => d.departure.id === deal.departureId
+    || ((!deal.directionId || d.departure.directionId === deal.directionId) && (!d.departure.endDate || d.departure.endDate >= today)));
+}
+
+/** «Аванс отримано» (записи 33, 35): угода сама переходить у воронку «Продукт», людина стає клієнтом */
+function AdvanceBox({ deal, canEdit, onDone }: { deal: Deal; canEdit: boolean; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  async function mark() {
+    const v = await askText({ title: "Аванс отримано", text: "Угода перейде у воронку «Продукт» на етап «Бронь / оплата», людина зʼявиться в розділі «Клієнти».", label: "Сума авансу, €", placeholder: "Наприклад 500", ok: "Зберегти", required: false });
+    if (v === null) return;
+    const amount = v.replace(",", ".").replace(/\s/g, "");
+    if (amount && !/^\d+(\.\d{1,2})?$/.test(amount)) return toast("Сума - лише число, наприклад 500", true);
+    setBusy(true);
+    try { await api(`/api/deals/${deal.id}/advance`, { body: { amountEur: amount || null } }); toast("Аванс відмічено"); onDone(); }
+    catch (e) { toast((e as ApiError).message, true); }
+    finally { setBusy(false); }
+  }
+  if (deal.advancePaidAt) {
+    return (
+      <div className="small" style={{ background: "var(--accent-soft)", color: "var(--accent-active)", borderRadius: 8, padding: "8px 10px", marginBottom: 14 }}>
+        Аванс отримано {new Date(deal.advancePaidAt).toLocaleDateString("uk-UA")}{deal.advanceAmountEur ? ` · ${eur(deal.advanceAmountEur)}` : ""}
+      </div>
+    );
+  }
+  if (!canEdit || deal.status !== "open") return null;
+  return <button className="btn btn-sm btn-primary" style={{ marginBottom: 14 }} disabled={busy} onClick={mark}>Аванс отримано</button>;
+}
+
+/** Ручний перенос угоди в іншу воронку (запис 34) */
+function MovePipelineModal({ deal, pipelines, onClose, onDone }: { deal: Deal; pipelines: Pipeline[]; onClose: () => void; onDone: () => void }) {
+  const others = pipelines.filter((p) => p.id !== deal.pipelineId && p.isActive !== false);
+  const [pid, setPid] = useState(others[0]?.id ?? "");
+  const stages = others.find((p) => p.id === pid)?.stages.filter((s) => s.kind === "open") ?? [];
+  const [sid, setSid] = useState("");
+  const stageId = sid && stages.some((s) => s.id === sid) ? sid : stages[0]?.id ?? "";
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    try { await api(`/api/deals/${deal.id}/pipeline`, { body: { stageId, expectedStageId: deal.stageId } }); toast("Угоду перенесено"); onDone(); }
+    catch (e) { toast((e as ApiError).message, true); setBusy(false); }
+  }
+  return (
+    <Modal title="Перенести в іншу воронку" onClose={onClose}
+      footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={!stageId || busy} onClick={save}>Перенести</button></>}>
+      <div className="field"><label className="label">Воронка</label>
+        <select className="select" value={pid} onChange={(e) => setPid(e.target.value)}>{others.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+      </div>
+      <div className="field"><label className="label">Етап</label>
+        <select className="select" value={stageId} onChange={(e) => setSid(e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+      </div>
+      <div className="small muted">Історія етапів збережеться, перенос буде видно в переписці системним рядком.</div>
+    </Modal>
   );
 }
 

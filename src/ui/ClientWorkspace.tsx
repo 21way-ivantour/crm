@@ -2,9 +2,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { api, ApiError } from "./api";
-import { Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
+import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
+import { InlineSelect, InlineText } from "./Inline";
 import { ClientDealPanel } from "./ClientDealPanel";
-import { EditClientModal, MergeModal } from "./ClientPage";
+import { MergeModal } from "./ClientPage";
 import { DupRow } from "./ClientsList";
 import { DeleteDealModal } from "./DealsBoard";
 import { dateTime, dayLabel, eur } from "./format";
@@ -15,7 +16,7 @@ import { useData, useRef0 } from "./useData";
 
 type Tag = { id: string; code: string; name: string; color: string | null; group: string | null };
 type Conv = {
-  conversation: { id: string; kind: "direct" | "group"; title: string | null; unreadCount: number; lastInboundAt: string | null; lastMessageAt: string | null };
+  conversation: { id: string; externalId: string; kind: "direct" | "group"; title: string | null; unreadCount: number; lastInboundAt: string | null; lastMessageAt: string | null };
   account: { id: string; name: string; platform: string; ownerUserId: string | null };
   username: string | null;
 };
@@ -26,27 +27,27 @@ type Feed = { clientId: string; conversations: Conv[]; messages: FeedMsg[]; note
 type TaskTemplate = { id: string; title: string; dueInMinutes: number | null };
 
 const DAY = 24 * 3600 * 1000;
+/** Вкладка «Коментарі»: усі коментарі людини під постами одного акаунта (запис 36) */
+const isComments = (c?: Conv) => !!c?.conversation.externalId?.startsWith("comments:");
 const WINDOW_24H = new Set(["instagram", "messenger"]);
 
 /**
- * Робоче місце клієнта (журнал правок, записи 1, 3, 4, 8, 9, 11, 19):
- * зліва дані клієнта й угода, справа переписка з перемикачем каналів і режимом «Уся переписка».
+ * Робоче місце угоди (журнал правок, записи 1, 3, 4, 8, 9, 11, 19, 22-36):
+ * зліва угода й дані клієнта (усе редагується прямо в полях), справа переписка з перемикачем каналів і «Уся переписка».
  */
 export function ClientWorkspace({ id }: { id: string }) {
   const me = useMe();
   const tabs = useTabs();
   const params = useSearchParams();
   const [focusDeal, setFocusDeal] = useState<string | undefined>(params.get("deal") ?? undefined);
-  const { data: card, reload, error } = useData<ClientCard>(`/api/clients/${id}`, 15000);
+  const { data: card, reload, error } = useData<ClientCard>(`/api/clients/${id}`, 5000);
   const canEdit = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canEdit ? `/api/duplicates?clientId=${id}` : null);
   const tags = useRef0<Tag[]>("/api/tags");
   const users = useRef0<UserLite[]>("/api/users");
-  const [editing, setEditing] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [del, setDel] = useState<Deal | null>(null);
   const [excludeOpen, setExcludeOpen] = useState(false);
-  const [passOpen, setPassOpen] = useState(false);
 
   const name = card?.client.displayName;
   useEffect(() => { if (name) tabs.rename(id, name); }, [id, name]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,40 +56,47 @@ export function ClientWorkspace({ id }: { id: string }) {
   if (!card) return <div className="page muted">Завантаження…</div>;
   const c = card.client;
   const tagOn = new Set(card.tags.map((t) => t.code));
-  const won = card.deals.filter((d) => d.status === "won");
-  const totalWon = won.reduce((s, d) => s + Number(d.amountEur ?? 0), 0);
+  const sold = card.deals.filter((d) => d.advancePaidAt || d.status === "won");
+  const totalSold = sold.reduce((s, d) => s + Number(d.amountEur ?? 0), 0);
   const igs = card.identities.filter((i) => i.account.platform === "instagram" && i.identity.username);
   const extraMessengers = (c.customFields?.otherMessengers as string | undefined) ?? "";
+  const avatar = c.avatarUrl ?? card.identities.find((i) => i.identity.avatarUrl)?.identity.avatarUrl ?? null;
+  const currentDeal = card.deals.find((d) => d.id === focusDeal) ?? card.deals.find((d) => d.status === "open") ?? card.deals[0];
 
   async function toggleTag(code: string) {
     try { await api(`/api/clients/${c.id}/tags`, { body: { tag: code, on: !tagOn.has(code) } }); reload(); }
     catch (e) { toast((e as ApiError).message, true); }
   }
   async function addContact() {
-    const v = prompt("Телефон або email");
-    if (!v?.trim()) return;
+    const v = await askText({ title: "Додати контакт", label: "Телефон або email", placeholder: "+380… або name@mail.com", ok: "Додати" });
+    if (!v) return;
     const kind = v.includes("@") ? "email" : "phone";
     try {
-      const r = await api<{ duplicates: string[] }>(`/api/clients/${c.id}/contacts`, { body: { kind, value: v.trim() } });
+      const r = await api<{ duplicates: string[] }>(`/api/clients/${c.id}/contacts`, { body: { kind, value: v } });
       toast(r.duplicates.length ? "Додано. Є схожі картки - перевірте підказки дублів" : "Контакт додано");
       reload(); reloadDups();
     } catch (e) { toast((e as ApiError).message, true); }
   }
-  async function saveMessengers() {
-    const v = prompt("Інші месенджери й пошта (через кому)", extraMessengers);
-    if (v === null) return;
-    try {
-      await api(`/api/clients/${c.id}`, { method: "PATCH", body: { patch: { customFields: { otherMessengers: v.trim() } }, expected: {} } });
-      reload();
-    } catch (e) { toast((e as ApiError).message, true); }
-  }
+  /** Зберегти поле клієнта з перевіркою, що його не змінив інший менеджер */
+  const saveClient = (field: string) => async (value: string | null, prev: string | null) => {
+    await api(`/api/clients/${c.id}`, { method: "PATCH", body: { patch: { [field]: value }, expected: { [field]: prev } } });
+    reload();
+  };
+  const saveCustom = (key: string) => async (value: string | null) => {
+    await api(`/api/clients/${c.id}`, { method: "PATCH", body: { patch: { customFields: { [key]: value ?? "" } }, expected: {} } });
+    reload();
+  };
+  const savePassport = (key: keyof Passport) => async (value: string | null) => {
+    await api(`/api/clients/${c.id}/passport`, { method: "PUT", body: { passport: { ...(card.passport ?? {}), [key]: value ?? "" } } });
+    reload();
+  };
   async function undo(mergeId: string, n: string) {
-    if (!confirm(`Розʼєднати картку «${n}»? Її переписка й угоди повернуться окремо.`)) return;
+    if (!(await askConfirm({ title: "Розʼєднати картки?", text: `Картка «${n}» з її перепискою й угодами знову стане окремою.`, ok: "Розʼєднати" }))) return;
     try { await api(`/api/merges/${mergeId}/undo`, { method: "POST" }); toast("Обʼєднання скасовано"); reload(); }
     catch (e) { toast((e as ApiError).message, true); }
   }
   async function include() {
-    if (!confirm("Повернути клієнта у воронку? Нові звернення знову створюватимуть угоди.")) return;
+    if (!(await askConfirm({ title: "Повернути у воронку?", text: "Нові звернення знову створюватимуть угоди.", ok: "Повернути" }))) return;
     try { await api(`/api/clients/${c.id}/exclude`, { body: { on: false } }); toast("Клієнта повернуто у воронку"); reload(); }
     catch (e) { toast((e as ApiError).message, true); }
   }
@@ -97,15 +105,21 @@ export function ClientWorkspace({ id }: { id: string }) {
     <div className="ws">
       <aside className="ws-left">
         <div className="ws-head">
-          <Avatar name={c.displayName} />
+          <Avatar name={c.displayName} src={avatar} size="lg" />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 className="ellipsis" style={{ fontSize: 18 }}>{c.displayName}</h2>
+            <input className="inline-input" style={{ fontSize: 18, fontWeight: 600, padding: "2px 6px", marginLeft: -6 }} aria-label="Імʼя в CRM"
+              key={c.displayName} defaultValue={c.displayName} disabled={!canEdit}
+              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              onBlur={async (e) => {
+                const v = e.target.value.trim();
+                if (!v || v === c.displayName) { e.target.value = c.displayName; return; }
+                try { await saveClient("displayName")(v, c.displayName); } catch (err) { toast((err as ApiError).message, true); e.target.value = c.displayName; reload(); }
+              }} />
             <div className="small muted">
-              Клієнт з {new Date(c.firstTouchAt ?? c.createdAt).toLocaleDateString("uk-UA")}
-              {totalWon > 0 && <> · куплено на {eur(totalWon)}</>}
+              {c.customerSince ? <>Клієнт з {new Date(c.customerSince).toLocaleDateString("uk-UA")}</> : <>Перший контакт {new Date(c.firstTouchAt ?? c.createdAt).toLocaleDateString("uk-UA")}</>}
+              {totalSold > 0 && <> · куплено на {eur(totalSold)}</>}
             </div>
           </div>
-          {canEdit && <button className="icon-btn" title="Редагувати" aria-label="Редагувати" onClick={() => setEditing(true)}><Icon name="gear" size={18} /></button>}
         </div>
         {igs.length > 0 && (
           <div className="chips">
@@ -131,20 +145,28 @@ export function ClientWorkspace({ id }: { id: string }) {
         )}
 
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <ClientDealPanel clientId={c.id} hideClient focusDealId={focusDeal} onFocusDeal={setFocusDeal} onChanged={reload} onDeleteDeal={setDel} />
+          <ClientDealPanel clientId={c.id} hideClient focusDealId={focusDeal} onFocusDeal={setFocusDeal} onChanged={reload} />
         </div>
 
         <div className="card">
-          <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
-            <h3 style={{ flex: 1 }}>Профіль</h3>
+          <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
+            <h3 style={{ flex: 1 }}>Дані клієнта</h3>
             {canEdit && <button className="btn btn-sm" onClick={addContact}><Icon name="plus" size={16} /> Контакт</button>}
           </div>
-          <dl className="kv">
-            <dt>Імʼя</dt><dd>{[c.firstName, c.lastName].filter(Boolean).join(" ") || <span className="muted">—</span>}</dd>
-            {card.contacts.map((k) => <Fragment key={k.id}><dt>{k.kind === "phone" ? "Телефон" : "Email"}</dt><dd className="ellipsis">{k.value}</dd></Fragment>)}
-            {card.contacts.length === 0 && <><dt>Телефон</dt><dd>{c.primaryPhone ?? <span className="muted">—</span>}</dd></>}
-            <dt>Канали</dt>
-            <dd style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <InlineText label="Імʼя" value={c.firstName} save={saveClient("firstName")} disabled={!canEdit} />
+          <InlineText label="Прізвище" value={c.lastName} save={saveClient("lastName")} disabled={!canEdit} />
+          <InlineText label="День народження" type="date" value={c.birthDate?.slice(0, 10) ?? null} save={saveClient("birthDate")} disabled={!canEdit} />
+          <InlineSelect label="Відповідальний" value={c.responsibleUserId} save={saveClient("responsibleUserId")} disabled={!canEdit}
+            options={(users ?? []).map((u) => ({ value: u.id, label: u.fullName }))} />
+          {card.contacts.map((k) => (
+            <div key={k.id} className="inline-field"><span>{k.kind === "phone" ? "Телефон" : "Email"}</span><span className="ellipsis" style={{ fontSize: 14, color: "var(--ink)", padding: "5px 8px" }}>{k.value}</span></div>
+          ))}
+          {card.contacts.length === 0 && c.primaryPhone && <div className="inline-field"><span>Телефон</span><span style={{ fontSize: 14, color: "var(--ink)", padding: "5px 8px" }}>{c.primaryPhone}</span></div>}
+          <InlineText label="Інші месенджери" value={extraMessengers} save={saveCustom("otherMessengers")} disabled={!canEdit} placeholder="Viber, пошта…" />
+          <InlineText label="Нотатки" multiline value={c.notes} save={saveClient("notes")} disabled={!canEdit} />
+          <div className="inline-field" style={{ alignItems: "start" }}>
+            <span style={{ paddingTop: 6 }}>Канали</span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "4px 8px" }}>
               {card.identities.map((i) => (
                 <span key={i.identity.id} style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   <PlatformPill platform={i.account.platform} />
@@ -152,29 +174,17 @@ export function ClientWorkspace({ id }: { id: string }) {
                 </span>
               ))}
               {card.identities.length === 0 && <span className="muted">—</span>}
-            </dd>
-            <dt>Інші месенджери</dt>
-            <dd>{extraMessengers || <span className="muted">—</span>} {canEdit && <button className="btn btn-sm btn-ghost" onClick={saveMessengers}>змінити</button>}</dd>
-            <dt>День народження</dt><dd>{c.birthDate ? new Date(c.birthDate).toLocaleDateString("uk-UA") : <span className="muted">—</span>}</dd>
-            <dt>Перший контакт</dt><dd>{c.firstTouchAt ? dateTime(c.firstTouchAt) : <span className="muted">—</span>}</dd>
-            <dt>Відповідальний</dt><dd>{users?.find((u) => u.id === c.responsibleUserId)?.fullName ?? "—"}</dd>
-            <dt>Покупки</dt><dd>{won.length ? `${won.length} · ${eur(totalWon)}` : <span className="muted">ще немає</span>}</dd>
-            {c.notes && <><dt>Нотатки</dt><dd style={{ whiteSpace: "pre-wrap" }}>{c.notes}</dd></>}
-          </dl>
+            </div>
+          </div>
           {me.permissions.sensitive.passport && (
-            <div style={{ marginTop: 12 }}>
-              <div style={{ display: "flex", alignItems: "center" }}>
-                <div className="label" style={{ flex: 1, margin: 0 }}>Паспорт</div>
-                {canEdit && <button className="btn btn-sm btn-ghost" onClick={() => setPassOpen(true)}>{card.passport ? "Змінити" : "Додати"}</button>}
-              </div>
-              {card.passport ? (
-                <dl className="kv small">
-                  {card.passport.fullNameLatin && <><dt>Латиницею</dt><dd>{card.passport.fullNameLatin}</dd></>}
-                  {card.passport.number && <><dt>Номер</dt><dd>{card.passport.number}</dd></>}
-                  {card.passport.validUntil && <><dt>Дійсний до</dt><dd>{card.passport.validUntil}</dd></>}
-                  {card.passport.nationality && <><dt>Громадянство</dt><dd>{card.passport.nationality}</dd></>}
-                </dl>
-              ) : <div className="small muted">Не внесено</div>}
+            <div style={{ marginTop: 10 }}>
+              <div className="label" style={{ marginBottom: 2 }}>Паспорт <span className="muted" style={{ fontWeight: 400 }}>· зберігається зашифровано</span></div>
+              <InlineText label="Латиницею" value={card.passport?.fullNameLatin} save={savePassport("fullNameLatin")} disabled={!canEdit} placeholder="SURNAME NAME" />
+              <InlineText label="Номер" value={card.passport?.number} save={savePassport("number")} disabled={!canEdit} />
+              <InlineText label="Громадянство" value={card.passport?.nationality} save={savePassport("nationality")} disabled={!canEdit} />
+              <InlineText label="Дата видачі" type="date" value={card.passport?.issuedAt} save={savePassport("issuedAt")} disabled={!canEdit} />
+              <InlineText label="Дійсний до" type="date" value={card.passport?.validUntil} save={savePassport("validUntil")} disabled={!canEdit} />
+              <InlineText label="Ким виданий" value={card.passport?.issuedBy} save={savePassport("issuedBy")} disabled={!canEdit} />
             </div>
           )}
         </div>
@@ -204,23 +214,29 @@ export function ClientWorkspace({ id }: { id: string }) {
         )}
 
         <div className="card">
-          <h3 style={{ marginBottom: 10 }}>Дії з клієнтом</h3>
+          <h3 style={{ marginBottom: 10 }}>Дані з угодою</h3>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {canEdit && <button className="btn btn-sm" onClick={() => setMergeOpen(true)}><Icon name="merge" size={16} /> Обʼєднати з…</button>}
+            {canEdit && <button className="btn btn-sm" onClick={() => setMergeOpen(true)} title="Підтягнути в цю угоду переписку з іншого месенджера (інша картка тієї самої людини)"><Icon name="merge" size={16} /> Підтягнути інший месенджер…</button>}
             {canExtra(me, "exclude_contacts") && (c.excludedAt
               ? <button className="btn btn-sm" onClick={include}>Повернути у воронку</button>
               : <button className="btn btn-sm" onClick={() => setExcludeOpen(true)}>Поза воронкою</button>)}
           </div>
         </div>
+
+        {currentDeal && canDo(me, "deals", "delete") && (currentDeal.status !== "won" || canDo(me, "users", "edit")) && (
+          <div className="danger-zone">
+            <button className="btn btn-sm btn-ghost" style={{ color: "var(--error)" }} onClick={() => setDel(currentDeal)}>
+              <Icon name="trash" size={14} /> Видалити угоду «{currentDeal.title}»
+            </button>
+          </div>
+        )}
       </aside>
 
       <WorkspaceChat clientId={c.id} users={users ?? []} focusDealId={focusDeal ?? card.deals.find((d) => d.status === "open")?.id} onChanged={reload} />
 
-      {editing && <EditClientModal c={c} users={users ?? []} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
       {mergeOpen && <MergeModal primary={c} onClose={() => setMergeOpen(false)} onDone={() => { setMergeOpen(false); reload(); }} />}
       {del && <DeleteDealModal dealId={del.id} title={del.title} onClose={() => setDel(null)} onDone={() => { setDel(null); setFocusDeal(undefined); reload(); }} />}
       {excludeOpen && <ExcludeModal clientId={c.id} name={c.displayName} onClose={() => setExcludeOpen(false)} onDone={() => { setExcludeOpen(false); reload(); }} />}
-      {passOpen && <PassportModal clientId={c.id} value={card.passport ?? null} onClose={() => setPassOpen(false)} onDone={() => { setPassOpen(false); reload(); }} />}
     </div>
   );
 }
@@ -236,7 +252,9 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   const me = useMe();
   const [sel, setSel] = useState<string | null>(null); // null = «Уся переписка»
   const [picked, setPicked] = useState(false);
-  const { data: feed, reload } = useData<Feed>(canDo(me, "chats", "view") ? `/api/clients/${clientId}/feed${sel ? `?conversation=${sel}` : ""}` : null, 4000);
+  const { data: feed, reload } = useData<Feed>(canDo(me, "chats", "view") ? `/api/clients/${clientId}/feed${sel ? `?conversation=${sel}` : ""}` : null, 3000);
+  const [typing, setTyping] = useState(false);
+  const viewers = usePresence(focusDealId, clientId, typing);
   const bottom = useRef<HTMLDivElement>(null);
   const convs = feed?.conversations ?? [];
 
@@ -302,13 +320,19 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
         <button className={`ch-tab ${sel === null ? "active" : ""}`} onClick={() => pick(null)}>Уся переписка</button>
         {convs.map((c) => (
           <button key={c.conversation.id} className={`ch-tab ${sel === c.conversation.id ? "active" : ""}`} onClick={() => pick(c.conversation.id)} title={c.conversation.title ?? undefined}>
-            <span style={{ color: sel === c.conversation.id ? "#fff" : PLATFORM[c.account.platform]?.color }}>{PLATFORM[c.account.platform]?.name ?? c.account.platform}</span>
+            <span style={{ color: sel === c.conversation.id ? "#fff" : PLATFORM[c.account.platform]?.color }}>{isComments(c) ? "Коментарі" : PLATFORM[c.account.platform]?.name ?? c.account.platform}</span>
             <span style={{ opacity: .75 }}>· {c.account.name}</span>
             {c.conversation.unreadCount > 0 && <span className="unread">{c.conversation.unreadCount}</span>}
           </button>
         ))}
         {feed && convs.length === 0 && <span className="small muted">Діалогів ще немає</span>}
       </div>
+      {viewers.length > 0 && (
+        <div className="presence" role="status">
+          <span className="dot" />
+          {viewers.map((v) => `${v.name} ${v.typing ? "пише відповідь…" : "зараз дивиться"}`).join(" · ")}
+        </div>
+      )}
       {participants.size > 0 && (
         <div className="participants">
           В переписці брали участь: {[...participants.entries()].map(([n, at]) => `${n} (з ${new Date(at).toLocaleDateString("uk-UA")})`).join(", ")}
@@ -330,30 +354,94 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
           if (it.t === "join") node = <div className="sys join">Менеджер {it.who} підключився</div>;
           else if (it.t === "ev") node = <div className="sys">{it.e.text}{it.e.userId ? ` · ${userName(it.e.userId)}` : ""} · {timeOf(it.at)}</div>;
           else if (it.t === "note") node = <NoteView n={it.n} conv={it.n.conversationId ? convOf.get(it.n.conversationId) : undefined} author={userName(it.n.authorUserId)} onDeleted={reload} showChannel={!sel} />;
-          else node = <MsgView m={it.m} author={authorOf(it.m)} conv={convOf.get(it.m.conversationId)} showChannel={!sel} />;
+          else node = <MsgView m={it.m} author={authorOf(it.m)} conv={convOf.get(it.m.conversationId)} showChannel={!sel} onReplied={reload} />;
           return <Fragment key={it.t === "msg" ? it.m.id : it.t === "note" ? `n-${it.n.id}` : it.t === "ev" ? it.e.id : it.key}>{sep}{node}</Fragment>;
         })}
         <div ref={bottom} />
       </div>
-      <Composer clientId={clientId} convs={convs} sel={sel} users={users} dealId={focusDealId} onSent={() => { reload(); onChanged(); }} />
+      <Composer clientId={clientId} convs={convs} sel={sel} users={users} dealId={focusDealId} onSent={() => { reload(); onChanged(); }} onTyping={setTyping} />
     </section>
   );
 }
 
 const timeOf = (at: number | string) => new Date(at).toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" });
 
-function MsgView({ m, author, conv, showChannel }: { m: FeedMsg; author: string | null; conv?: Conv; showChannel: boolean }) {
+/** «Я тут»: кожні 5 секунд повідомляємо, яку угоду відкрито і чи набираємо відповідь; бачимо інших (запис 31) */
+function usePresence(dealId: string | undefined, clientId: string, typing: boolean) {
+  const [viewers, setViewers] = useState<{ userId: string; name: string; typing: boolean }[]>([]);
+  const typingRef = useRef(typing);
+  typingRef.current = typing;
+  useEffect(() => {
+    if (!dealId) return;
+    let alive = true;
+    const ping = () => api<{ userId: string; name: string; typing: boolean }[]>("/api/presence", { body: { dealId, clientId, typing: typingRef.current } })
+      .then((r) => alive && setViewers(r)).catch(() => {});
+    ping();
+    const t = setInterval(() => { if (document.visibilityState === "visible") ping(); }, 5000);
+    return () => { alive = false; clearInterval(t); api("/api/presence", { body: { dealId: null, clientId: null } }).catch(() => {}); };
+  }, [dealId, clientId]);
+  useEffect(() => { if (dealId) api("/api/presence", { body: { dealId, clientId, typing } }).catch(() => {}); }, [typing]); // eslint-disable-line react-hooks/exhaustive-deps
+  return viewers;
+}
+
+function CommentView({ m, onReplied }: { m: FeedMsg; onReplied: () => void }) {
+  const me = useMe();
+  const meta = (m.meta ?? {}) as Record<string, string | boolean | null>;
+  const canSend = canDo(me, "chats", "create");
+  const privateUsed = !!meta.privateReplyAt;
+  const privateExpired = Date.now() - new Date(m.sentAt).getTime() > 7 * DAY;
+  async function reply(mode: "public" | "private") {
+    const text = await askText({
+      title: mode === "public" ? "Відповісти під коментарем" : "Написати в особисті",
+      text: mode === "public" ? "Відповідь побачать усі під постом." : "Повідомлення прийде клієнту в Direct. Instagram дозволяє лише одне таке повідомлення на коментар, протягом 7 днів.",
+      label: "Текст", multiline: true, ok: "Відправити",
+    });
+    if (!text) return;
+    try {
+      await api("/api/comments/reply", { body: { messageId: m.id, mode, text, idempotencyKey: crypto.randomUUID() } });
+      toast(mode === "public" ? "Відповідь опубліковано" : "Надіслано в особисті");
+      onReplied();
+    } catch (e) { toast((e as ApiError).message, true); }
+  }
+  return (
+    <div className="msg">
+      {(meta.postText || meta.imageUrl || meta.permalink) && (
+        <div className="comment-post">
+          {meta.imageUrl && <img src={String(meta.imageUrl)} alt="" referrerPolicy="no-referrer" />}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="ellipsis">{meta.adTitle ? `Оголошення: ${meta.adTitle}` : meta.postText ? String(meta.postText) : "Пост"}</div>
+            {meta.permalink && <a className="link-accent" href={String(meta.permalink)} target="_blank" rel="noreferrer">Відкрити пост</a>}
+          </div>
+        </div>
+      )}
+      {m.text}
+      <div className="msg-meta">Коментар{meta.isReply ? " (відповідь у гілці)" : ""} · {timeOf(m.sentAt)}</div>
+      {canSend && (
+        <div className="comment-actions">
+          <button className="btn btn-sm" onClick={() => reply("public")}>Відповісти публічно</button>
+          <button className="btn btn-sm" disabled={privateUsed || privateExpired} title={privateUsed ? "В особисті вже написали" : privateExpired ? "Минуло понад 7 днів" : undefined} onClick={() => reply("private")}>
+            {privateUsed ? "В особисті вже написали" : "Написати в особисті"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; author: string | null; conv?: Conv; showChannel: boolean; onReplied: () => void }) {
+  if ((m.meta as Record<string, unknown> | null)?.type === "comment") return <CommentView m={m} onReplied={onReplied} />;
   const out = m.direction === "out";
   const cls = `msg ${out ? "out" : ""} ${m.senderType === "native_app" ? "native" : ""} ${m.senderType === "automation" ? "auto" : ""} ${m.deletedAt ? "deleted" : ""}`;
   const who = !out ? (conv?.conversation.kind === "group" ? m.senderName : null)
     : author ? `${author}${m.senderType === "native_app" ? " (з телефону)" : ""}` : m.senderType === "native_app" ? "з телефону" : m.senderType === "automation" ? "бот" : null;
-  const ch = showChannel && conv ? `${PLATFORM[conv.account.platform]?.name ?? conv.account.platform} · ${conv.account.name}` : null;
+  const ch = showChannel && conv ? `${isComments(conv) ? "Коментарі" : PLATFORM[conv.account.platform]?.name ?? conv.account.platform} · ${conv.account.name}` : null;
+  const replyMode = (m.meta as Record<string, unknown> | null)?.type === "comment_reply" ? (m.meta as Record<string, unknown>).mode : null;
   return (
     <div className={cls} style={m.senderType === "automation" ? { alignSelf: "flex-end" } : undefined}>
       {m.text}
       {m.attachments.map((a) => <div key={a.id} className="small" style={{ opacity: .8 }}>📎 {a.fileName ?? (a.kind === "image" ? "Фото" : a.kind === "audio" ? "Голосове" : a.kind === "video" ? "Відео" : "Файл")}</div>)}
       <div className="msg-meta">
-        {[ch, who, timeOf(m.sentAt)].filter(Boolean).join(" · ")}
+        {[ch, replyMode ? (replyMode === "public" ? "відповідь під коментарем" : "в особисті з коментаря") : null, who, timeOf(m.sentAt)].filter(Boolean).join(" · ")}
         {m.editedAt ? " · змінено" : ""}{m.deletedAt ? " · видалено клієнтом" : ""}
       </div>
     </div>
@@ -365,7 +453,7 @@ function NoteView({ n, conv, author, onDeleted, pinned, showChannel }: { n: Note
   const canDel = n.authorUserId === me.id || canDo(me, "users", "edit");
   const where = conv ? `${PLATFORM[conv.account.platform]?.name ?? ""} · ${conv.account.name}` : "увесь клієнт";
   async function remove() {
-    if (!confirm("Видалити нотатку?")) return;
+    if (!(await askConfirm({ title: "Видалити нотатку?", ok: "Видалити", danger: true }))) return;
     try { await api(`/api/notes/${n.id}`, { method: "DELETE" }); onDeleted(); }
     catch (e) { toast((e as ApiError).message, true); }
   }
@@ -383,7 +471,7 @@ function NoteView({ n, conv, author, onDeleted, pinned, showChannel }: { n: Note
 
 type Mode = "msg" | "note" | "task";
 
-function Composer({ clientId, convs, sel, users, dealId, onSent }: { clientId: string; convs: Conv[]; sel: string | null; users: UserLite[]; dealId?: string; onSent: () => void }) {
+function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { clientId: string; convs: Conv[]; sel: string | null; users: UserLite[]; dealId?: string; onSent: () => void; onTyping: (t: boolean) => void }) {
   const me = useMe();
   const templates = useRef0<TaskTemplate[]>("/api/task-templates");
   const [mode, setMode] = useState<Mode>("msg");
@@ -395,11 +483,12 @@ function Composer({ clientId, convs, sel, users, dealId, onSent }: { clientId: s
   const [assignee, setAssignee] = useState(me.id);
 
   // Куди піде повідомлення: вибраний канал або (в «Уся переписка») - вибраний вручну, інакше канал з останнім вхідним
-  const directs = convs.filter((c) => c.conversation.kind === "direct" || c.account.platform === "telegram");
+  const directs = convs.filter((c) => (c.conversation.kind === "direct" || c.account.platform === "telegram") && !isComments(c));
+  useEffect(() => { onTyping(!!text.trim()); }, [!!text.trim()]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastIn = [...directs].sort((a, b) => (b.conversation.lastInboundAt ?? "").localeCompare(a.conversation.lastInboundAt ?? ""))[0];
   const convId = sel ?? (target || lastIn?.conversation.id || "");
   const conv = convs.find((c) => c.conversation.id === convId);
-  const block = sendBlock(conv);
+  const block = isComments(conv) ? "На коментарі відповідайте кнопками під коментарем: публічно або в особисті." : sendBlock(conv);
   const canSend = canDo(me, "chats", "create");
   const msgOff = !canSend || !conv || !!block;
 
@@ -446,14 +535,19 @@ function Composer({ clientId, convs, sel, users, dealId, onSent }: { clientId: s
         <button className={`chip ${mode === "msg" ? "active" : ""}`} onClick={() => setMode("msg")}>Повідомлення</button>
         <button className={`chip ${mode === "note" ? "active" : ""}`} onClick={() => setMode("note")}>Нотатка</button>
         {canDo(me, "tasks", "create") && <button className={`chip ${mode === "task" ? "active" : ""}`} onClick={() => setMode("task")}>Задача</button>}
-        {mode === "msg" && !sel && directs.length > 1 && (
-          <select className="select" style={{ width: "auto", height: 30, fontSize: 13 }} value={convId} onChange={(e) => setTarget(e.target.value)} aria-label="Канал для відповіді">
-            {directs.map((c) => <option key={c.conversation.id} value={c.conversation.id}>{PLATFORM[c.account.platform]?.name} · {c.account.name}</option>)}
-          </select>
-        )}
-        {mode === "msg" && !sel && conv && directs.length <= 1 && <span className="hint">Відповідь піде в {PLATFORM[conv.account.platform]?.name} · {conv.account.name}</span>}
         {mode === "note" && <span className="hint">{sel ? "Нотатку видно в цьому каналі і закріпленою в інших" : "Нотатка про клієнта, закріплена в усіх каналах"}</span>}
       </div>
+      {/* Куди піде відповідь - окремим рядком, щоб перемикач не зсував поле вводу (запис 25) */}
+      {mode === "msg" && !sel && directs.length > 0 && (
+        <div className="composer-target">
+          <span>Відповідь піде в:</span>
+          {directs.length > 1 ? (
+            <select className="select" style={{ width: "auto" }} value={convId} onChange={(e) => setTarget(e.target.value)} aria-label="Канал для відповіді">
+              {directs.map((c) => <option key={c.conversation.id} value={c.conversation.id}>{PLATFORM[c.account.platform]?.name} · {c.account.name}</option>)}
+            </select>
+          ) : conv && <b style={{ color: "var(--ink)" }}>{PLATFORM[conv.account.platform]?.name} · {conv.account.name}</b>}
+        </div>
+      )}
       {mode === "task" && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <select className="select" style={{ flex: "1 1 160px" }} value={tpl} onChange={(e) => applyTemplate(e.target.value)} aria-label="Шаблон задачі">
@@ -516,34 +610,11 @@ function ExcludeModal({ clientId, name, onClose, onDone }: { clientId: string; n
       footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy} onClick={save}>Позначити</button></>}>
       <p className="small" style={{ marginBottom: 12 }}>
         Переписка й далі підтягуватиметься, але для цього клієнта не створюватимуться угоди, він зникне з доски, аналітики, дашборду, кластерів, автозадач і «Проблем».
-        У «Чатах» його діалоги сховані за замовчуванням. Зняти позначку можна тут же.
+        Знайти його можна пошуком у «Клієнтах» з фільтром «Поза воронкою». Зняти позначку можна тут же.
       </p>
       <div className="field"><label className="label">Причина (необовʼязково)</label>
         <input className="input" autoFocus placeholder="Наприклад: партнер, особистий контакт" value={reason} onChange={(e) => setReason(e.target.value)} />
       </div>
-    </Modal>
-  );
-}
-
-function PassportModal({ clientId, value, onClose, onDone }: { clientId: string; value: Passport | null; onClose: () => void; onDone: () => void }) {
-  const [p, setP] = useState<Passport>(value ?? {});
-  const [busy, setBusy] = useState(false);
-  const f = (k: keyof Passport, label: string, type = "text") => (
-    <div className="field"><label className="label">{label}</label><input className="input" type={type} value={p[k] ?? ""} onChange={(e) => setP({ ...p, [k]: e.target.value })} /></div>
-  );
-  async function save() {
-    setBusy(true);
-    try { await api(`/api/clients/${clientId}/passport`, { method: "PUT", body: { passport: p } }); toast("Паспорт збережено (зашифровано)"); onDone(); }
-    catch (e) { toast((e as ApiError).message, true); setBusy(false); }
-  }
-  return (
-    <Modal title="Паспортні дані" onClose={onClose}
-      footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy} onClick={save}>Зберегти</button></>}>
-      {f("fullNameLatin", "Прізвище та імʼя латиницею")}
-      <div className="grid-2" style={{ gap: 10 }}>{f("number", "Номер")}{f("nationality", "Громадянство")}</div>
-      <div className="grid-2" style={{ gap: 10 }}>{f("issuedAt", "Дата видачі", "date")}{f("validUntil", "Дійсний до", "date")}</div>
-      {f("issuedBy", "Ким виданий")}
-      <div className="small muted">Зберігається зашифровано, бачать лише користувачі з правом «Паспорти».</div>
     </Modal>
   );
 }

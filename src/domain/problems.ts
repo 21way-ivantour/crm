@@ -16,7 +16,8 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
     .from(schema.inboundEvents).where(and(eq(schema.inboundEvents.status, "error"), gte(schema.inboundEvents.attempts, MAX_ATTEMPTS))).limit(20);
   if (failedEvents.length) out.push({ code: "events_failed", severity: "high", title: "Вхідні події не вдалося обробити (повідомлення могли не потрапити в CRM)", count: failedEvents.length, sample: failedEvents });
 
-  const failedOut = await ex.select({ id: schema.outboundMessages.id, error: schema.outboundMessages.error, conversationId: schema.outboundMessages.conversationId })
+  const failedOut = await ex.select({ id: schema.outboundMessages.id, error: schema.outboundMessages.error, conversationId: schema.outboundMessages.conversationId,
+    clientId: sql<string | null>`(select cv.client_id from conversations cv where cv.id = ${schema.outboundMessages.conversationId})` })
     .from(schema.outboundMessages).where(eq(schema.outboundMessages.status, "failed")).limit(20);
   if (failedOut.length) out.push({ code: "outbound_failed", severity: "high", title: "Повідомлення з CRM не відправилися клієнтам", count: failedOut.length, sample: failedOut });
 

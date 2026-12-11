@@ -48,7 +48,18 @@ export function effectivePermissions(role: Permissions, override?: Partial<Permi
 }
 
 export function can(p: Permissions, section: Section, action: Action): boolean {
+  if (section === "chats") return canChat(p, action);
   return p.sections[section]?.includes(action) ?? false;
+}
+
+/**
+ * Розділу «Чати» більше немає (запис 26): переписка - частина угоди. Читати переписку може той, хто бачить угоди,
+ * писати - той, хто може редагувати угоди. Старе право «Чати» в уже збережених ролях теж діє.
+ */
+export function canChat(p: Permissions, action: Action): boolean {
+  const legacy = p.sections.chats?.includes(action) ?? false;
+  const viaDeals = p.sections.deals?.includes(action === "create" || action === "edit" ? "edit" : action) ?? false;
+  return legacy || viaDeals;
 }
 
 /** Адміністратор (повний доступ до користувачів) має всі окремі права */

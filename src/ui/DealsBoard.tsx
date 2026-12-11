@@ -10,7 +10,7 @@ import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
 import type { Deal, Pipeline, UserLite } from "./types";
 import { invalidateRef, useData, useRef0 } from "./useData";
 
-type Row = { deal: Deal & { closedAt: string | null }; clientName: string };
+type Row = { deal: Deal & { closedAt: string | null }; clientName: string; clientAvatar?: string | null; lastText?: string | null; lastDir?: "in" | "out" | null };
 const CLOSED_DAYS = 30;
 const EDGE = 110; // зона біля краю, де дошка сама прокручується під час перетягування
 const MAX_SPEED = 26;
@@ -26,18 +26,21 @@ export function DealsBoard() {
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
-  const fullFilter: Filter = { ...filter, q: term || undefined };
-  const { data, reload, setData } = useData<Row[]>(`/api/deals?pipeline=${pipe}&limit=500&f=${fq(fullFilter)}`, 10000);
+  // Швидкі фільтри, що переїхали з «Чатів» (запис 26)
+  const [quick, setQuick] = useState<{ mine?: boolean; unread?: boolean; waiting?: boolean }>({});
+  const fullFilter: Filter = {
+    ...filter, q: term || undefined,
+    ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}),
+  };
+  const { data, reload, setData } = useData<Row[]>(`/api/deals?pipeline=${pipe}&limit=500&f=${fq(fullFilter)}`, 5000);
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [lost, setLost] = useState<{ row: Row; stageId: string } | null>(null);
-  const [del, setDel] = useState<Row | null>(null);
   const [settings, setSettings] = useState(false);
   const [newPipe, setNewPipe] = useState(false);
   const [trash, setTrash] = useState(false);
   const p = pipelines?.find((x) => x.code === pipe) ?? pipelines?.[0];
   const canEdit = canDo(me, "deals", "edit");
-  const canDelete = canDo(me, "deals", "delete");
   const canSetup = canExtra(me, "pipelines_setup");
   useEffect(() => { if (pipelines && !pipelines.some((x) => x.code === pipe) && pipelines[0]) setPipe(pipelines[0].code); }, [pipelines, pipe]);
 
@@ -132,6 +135,11 @@ export function DealsBoard() {
           {pipelines?.map((x) => <button key={x.code} className={`chip ${p?.code === x.code ? "active" : ""}`} onClick={() => { setPipe(x.code); setFilter({ ...filter, stageIds: undefined }); }}>{x.name}</button>)}
           {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>
+        <div className="board-filters">
+          <button className={`chip ${quick.mine ? "active" : ""}`} onClick={() => setQuick({ ...quick, mine: !quick.mine })}>Мої</button>
+          <button className={`chip ${quick.unread ? "active" : ""}`} onClick={() => setQuick({ ...quick, unread: !quick.unread })}>Непрочитані</button>
+          <button className={`chip ${quick.waiting ? "active" : ""}`} onClick={() => setQuick({ ...quick, waiting: !quick.waiting })}>Чекають відповіді</button>
+        </div>
         <span className="spacer" />
         <div className="search" style={{ minWidth: 220, height: 40, boxShadow: "none" }}><Icon name="search" size={16} /><input placeholder="Імʼя, телефон, @нік" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <FilterButton value={filter} onChange={setFilter} pipelineCode={p?.code}
@@ -162,16 +170,15 @@ export function DealsBoard() {
                       onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.deal.id); e.dataTransfer.effectAllowed = "move"; setDragId(r.deal.id); }}
                       onDragEnd={() => { setDragId(null); setOver(null); }}
                       onClick={() => tabs.open(r.deal.clientId, r.clientName, { deal: r.deal.id })}>
-                      {canDelete && (r.deal.status !== "won" || isAdmin(me)) && (
-                        <button className="icon-btn deal-del" title="Видалити угоду" aria-label="Видалити угоду" onClick={(e) => { e.stopPropagation(); setDel(r); }}><Icon name="trash" size={14} /></button>
-                      )}
                       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                        <Avatar name={r.clientName} src={r.clientAvatar} size="sm" />
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div className="deal-title ellipsis">{r.clientName}</div>
                           <div className="small muted ellipsis">{r.deal.title.split(" · ").slice(1).join(" · ") || r.deal.title}</div>
                         </div>
                         {r.deal.unreadCount > 0 && <span className="unread">{r.deal.unreadCount}</span>}
                       </div>
+                      {r.lastText && <div className={`deal-last ${r.lastDir === "in" ? "waiting" : ""}`} title={r.lastDir === "in" ? "Останнє повідомлення від клієнта" : "Останнє повідомлення від нас"}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
                       <div className="deal-foot">
                         <SourcePill type={r.deal.inquiryType} />
                         {r.deal.amountEur && <span className="small" style={{ fontWeight: 600 }}>{eur(r.deal.amountEur)}</span>}
@@ -187,7 +194,6 @@ export function DealsBoard() {
         </div>
       )}
       {lost && <LostReasonModal onClose={() => setLost(null)} onSave={(reason) => { const l = lost; setLost(null); move(l.row, l.stageId, reason); }} />}
-      {del && <DeleteDealModal dealId={del.deal.id} title={`${del.clientName} · ${del.deal.title.split(" · ").slice(1).join(" · ")}`} onClose={() => setDel(null)} onDone={() => { setDel(null); reload(); }} />}
       {settings && p && <PipelineSettingsModal pipeline={p} onClose={() => setSettings(false)} onSaved={(code) => { setSettings(false); onPipelinesChanged(code); }} />}
       {newPipe && <NewPipelineModal pipelines={pipelines ?? []} onClose={() => setNewPipe(false)} onCreated={(code) => { setNewPipe(false); onPipelinesChanged(code); }} />}
       {trash && <DeletedDealsModal onClose={() => { setTrash(false); reload(); }} />}
@@ -206,7 +212,7 @@ export function DeleteDealModal({ dealId, title, onClose, onDone }: { dealId: st
     catch (e) { toast((e as ApiError).message, true); setBusy(false); }
   }
   return (
-    <Modal title="Видалити угоду?" onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" style={{ background: "var(--error)", borderColor: "var(--error)" }} disabled={busy || reason.trim().length < 2} onClick={go}>Видалити</button></>}>
+    <Modal title="Видалити угоду?" onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-danger" disabled={busy || reason.trim().length < 2} onClick={go}>Видалити</button></>}>
       <p style={{ marginTop: 0 }}><b>{title}</b></p>
       <p className="muted small">Угода зникне з воронки, списків і аналітики. Клієнт і переписка лишаються. Якщо клієнт напише знову - створиться нова угода.</p>
       <div className="chips" style={{ marginBottom: 10 }}>{REASONS.map((r) => <button key={r} className={`chip ${reason === r ? "active" : ""}`} onClick={() => setReason(r)}>{r}</button>)}</div>

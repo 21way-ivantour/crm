@@ -21,7 +21,7 @@ export async function dashboard(ex: Executor, o: { from: Date; to: Date; pipelin
         count(*) filter (where d.created_at >= ${iso(o.from)}::timestamptz and d.created_at <= ${iso(o.to)}::timestamptz)::int as deals,
         -- Продаж = отримано аванс (або угода успішна без відмітки авансу), за датою авансу
         count(*) filter (where (d.advance_paid_at is not null or d.status = 'won') and coalesce(d.advance_paid_at, d.closed_at) >= ${iso(o.from)}::timestamptz and coalesce(d.advance_paid_at, d.closed_at) <= ${iso(o.to)}::timestamptz)::int as won,
-        coalesce(sum(d.amount_eur) filter (where (d.advance_paid_at is not null or d.status = 'won') and coalesce(d.advance_paid_at, d.closed_at) >= ${iso(o.from)}::timestamptz and coalesce(d.advance_paid_at, d.closed_at) <= ${iso(o.to)}::timestamptz), 0)::text as revenue,
+        coalesce(sum(coalesce(d.amount_eur, d.advance_amount_eur)) filter (where (d.advance_paid_at is not null or d.status = 'won') and coalesce(d.advance_paid_at, d.closed_at) >= ${iso(o.from)}::timestamptz and coalesce(d.advance_paid_at, d.closed_at) <= ${iso(o.to)}::timestamptz), 0)::text as revenue,
         count(*) filter (where d.status = 'open')::int as open_now
       from deals d join clients c on c.id = d.client_id and c.excluded_at is null
       where d.deleted_at is null group by 1)

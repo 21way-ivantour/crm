@@ -21,7 +21,7 @@ export default function LoginPage() {
   return (
     <div className="auth">
       <form onSubmit={submit} className="auth-card">
-        <div className="brand" style={{ padding: "0 0 24px" }}><span className="brand-mark">21°</span>21° WAY CRM</div>
+        <div style={{ padding: "0 0 24px", textAlign: "center" }}><img src="/logo.svg" alt="21° WAY" className="login-logo" style={{ objectFit: "contain" }} /><div style={{ fontWeight: 700, fontSize: 17 }}>21° WAY CRM</div></div>
         <h1>Вхід</h1>
         <p className="muted" style={{ margin: "0 0 24px" }}>Логін і пароль видає адміністратор.</p>
         <div className="field"><label className="label">Логін</label><input className="input" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" autoFocus required /></div>

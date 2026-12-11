@@ -20,6 +20,7 @@ COPY --from=build /app/package.json /app/tsconfig.json /app/next.config.mjs /app
 COPY --from=build /app/src ./src
 COPY --from=build /app/scripts ./scripts
 COPY --from=build /app/drizzle ./drizzle
+COPY --from=build /app/public ./public
 RUN mkdir -p /app/storage && chown -R crm:crm /app/storage
 USER crm
 EXPOSE 3000

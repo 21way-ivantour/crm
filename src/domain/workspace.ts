@@ -9,6 +9,7 @@ import { canUseChannel, type Permissions } from "../lib/permissions";
 import { openValue, sealValue } from "../lib/settings";
 import { audit, recordFieldChanges, type Actor } from "./audit";
 import { resolveClientId } from "./clients";
+import { AUTO_REASONS } from "./automation";
 
 type U = { id: string; permissions: Permissions };
 
@@ -51,6 +52,14 @@ export async function clientFeed(ex: Executor, user: U, rawClientId: string, con
   };
 }
 
+/** «Бронь → В турі»; якщо змінилась воронка - з назвами воронок */
+function stageLabel(stages: { id: string; name: string; pipelineId: string; pipeline: string }[], from: string, to: string) {
+  const a = stages.find((s) => s.id === from);
+  const b = stages.find((s) => s.id === to);
+  if (a && b && a.pipelineId !== b.pipelineId) return `${a.name} («${a.pipeline}») → ${b.name} («${b.pipeline}»)`;
+  return `${a?.name ?? "—"} → ${b?.name ?? "—"}`;
+}
+
 const FIELD_LABEL: Record<string, string> = { responsibleUserId: "Відповідальний", directionId: "Напрямок", departureId: "Виїзд", amountEur: "Сума" };
 
 /** Системні події клієнта для хронології «Уся переписка» (рішення 5) */
@@ -63,7 +72,7 @@ export async function clientEvents(ex: Executor, clientId: string): Promise<Feed
     ex.select({ id: schema.users.id, name: schema.users.fullName }).from(schema.users),
     ex.select({ id: schema.directions.id, name: schema.directions.name }).from(schema.directions),
     ex.select({ id: schema.departures.id, name: schema.departures.title }).from(schema.departures),
-    ex.select({ id: schema.stages.id, name: schema.stages.name }).from(schema.stages),
+    ex.select({ id: schema.stages.id, name: schema.stages.name, pipelineId: schema.stages.pipelineId, pipeline: sql<string>`(select p.name from pipelines p where p.id = ${schema.stages.pipelineId})` }).from(schema.stages),
   ]);
   const nm = (list: { id: string; name: string }[], v: unknown) => (typeof v === "string" ? list.find((x) => x.id === v)?.name ?? "—" : "—");
   if (dealIds.length) {
@@ -72,7 +81,9 @@ export async function clientEvents(ex: Executor, clientId: string): Promise<Feed
       const title = deals.find((d) => d.id === h.dealId)?.title ?? "Угода";
       out.push({
         id: `st-${h.id}`, at: h.at, userId: h.byUserId, kind: h.fromStageId ? "stage" : "deal_created",
-        text: h.fromStageId ? `Етап угоди «${title}»: ${nm(stages, h.fromStageId)} → ${nm(stages, h.toStageId)}` : `Створено угоду «${title}» (${nm(stages, h.toStageId)})`,
+        text: h.fromStageId
+          ? `Етап угоди «${title}»: ${stageLabel(stages, h.fromStageId, h.toStageId)}${AUTO_REASONS[h.reason ?? ""] ? `. ${AUTO_REASONS[h.reason!]}` : h.reason === "manual_pipeline" ? ". Перенесено в іншу воронку" : ""}`
+          : `Створено угоду «${title}» (${nm(stages, h.toStageId)})`,
       });
     }
     const fh = await ex.select().from(schema.fieldHistory).where(and(eq(schema.fieldHistory.entity, "deal"), inArray(schema.fieldHistory.entityId, dealIds),

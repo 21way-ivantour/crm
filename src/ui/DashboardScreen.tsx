@@ -11,6 +11,7 @@ type Dash = {
   byDirection: { id: string | null; name: string; inquiries: number; deals: number; won: number; revenue: string; open_now: number }[];
   funnel: { id: string; name: string; color: string | null; kind: "open" | "won" | "lost"; sort: number; now: number; reached: number }[];
   cohort: number;
+  cohortSold?: number;
   departures: { id: string; title: string; start_date: string | null; end_date: string | null; seat_limit: number | null; direction: string | null; won: number; open: number }[];
 };
 type DepDeal = { deal: { id: string; clientId: string; status: string; amountEur: string | null; createdAt: string }; clientName: string; stageName: string; stageColor: string | null };
@@ -38,8 +39,6 @@ export function DashboardScreen() {
   const [dep, setDep] = useState<Dash["departures"][number] | null>(null);
   const tot = (data?.byDirection ?? []).reduce((a, r) => ({ inq: a.inq + r.inquiries, deals: a.deals + r.deals, won: a.won + r.won, rev: a.rev + Number(r.revenue), open: a.open + r.open_now }), { inq: 0, deals: 0, won: 0, rev: 0, open: 0 });
   const maxNow = Math.max(1, ...(data?.funnel ?? []).map((f) => f.now));
-  const maxReached = Math.max(1, ...(data?.funnel ?? []).map((f) => f.reached));
-  const openStages = (data?.funnel ?? []).filter((f) => f.kind === "open");
 
   return (
     <div className="page">
@@ -52,7 +51,7 @@ export function DashboardScreen() {
       <div className="stats-row">
         <div className="card"><div className="small muted">Звернень</div><div className="stat">{tot.inq}</div></div>
         <div className="card"><div className="small muted">Нових угод</div><div className="stat">{tot.deals}</div></div>
-        <div className="card"><div className="small muted">Продажів</div><div className="stat">{tot.won}</div><div className="small muted">з угод періоду {pct(tot.won, tot.deals)}</div></div>
+        <div className="card"><div className="small muted">Продажів (аванс отримано)</div><div className="stat">{tot.won}</div></div>
         <div className="card"><div className="small muted">Виручка</div><div className="stat">{eur(tot.rev)}</div><div className="small muted">відкритих угод зараз: {tot.open}</div></div>
       </div>
 
@@ -84,22 +83,26 @@ export function DashboardScreen() {
             <option value="none">Не визначено</option>
           </select>
         </div>
-        <div className="small muted" style={{ marginBottom: 8 }}>«Зараз» - скільки угод на етапі сьогодні. «Дійшли» - скільки з {data?.cohort ?? "…"} угод, створених за період, побували на етапі; відсоток - перехід на наступний етап.</div>
-        <div className="funnel-row h"><span>Етап</span><span /><span>Зараз</span><span>Дійшли</span><span>Далі</span></div>
-        {data?.funnel.map((f) => {
-          const i = openStages.indexOf(f);
-          const next = i >= 0 ? openStages[i + 1] : undefined;
-          return (
-            <div key={f.id} className="funnel-row">
-              <span className="ellipsis" style={{ display: "flex", gap: 6, alignItems: "center" }}><span className="dot" style={{ background: f.color ?? "var(--muted)" }} />{f.name}</span>
-              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                <div className="bar"><span style={{ width: `${(f.now / maxNow) * 100}%`, background: f.color ?? "var(--accent)" }} /></div>
-                <div className="bar" style={{ height: 6 }}><span style={{ width: `${(f.reached / maxReached) * 100}%`, background: "var(--accent2)" }} /></div>
-              </div>
-              <b>{f.now}</b><span>{f.reached}</span><span className="muted">{next ? (next.reached <= f.reached ? pct(next.reached, f.reached) : "—") : f.kind === "won" ? `${pct(f.reached, data.cohort)} від усіх` : "—"}</span>
+        {/* Запис 24: одна смуга - скільки угод на етапі зараз; конверсія - окремим зрозумілим блоком */}
+        <div className="small muted" style={{ marginBottom: 8 }}>Скільки угод зараз на кожному етапі.</div>
+        {data?.funnel.filter((f) => f.kind === "open" || f.now > 0).map((f) => (
+          <div key={f.id} className="funnel-row" style={{ gridTemplateColumns: "200px 1fr 60px" }}>
+            <span className="ellipsis" style={{ display: "flex", gap: 6, alignItems: "center" }}><span className="dot" style={{ background: f.color ?? "var(--muted)" }} />{f.name}</span>
+            <div className="bar"><span style={{ width: `${(f.now / maxNow) * 100}%`, background: f.color ?? "var(--accent)" }} /></div>
+            <b style={{ textAlign: "right" }}>{f.now}</b>
+          </div>
+        ))}
+        {data && (
+          <div className="conv-block" style={{ marginTop: 16 }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>Конверсія за період</div>
+            <div className="small muted" style={{ marginBottom: 10 }}>З угод, що зʼявилися за вибраний період, скільки вже внесли аванс.</div>
+            <div className="conv-row">
+              <span style={{ minWidth: 150 }}>{data.cohortSold ?? 0} з {data.cohort} угод</span>
+              <div className="conv-bar"><div style={{ width: `${data.cohort ? Math.min(100, ((data.cohortSold ?? 0) / data.cohort) * 100) : 0}%` }} /></div>
+              <b style={{ minWidth: 48, textAlign: "right" }}>{pct(data.cohortSold ?? 0, data.cohort)}</b>
             </div>
-          );
-        })}
+          </div>
+        )}
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>

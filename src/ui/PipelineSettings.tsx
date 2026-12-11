@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, ApiError } from "./api";
-import { Icon, Modal, toast } from "./components";
+import { askConfirm, askText, Icon, Modal, toast } from "./components";
 import type { Pipeline } from "./types";
 
 type StageEdit = { id: string | null; code: string | null; name: string; color: string; kind: "open" | "won" | "lost" };
@@ -41,7 +41,7 @@ export function PipelineSettingsModal({ pipeline, onClose, onSaved }: { pipeline
     } catch (e) { toast((e as ApiError).message, true); setBusy(false); }
   }
   async function archive() {
-    if (!confirm(`Прибрати воронку «${pipeline.name}» в архів? Вона зникне з дошки, історія збережеться.`)) return;
+    if (!(await askConfirm({ title: `Прибрати воронку «${pipeline.name}» в архів?`, text: "Вона зникне з дошки, історія збережеться.", ok: "В архів" }))) return;
     try { await api(`/api/pipelines/${pipeline.id}`, { method: "PATCH", body: { isActive: false } }); toast("Воронку прибрано в архів"); onSaved("main"); }
     catch (e) { toast((e as ApiError).message, true); }
   }

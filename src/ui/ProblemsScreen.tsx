@@ -8,7 +8,7 @@ import { useData } from "./useData";
 
 type Problem = { code: string; severity: "high" | "medium" | "low"; title: string; count: number; sample?: Record<string, unknown>[] };
 const LINK: Record<string, { href: string; text: string }> = {
-  unanswered: { href: "/chats", text: "До чатів" },
+  unanswered: { href: "/deals", text: "До угод" },
   duplicates: { href: "/clients", text: "До клієнтів" },
   deals_unassigned: { href: "/deals", text: "До угод" },
 };
@@ -44,7 +44,7 @@ export function ProblemsScreen() {
           {p.code === "outbound_failed" && p.sample?.map((s) => (
             <div key={String(s.id)} className="small" style={{ display: "flex", gap: 10, padding: "8px 0", borderTop: "1px solid var(--hairline-soft)", marginTop: 8 }}>
               <span className="ellipsis" style={{ flex: 1 }}>{String(s.error ?? "")}</span>
-              <Link className="btn btn-sm btn-ghost" href={`/chats?c=${String(s.conversationId)}`}>Діалог</Link>
+              {s.clientId ? <Link className="btn btn-sm btn-ghost" href={`/clients/${String(s.clientId)}`}>Відкрити угоду</Link> : null}
               {canDo(me, "chats", "create") && <button className="btn btn-sm" onClick={() => retry("outbound", s.id)}>Відправити ще раз</button>}
             </div>
           ))}

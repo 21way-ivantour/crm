@@ -36,7 +36,7 @@ export async function sourcesReport(ex: Executor, from: Date, to: Date, groupBy:
       count(*) filter (where deals.advance_paid_at is not null or deals.status = 'won')::int as won,
       count(*) filter (where deals.status = 'lost')::int as lost,
       count(*) filter (where deals.is_repeat)::int as repeat,
-      coalesce(sum(deals.amount_eur) filter (where deals.advance_paid_at is not null or deals.status = 'won'), 0)::text as revenue_eur,
+      coalesce(sum(coalesce(deals.amount_eur, deals.advance_amount_eur)) filter (where deals.advance_paid_at is not null or deals.status = 'won'), 0)::text as revenue_eur,
       round(avg(extract(epoch from (deals.first_response_at - deals.created_at)) / 60) filter (where deals.first_response_at is not null))::int as avg_first_response_min
     from deals
     join clients on clients.id = deals.client_id

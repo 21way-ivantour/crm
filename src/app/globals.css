@@ -1,17 +1,17 @@
 /*
  * Дизайн-система CRM 21° WAY - на основі розбору стилю Airbnb (design/Дизайн-система).
  * Білий фон, мʼякі скруглення, один рівень тіні. Шрифт Inter (відкритий аналог Cereal).
- * Акценти (Журнал правок, запис 16): зелений - головний (кнопки, «Відправити», вхід), помаранчевий - другий
- * (непрочитане, «чекає відповіді», терміни). Червоний - лише помилки. Точні відтінки Іван Тур - змінювати тут.
+ * Акценти - кольори Іван Тур (запис 27): зелений #00625B - головний (кнопки, «Відправити», вхід),
+ * помаранчевий #FF8336 - другий (непрочитане, «чекає відповіді», терміни). Червоний - лише помилки.
  */
 :root {
-  --accent: #1f9d55;
-  --accent-active: #17804a;
-  --accent-soft: #e8f6ee;
-  --accent-disabled: #b6e0c7;
-  --accent2: #f28c28;
-  --accent2-active: #d9731a;
-  --accent2-soft: #fff1e3;
+  --accent: #00625B;
+  --accent-active: #004d47;
+  --accent-soft: #e6f0ef;
+  --accent-disabled: #9fc4c0;
+  --accent2: #FF8336;
+  --accent2-active: #e86e22;
+  --accent2-soft: #fff0e6;
   --ink: #222222;
   --body: #3f3f3f;
   --muted: #6a6a6a;
@@ -248,7 +248,9 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--ink); }
 .ws-left .card + .card { margin-top: 0; }
 .ws-right { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-soft); }
 .ws-head { display: flex; gap: 12px; align-items: center; }
-.ch-tabs { display: flex; gap: 6px; padding: 12px 16px; background: var(--canvas); border-bottom: 1px solid var(--hairline); flex-wrap: wrap; align-items: center; }
+/* Перемикач каналів (запис 25): в один рядок, без переносу; якщо каналів багато - прокрутка вбік */
+.ch-tabs { display: flex; gap: 6px; padding: 10px 16px; background: var(--canvas); border-bottom: 1px solid var(--hairline); flex-wrap: nowrap; align-items: center; overflow-x: auto; scrollbar-width: thin; min-height: 52px; }
+.ch-tabs > * { flex-shrink: 0; }
 .ch-tab { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--hairline); border-radius: var(--r-full); padding: 5px 12px; background: var(--canvas); font-size: 13px; font-weight: 500; }
 .ch-tab.active { border-color: var(--ink); background: var(--ink); color: #fff; }
 .ch-tab .unread { min-width: 18px; height: 18px; font-size: 10px; }
@@ -303,3 +305,38 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--ink); }
 .funnel-row.h { font-size: 12px; color: var(--muted); font-weight: 600; }
 .bar { height: 12px; border-radius: var(--r-full); background: var(--surface-strong); overflow: hidden; }
 .bar span { display: block; height: 100%; border-radius: inherit; }
+
+/* ---------- 11.12: записи 22-36 ---------- */
+.btn-danger { background: var(--error); border-color: var(--error); color: #fff; }
+.btn-danger:hover { background: #a32c10; border-color: #a32c10; }
+.btn-accent2 { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+.btn-accent2:hover { background: var(--accent2-active); border-color: var(--accent2-active); }
+.avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.avatar.lg { width: 56px; height: 56px; font-size: 18px; }
+.brand-logo { width: 32px; height: 32px; border-radius: var(--r-sm); flex-shrink: 0; display: block; }
+.login-logo { width: 64px; height: 64px; border-radius: var(--r-md); display: block; margin: 0 auto 16px; }
+/* Рядок вибору каналу відповіді - окремим рядком над полем вводу, не зсувається */
+.composer-target { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-height: 32px; flex-wrap: nowrap; }
+.composer-target select { max-width: 320px; height: 32px; }
+/* Поля, що редагуються прямо в картці (записи 30, 32) */
+.inline-field { display: grid; grid-template-columns: 120px 1fr; gap: 8px; align-items: center; padding: 3px 0; }
+.inline-field > span { font-size: 12px; color: var(--muted); }
+.inline-input { width: 100%; border: 1px solid transparent; border-radius: var(--r-sm); padding: 5px 8px; background: transparent; font-size: 14px; min-height: 32px; }
+.inline-input:hover { border-color: var(--hairline); background: var(--canvas); }
+.inline-input:focus { outline: none; border-color: var(--ink); background: var(--canvas); }
+.inline-input.saving { border-color: var(--accent-disabled); }
+select.inline-input { appearance: auto; }
+.presence { display: flex; align-items: center; gap: 6px; padding: 6px 16px; background: var(--accent2-soft); color: var(--accent2-active); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--hairline); }
+.presence .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent2); animation: pulse 1.4s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+.comment-post { display: flex; gap: 10px; align-items: center; border: 1px solid var(--hairline); border-radius: var(--r-md); padding: 8px; background: var(--canvas); margin-bottom: 6px; font-size: 12px; color: var(--muted); max-width: 520px; }
+.comment-post img { width: 44px; height: 44px; object-fit: cover; border-radius: var(--r-sm); }
+.comment-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.danger-zone { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.conv-block { border: 1px solid var(--hairline); border-radius: var(--r-md); padding: 14px; background: var(--canvas); }
+.conv-row { display: flex; align-items: center; gap: 10px; }
+.conv-bar { flex: 1; height: 10px; background: var(--surface-strong); border-radius: var(--r-full); overflow: hidden; }
+.conv-bar > div { height: 100%; background: var(--accent); border-radius: var(--r-full); }
+.board-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.deal-last { font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; }
+.deal-last.waiting { color: var(--accent2-active); }

@@ -41,11 +41,16 @@ export function Icon({ name, size = 20, stroke = 1.8 }: { name: keyof typeof P; 
   );
 }
 
-export function Avatar({ name, platform, size }: { name: string | null | undefined; platform?: string | null; size?: "sm" }) {
+export function Avatar({ name, platform, size, src }: { name: string | null | undefined; platform?: string | null; size?: "sm" | "lg"; src?: string | null }) {
   const p = platform ? PLATFORM[platform] : null;
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [src]);
   return (
     <div className={`avatar ${size ?? ""}`} style={{ background: colorFor(name ?? "?") }}>
-      {initials(name)}
+      {src && !broken
+        // Аватарка з Instagram/Facebook; якщо посилання застаріло - показуємо ініціали
+        ? <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
+        : initials(name)}
       {p && <span className="platform" style={{ background: p.color }} title={p.name}>{p.short}</span>}
     </div>
   );
@@ -94,4 +99,54 @@ export function Toaster() {
 
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
+}
+
+// ---------- Власні вікна підтвердження і введення замість вікон браузера (запис 29) ----------
+type DialogReq =
+  | { kind: "confirm"; title: string; text?: string; ok?: string; danger?: boolean; resolve: (v: boolean) => void }
+  | { kind: "prompt"; title: string; text?: string; label?: string; initial?: string; placeholder?: string; ok?: string; required?: boolean; multiline?: boolean; resolve: (v: string | null) => void };
+let pushDialog: ((d: DialogReq) => void) | null = null;
+
+/** Підтвердження дією: await askConfirm({ title, text }) → true/false */
+export function askConfirm(o: { title: string; text?: string; ok?: string; danger?: boolean }): Promise<boolean> {
+  return new Promise((resolve) => (pushDialog ? pushDialog({ kind: "confirm", ...o, resolve }) : resolve(false)));
+}
+/** Поле введення: await askText({ title, label }) → рядок або null (скасовано) */
+export function askText(o: { title: string; text?: string; label?: string; initial?: string; placeholder?: string; ok?: string; required?: boolean; multiline?: boolean }): Promise<string | null> {
+  return new Promise((resolve) => (pushDialog ? pushDialog({ kind: "prompt", ...o, resolve }) : resolve(null)));
+}
+
+export function DialogHost() {
+  const [d, setD] = useState<DialogReq | null>(null);
+  const [v, setV] = useState("");
+  useEffect(() => {
+    pushDialog = (x) => { setV(x.kind === "prompt" ? x.initial ?? "" : ""); setD(x); };
+    return () => { pushDialog = null; };
+  }, []);
+  if (!d) return null;
+  const close = (ok: boolean) => {
+    if (d.kind === "confirm") d.resolve(ok);
+    else d.resolve(ok ? v.trim() : null);
+    setD(null);
+  };
+  const disabled = d.kind === "prompt" && d.required !== false && !v.trim();
+  return (
+    <Modal title={d.title} onClose={() => close(false)} footer={<>
+      <button className="btn btn-ghost" onClick={() => close(false)}>Скасувати</button>
+      <button className={`btn ${d.kind === "confirm" && d.danger ? "btn-danger" : "btn-primary"}`} disabled={disabled} autoFocus={d.kind === "confirm"} onClick={() => close(true)}>
+        {d.ok ?? (d.kind === "confirm" ? "Так" : "Зберегти")}
+      </button>
+    </>}>
+      {d.text && <p style={{ marginTop: 0 }}>{d.text}</p>}
+      {d.kind === "prompt" && (
+        <label className="field" style={{ display: "block" }}>
+          {d.label && <span className="label">{d.label}</span>}
+          {d.multiline
+            ? <textarea className="input" rows={3} autoFocus value={v} placeholder={d.placeholder} onChange={(e) => setV(e.target.value)} />
+            : <input className="input" autoFocus value={v} placeholder={d.placeholder} onChange={(e) => setV(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !disabled) close(true); }} />}
+        </label>
+      )}
+    </Modal>
+  );
 }

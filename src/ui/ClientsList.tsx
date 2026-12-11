@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
-import { Avatar, Empty, Icon, Modal, toast } from "./components";
+import { askConfirm, askText, Avatar, Empty, Icon, Modal, toast } from "./components";
 import { dateTime } from "./format";
 import { canDo, useMe, useTabs } from "./Shell";
 import { cleanFilter, FilterButton, filterCount, fq, type Filter, type FilterField } from "./FilterPanel";
@@ -22,7 +22,8 @@ export function ClientsList() {
   const [adding, setAdding] = useState(false);
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   const hasF = filterCount(filter) > 0;
-  const { data } = useData<Client[]>(hasF ? `/api/clients?limit=500&f=${fq({ ...filter, q: term.trim() || undefined })}` : `/api/clients?limit=200&q=${encodeURIComponent(term)}`);
+  // Лише ті, хто вніс аванс (запис 33); усі звернення - на дошці «Угоди»
+  const { data } = useData<Client[]>(`/api/clients?limit=${hasF ? 500 : 200}&f=${fq({ ...filter, q: term.trim() || undefined })}`);
   const canMerge = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canMerge ? "/api/duplicates" : null);
   const userName = (id: string | null) => users?.find((u) => u.id === id)?.fullName ?? "—";
@@ -31,6 +32,7 @@ export function ClientsList() {
     <div className="page">
       <div className="page-head">
         <h1>Клієнти</h1>
+        <span className="small muted">ті, хто вніс аванс</span>
         <div className="spacer" />
         <label className="search">
           <Icon name="search" size={18} />
@@ -55,7 +57,7 @@ export function ClientsList() {
           <tbody>
             {data.map((c) => (
               <tr key={c.id} className="clickable" onClick={() => tabs.open(c.id, c.displayName)}>
-                <td><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={c.displayName} size="sm" /><b>{c.displayName}</b>{c.excludedAt && <span className="pill">Поза воронкою</span>}</span></td>
+                <td><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={c.displayName} src={c.avatarUrl} size="sm" /><b>{c.displayName}</b>{c.excludedAt && <span className="pill">Поза воронкою</span>}</span></td>
                 <td>{c.primaryPhone ?? <span className="muted">—</span>}</td>
                 <td className="ellipsis" style={{ maxWidth: 220 }}>{c.primaryEmail ?? <span className="muted">—</span>}</td>
                 <td>{userName(c.responsibleUserId)}</td>
@@ -76,7 +78,7 @@ export function ClientsList() {
 export function DupRow({ d, onDone }: { d: Duplicate; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   async function merge() {
-    if (!confirm(`Обʼєднати «${d.nameB}» у картку «${d.nameA}»? Скасувати можна на сторінці клієнта.`)) return;
+    if (!(await askConfirm({ title: "Обʼєднати картки?", text: `«${d.nameB}» переїде в картку «${d.nameA}». Скасувати можна на сторінці клієнта.`, ok: "Обʼєднати" }))) return;
     setBusy(true);
     try { await api(`/api/clients/${d.clientA}/merge`, { body: { otherClientId: d.clientB, reason: d.reason } }); toast("Картки обʼєднано"); onDone(); }
     catch (e) { toast((e as ApiError).message, true); }

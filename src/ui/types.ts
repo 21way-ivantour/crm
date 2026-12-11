@@ -7,6 +7,7 @@ export type Deal = {
   responsibleUserId: string | null; amountEur: string | null; directionId: string | null; departureId: string | null;
   inquiryType: string | null; isRepeat: boolean; lastActivityAt: string; unreadCount: number; firstResponseAt: string | null;
   createdAt: string; lostReason: string | null; firstTouchpointId: string | null; lastTouchpointId: string | null; deletedAt: string | null;
+  advancePaidAt?: string | null; advanceAmountEur?: string | null; stageChangedAt?: string;
 };
 export type Touchpoint = {
   id: string; occurredAt: string; inquiryType: string; audience: string | null; adId: string | null; adTitle: string | null;
@@ -18,11 +19,12 @@ export type Client = {
   primaryPhone: string | null; primaryEmail: string | null; notes: string | null; responsibleUserId: string | null;
   firstTouchAt: string | null; lastActivityAt: string | null; createdAt: string;
   customFields?: Record<string, unknown>; excludedAt?: string | null; excludedReason?: string | null;
+  avatarUrl?: string | null; customerSince?: string | null;
 };
 export type ClientCard = {
   client: Client;
   contacts: { id: string; kind: string; value: string; origin: string }[];
-  identities: { identity: { id: string; username: string | null; displayName: string | null; externalUserId: string; isProvisional: boolean }; account: { id: string; name: string; platform: string } }[];
+  identities: { identity: { id: string; username: string | null; displayName: string | null; externalUserId: string; isProvisional: boolean; avatarUrl?: string | null }; account: { id: string; name: string; platform: string } }[];
   deals: Deal[]; touchpoints: Touchpoint[]; tags: { code: string; name: string; color: string | null }[];
   merges: { id: string; mergedClientId: string; mergedName: string; reason: string; createdAt: string }[];
   passport?: Passport | null; hasPassport?: boolean;
@@ -40,4 +42,5 @@ export type Message = {
   id: string; direction: "in" | "out"; senderType: "client" | "user" | "native_app" | "automation" | "system";
   senderUserId: string | null; senderName: string | null; text: string | null; sentAt: string; editedAt: string | null; deletedAt: string | null;
   attachments: { id: string; kind: string; fileName: string | null; status: string }[];
+  meta?: Record<string, unknown> | null;
 };

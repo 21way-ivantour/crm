@@ -120,7 +120,8 @@ const DEAL_KEYS: (keyof Filter)[] = ["pipelineCode", "stageIds", "inquiryTypes",
 
 /** Для списку клієнтів і кластерів: умови по угодах загортаються в «є угода, що…» */
 export function clientFilterConds(f: Filter): SQL[] {
-  const out = clientLevel(f, { responsibleOnClient: true });
+  // Розділ «Клієнти» і кластери - лише ті, хто сплатив аванс (запис 33); «Поза воронкою» показуються всі такі контакти
+  const out = clientLevel({ ...f, customersOnly: f.customersOnly ?? !f.excludedOnly }, { responsibleOnClient: true });
   const hasDeal = DEAL_KEYS.some((k) => { const v = f[k]; return Array.isArray(v) ? v.length > 0 : !!v; });
   if (hasDeal) {
     const d = dealLevel(f, { withResponsible: false });

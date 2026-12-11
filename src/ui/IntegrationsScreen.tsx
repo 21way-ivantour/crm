@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api, ApiError } from "./api";
-import { Empty, PlatformPill, toast } from "./components";
+import { askConfirm, askText, Empty, PlatformPill, toast } from "./components";
 import { dateTime } from "./format";
 import type { UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
@@ -89,7 +89,7 @@ function KeyRow({ k, onSaved, placeholder }: { k: Key; onSaved: () => void; plac
         <input className="input" type={k.key === "UNIPILE_DSN" ? "text" : "password"} autoComplete="off" value={v} onChange={(e) => setV(e.target.value)}
           placeholder={k.preview ? `Задано: ${k.preview}${k.source === "env" ? " (з налаштувань сервера)" : ""}` : placeholder} />
         <button className="btn btn-primary" disabled={busy || !v.trim()} onClick={() => save(v.trim())}>Зберегти</button>
-        {k.source === "db" && <button className="btn btn-ghost" disabled={busy} onClick={() => { if (confirm("Видалити ключ?")) save(null); }}>Видалити</button>}
+        {k.source === "db" && <button className="btn btn-ghost" disabled={busy} onClick={async () => { if (await askConfirm({ title: "Видалити ключ?", ok: "Видалити", danger: true })) save(null); }}>Видалити</button>}
       </div>
     </div>
   );
@@ -109,7 +109,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 
 function Regenerate({ k, onDone }: { k: Key; onDone: () => void }) {
   async function go() {
-    if (!confirm("Створити новий секрет? Старий перестане працювати, адресу треба буде оновити в сервісі.")) return;
+    if (!(await askConfirm({ title: "Створити новий секрет?", text: "Старий перестане працювати - новий треба буде вставити в налаштування вебхука в сервісі.", ok: "Створити" }))) return;
     try { await api("/api/admin/integrations", { body: { key: k.key, regenerate: true } }); toast("Новий секрет створено"); onDone(); }
     catch (e) { toast((e as ApiError).message, true); }
   }

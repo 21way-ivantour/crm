@@ -29,9 +29,10 @@ export function useData<T>(url: string | null, poll?: number) {
 
 /** Довідники, що рідко змінюються: кешуються на сесію сторінки */
 const cache = new Map<string, Promise<unknown>>();
-export function useRef0<T>(url: string) {
+export function useRef0<T>(url: string | null) {
   const [data, setData] = useState<T | null>(null);
   useEffect(() => {
+    if (!url) return;
     if (!cache.has(url)) cache.set(url, api<T>(url).catch((e) => { cache.delete(url); throw e; }));
     (cache.get(url) as Promise<T>).then(setData).catch(() => {});
   }, [url]);
