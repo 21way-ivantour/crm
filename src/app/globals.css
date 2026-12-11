@@ -401,3 +401,6 @@ select.inline-input { appearance: auto; }
 .tpl-row { display: grid; grid-template-columns: 1fr 230px 36px; gap: 10px; align-items: center; margin-bottom: 8px; }
 .tpl-head { margin-bottom: 4px; }
 .tpl-due { display: grid; grid-template-columns: auto 64px 1fr; gap: 6px; align-items: center; }
+.msg-actions { margin-left: 8px; display: inline-flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+.msg:hover .msg-actions { opacity: 1; }
+.msg-actions button { border: 0; background: none; color: inherit; font: inherit; font-size: 11px; text-decoration: underline; padding: 0; cursor: pointer; opacity: .8; }

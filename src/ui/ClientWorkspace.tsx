@@ -455,9 +455,31 @@ function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; auth
       )}
       <div className="msg-meta">
         {[ch, replyMode ? (replyMode === "public" ? "відповідь під коментарем" : "в особисті з коментаря") : null, who, timeOf(m.sentAt)].filter(Boolean).join(" · ")}
-        {m.editedAt ? " · змінено" : ""}{m.deletedAt ? " · видалено клієнтом" : ""}
+        {m.editedAt ? " · змінено" : ""}{m.deletedAt ? (out ? " · видалено" : " · видалено клієнтом") : ""}
+        {out && !m.deletedAt && conv?.account.platform === "telegram" && <MsgActions m={m} onDone={onReplied} />}
       </div>
     </div>
+  );
+}
+
+/** Змінити / видалити наше повідомлення в Telegram прямо з CRM (запис 57) */
+function MsgActions({ m, onDone }: { m: FeedMsg; onDone: () => void }) {
+  async function edit() {
+    const text = await askText({ title: "Змінити повідомлення", initial: m.text ?? "", ok: "Зберегти", multiline: true });
+    if (!text || text === m.text) return;
+    try { await api(`/api/messages/${m.id}`, { method: "PATCH", body: { text } }); toast("Змінено і в Telegram"); onDone(); }
+    catch (e) { toast((e as ApiError).message, true); }
+  }
+  async function remove() {
+    if (!(await askConfirm({ title: "Видалити повідомлення для всіх?", text: "Воно зникне і в Telegram у клієнта.", ok: "Видалити", danger: true }))) return;
+    try { await api(`/api/messages/${m.id}`, { method: "DELETE" }); toast("Видалено і в Telegram"); onDone(); }
+    catch (e) { toast((e as ApiError).message, true); }
+  }
+  return (
+    <span className="msg-actions">
+      <button onClick={edit}>змінити</button>
+      <button onClick={remove}>видалити</button>
+    </span>
   );
 }
 

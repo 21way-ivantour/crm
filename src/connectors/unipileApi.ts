@@ -124,3 +124,20 @@ export async function unipileCreateWebhook(url: string) {
   if (!secret) throw new Error("Unipile не повернув секрет вебхука");
   return { id: str(b?.id ?? b?.data?.id), secret };
 }
+
+/** Змінити своє повідомлення в Telegram (запис 57, docs telegram-edit-delete-messages) */
+export async function unipileModifyMessage(accountId: string, chatId: string, messageId: string, text: string) {
+  return json(`/${enc(accountId)}/chats/${enc(chatId)}/messages/${enc(messageId)}/modify`, { method: "POST", body: JSON.stringify({ text }) });
+}
+
+/** Видалити повідомлення в Telegram «для всіх» */
+export async function unipileDeleteMessage(accountId: string, chatId: string, messageId: string) {
+  const res = await unipileFetch(`/${enc(accountId)}/chats/${enc(chatId)}/messages/${enc(messageId)}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new Error(`Unipile ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+}
+
+/** Прочитано в CRM → прочитано в Telegram: останнє вхідне повідомлення і сам чат (docs telegram-handle-read-status) */
+export async function unipileMarkRead(accountId: string, chatId: string, lastInboundMessageId: string | null) {
+  if (lastInboundMessageId) await unipileFetch(`/${enc(accountId)}/chats/${enc(chatId)}/messages/${enc(lastInboundMessageId)}/read`, { method: "POST" }).catch(() => null);
+  await unipileFetch(`/${enc(accountId)}/chats/${enc(chatId)}`, { method: "PATCH", body: JSON.stringify({ read_status: true }) }).catch(() => null);
+}
