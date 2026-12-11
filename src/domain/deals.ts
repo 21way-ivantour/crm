@@ -13,6 +13,7 @@ import { audit, recordFieldChanges, SYSTEM, type Actor } from "./audit";
 import { PIPELINES, REVIVE_STAGES, STAGE, pipelineId, stageId, tagId } from "./refs";
 import { tagForInquiry, type InquiryType } from "./touchpoints";
 import type { Permissions } from "../lib/permissions";
+import { dealFilterConds, type Filter } from "./filters";
 
 export async function findOpenDeal(ex: Executor, clientId: string, pipelineCode: string = PIPELINES.main) {
   const pid = await pipelineId(ex, pipelineCode);
@@ -177,9 +178,9 @@ export async function markDealRead(ex: Executor, dealId: string) {
 /** Перелік угод для дошки/списку з урахуванням прав (усі / свої / свої воронки) */
 export async function listDeals(ex: Executor, user: { id: string; permissions: Permissions }, f: {
   pipelineCode?: string; stageId?: string; responsibleUserId?: string; status?: "open" | "won" | "lost";
-  inquiryType?: InquiryType; unreadOnly?: boolean; limit?: number; offset?: number;
+  inquiryType?: InquiryType; unreadOnly?: boolean; limit?: number; offset?: number; filter?: Filter;
 } = {}) {
-  const conds: (SQL | undefined)[] = [isNull(schema.deals.deletedAt)];
+  const conds: (SQL | undefined)[] = [isNull(schema.deals.deletedAt), ...dealFilterConds(f.filter ?? {})];
   if (f.pipelineCode) conds.push(eq(schema.deals.pipelineId, await pipelineId(ex, f.pipelineCode)));
   if (f.stageId) conds.push(eq(schema.deals.stageId, f.stageId));
   if (f.responsibleUserId) conds.push(eq(schema.deals.responsibleUserId, f.responsibleUserId));
@@ -204,9 +205,9 @@ export async function scopeConds(ex: Executor, user: { id: string; permissions: 
   return out;
 }
 
-export async function getPipelinesWithStages(ex: Executor) {
-  const ps = await ex.select().from(schema.pipelines).where(eq(schema.pipelines.isActive, true)).orderBy(asc(schema.pipelines.sort));
-  const ss = await ex.select().from(schema.stages).orderBy(asc(schema.stages.sort));
+export async function getPipelinesWithStages(ex: Executor, opts: { includeArchived?: boolean } = {}) {
+  const ps = await ex.select().from(schema.pipelines).where(opts.includeArchived ? undefined : eq(schema.pipelines.isActive, true)).orderBy(asc(schema.pipelines.sort));
+  const ss = await ex.select().from(schema.stages).where(eq(schema.stages.isActive, true)).orderBy(asc(schema.stages.sort));
   return ps.map((p) => ({ ...p, stages: ss.filter((s) => s.pipelineId === p.id) }));
 }
 
@@ -216,4 +217,37 @@ export async function dealHistory(ex: Executor, dealId: string) {
     ex.select().from(schema.fieldHistory).where(and(eq(schema.fieldHistory.entity, "deal"), eq(schema.fieldHistory.entityId, dealId))).orderBy(asc(schema.fieldHistory.at)),
   ]);
   return { stages: stagesH, fields };
+}
+
+/**
+ * Мʼяке видалення угоди (Журнал правок, рішення 11): зникає з воронки, списків і аналітики,
+ * клієнт і переписка лишаються, адміністратор може відновити. Успішні угоди видаляє лише адміністратор.
+ */
+export async function deleteDeal(ex: Executor, actor: Actor, dealId: string, reason: string, opts: { isAdmin: boolean }) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || d.deletedAt) throw notFound("Угоду");
+  if (d.status === "won" && !opts.isAdmin) throw new AppError("won_delete_admin_only", "Успішну угоду може видалити лише адміністратор", 403);
+  const at = new Date();
+  await ex.update(schema.deals).set({ deletedAt: at, deletedByUserId: actor.userId, deleteReason: reason, updatedAt: at }).where(eq(schema.deals.id, dealId));
+  await ex.update(schema.tasks).set({ status: "cancelled" }).where(and(eq(schema.tasks.dealId, dealId), eq(schema.tasks.status, "open")));
+  await audit(ex, actor, "deal.delete", "deal", dealId, { reason, title: d.title });
+}
+
+export async function restoreDeal(ex: Executor, actor: Actor, dealId: string) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || !d.deletedAt) throw notFound("Видалену угоду");
+  if (d.status === "open") {
+    const other = await findOpenDealById(ex, d.clientId, d.pipelineId);
+    if (other) throw new AppError("open_deal_exists", "У клієнта вже є відкрита угода в цій воронці. Закрийте її або видаліть, тоді відновіть цю");
+  }
+  await ex.update(schema.deals).set({ deletedAt: null, deletedByUserId: null, deleteReason: null, updatedAt: new Date() }).where(eq(schema.deals.id, dealId));
+  await audit(ex, actor, "deal.restore", "deal", dealId);
+}
+
+export async function listDeletedDeals(ex: Executor, limit = 200) {
+  return ex.select({ deal: schema.deals, clientName: schema.clients.displayName, pipelineName: schema.pipelines.name })
+    .from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
+    .innerJoin(schema.pipelines, eq(schema.pipelines.id, schema.deals.pipelineId))
+    .where(sql`${schema.deals.deletedAt} is not null and (${schema.deals.customFields} ->> 'mergedIntoDealId') is null`)
+    .orderBy(desc(schema.deals.deletedAt)).limit(limit);
 }

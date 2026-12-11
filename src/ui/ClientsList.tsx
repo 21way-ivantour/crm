@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, Modal, toast } from "./components";
 import { dateTime } from "./format";
-import { canDo, useMe } from "./Shell";
+import { canDo, useMe, useTabs } from "./Shell";
+import { cleanFilter, FilterButton, filterCount, fq, type Filter, type FilterField } from "./FilterPanel";
 import type { Client, Duplicate, UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
 
@@ -12,12 +13,16 @@ import { useData, useRef0 } from "./useData";
 export function ClientsList() {
   const me = useMe();
   const router = useRouter();
+  const tabs = useTabs();
+  const [filter, setFilter] = useState<Filter>({});
+  const [saving, setSaving] = useState(false);
   const users = useRef0<UserLite[]>("/api/users");
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [adding, setAdding] = useState(false);
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
-  const { data } = useData<Client[]>(`/api/clients?limit=200&q=${encodeURIComponent(term)}`);
+  const hasF = filterCount(filter) > 0;
+  const { data } = useData<Client[]>(hasF ? `/api/clients?limit=500&f=${fq({ ...filter, q: term.trim() || undefined })}` : `/api/clients?limit=200&q=${encodeURIComponent(term)}`);
   const canMerge = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canMerge ? "/api/duplicates" : null);
   const userName = (id: string | null) => users?.find((u) => u.id === id)?.fullName ?? "—";
@@ -31,6 +36,8 @@ export function ClientsList() {
           <Icon name="search" size={18} />
           <input placeholder="Імʼя, телефон, email або @нік" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
+        <FilterButton value={filter} onChange={setFilter} fields={CLIENT_FIELDS} />
+        {hasF && canDo(me, "clients", "edit") && <button className="btn" onClick={() => setSaving(true)}>Зберегти як кластер</button>}
         {canDo(me, "clients", "create") && <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Новий клієнт</button>}
       </div>
 
@@ -47,8 +54,8 @@ export function ClientsList() {
           <thead><tr><th>Клієнт</th><th>Телефон</th><th>Email</th><th>Відповідальний</th><th>Остання активність</th></tr></thead>
           <tbody>
             {data.map((c) => (
-              <tr key={c.id} className="clickable" onClick={() => router.push(`/clients/${c.id}`)}>
-                <td><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={c.displayName} size="sm" /><b>{c.displayName}</b></span></td>
+              <tr key={c.id} className="clickable" onClick={() => tabs.open(c.id, c.displayName)}>
+                <td><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={c.displayName} size="sm" /><b>{c.displayName}</b>{c.excludedAt && <span className="pill">Поза воронкою</span>}</span></td>
                 <td>{c.primaryPhone ?? <span className="muted">—</span>}</td>
                 <td className="ellipsis" style={{ maxWidth: 220 }}>{c.primaryEmail ?? <span className="muted">—</span>}</td>
                 <td>{userName(c.responsibleUserId)}</td>
@@ -58,7 +65,9 @@ export function ClientsList() {
           </tbody>
         </table>
       )}
-      {adding && <NewClientModal onClose={() => setAdding(false)} onCreated={(id) => router.push(`/clients/${id}`)} />}
+      {hasF && data && <div className="small muted" style={{ marginTop: 8 }}>Знайдено: {data.length}{data.length >= 500 ? " (показано перші 500)" : ""}</div>}
+      {saving && <SaveClusterModal filter={cleanFilter({ ...filter, q: undefined })} onClose={() => setSaving(false)} onSaved={() => { setSaving(false); router.push("/clusters"); }} />}
+      {adding && <NewClientModal onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); tabs.open(id); }} />}
     </div>
   );
 }
@@ -106,6 +115,24 @@ function NewClientModal({ onClose, onCreated }: { onClose: () => void; onCreated
       <div className="field"><label className="label">Імʼя</label><input className="input" autoFocus value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></div>
       <div className="field"><label className="label">Телефон</label><input className="input" placeholder="+380…" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
       <div className="field"><label className="label">Email</label><input className="input" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+    </Modal>
+  );
+}
+
+export const CLIENT_FIELDS: FilterField[] = ["tags", "direction", "source", "responsible", "status", "created", "messages", "utm", "platforms", "excluded"];
+
+export function SaveClusterModal({ filter, onClose, onSaved }: { filter: Filter; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    try { await api("/api/clusters", { body: { name: name.trim(), filters: filter } }); toast("Кластер збережено"); onSaved(); }
+    catch (e) { toast((e as ApiError).message, true); setBusy(false); }
+  }
+  return (
+    <Modal title="Новий кластер" onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy || !name.trim()} onClick={save}>Зберегти</button></>}>
+      <div className="field"><label className="label">Назва</label><input className="input" autoFocus placeholder="Наприклад: Японія, цікавились у 2026" value={name} onChange={(e) => setName(e.target.value)} /></div>
+      <div className="small muted">Кластер - збережений набір фільтрів. Склад оновлюється сам, коли клієнти підходять під умови.</div>
     </Modal>
   );
 }

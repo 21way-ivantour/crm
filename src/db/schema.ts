@@ -84,6 +84,8 @@ export const channelAccounts = pgTable("channel_accounts", {
   isActive: boolean("is_active").notNull().default(true),
   lastEventAt: ts("last_event_at"),
   settings: jsonb("settings").notNull().default({}),
+  /** Менеджер-власник особистого акаунта (Telegram): ним підписуються повідомлення, написані з телефону */
+  ownerUserId: uuid("owner_user_id").references(() => users.id),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("channel_accounts_ext_uq").on(t.provider, t.externalId)]);
 
@@ -103,6 +105,10 @@ export const clients = pgTable("clients", {
   customFields: jsonb("custom_fields").notNull().default({}),
   firstTouchAt: ts("first_touch_at"),
   lastActivityAt: ts("last_activity_at"),
+  /** «Поза воронкою»: особисте листування або партнери. Не створюються угоди, не рахується в аналітиці */
+  excludedAt: ts("excluded_at"),
+  excludedByUserId: uuid("excluded_by_user_id"),
+  excludedReason: text("excluded_reason"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
@@ -279,6 +285,8 @@ export const stages = pgTable("stages", {
   sort: integer("sort").notNull(),
   kind: stageKindEnum("kind").notNull().default("open"),
   color: text("color"),
+  /** Прихований (видалений) етап: зберігається для історії */
+  isActive: boolean("is_active").notNull().default(true),
 }, (t) => [uniqueIndex("stages_code_uq").on(t.pipelineId, t.code)]);
 
 export const directions = pgTable("directions", {
@@ -331,6 +339,8 @@ export const deals = pgTable("deals", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
+  deletedByUserId: uuid("deleted_by_user_id"),
+  deleteReason: text("delete_reason"),
 }, (t) => [
   index("deals_client_idx").on(t.clientId),
   index("deals_board_idx").on(t.pipelineId, t.stageId, t.lastActivityAt),
@@ -480,4 +490,28 @@ export const integrationSettings = pgTable("integration_settings", {
   valueEnc: text("value_enc").notNull(),
   updatedByUserId: uuid("updated_by_user_id").references(() => users.id),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------- Нотатки в листуванні ----------
+/** conversationId = null - нотатка до клієнта загалом (з режиму «Уся переписка») */
+export const notes = pgTable("notes", {
+  id: id(),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  conversationId: uuid("conversation_id").references(() => conversations.id),
+  dealId: uuid("deal_id").references(() => deals.id),
+  text: text("text").notNull(),
+  authorUserId: uuid("author_user_id").references(() => users.id),
+  createdAt: createdAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [index("notes_client_idx").on(t.clientId, t.createdAt)]);
+
+// ---------- Шаблони задач ----------
+export const taskTemplates = pgTable("task_templates", {
+  id: id(),
+  title: text("title").notNull(),
+  /** Термін від моменту створення, у хвилинах (1440 = через 1 день) */
+  dueInMinutes: integer("due_in_minutes"),
+  sort: integer("sort").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: createdAt(),
 });

@@ -8,7 +8,8 @@ import { canDo, useMe } from "./Shell";
 import type { UserLite } from "./types";
 import { useData } from "./useData";
 
-type Perms = { sections: Record<string, string[]>; scope: string; pipelines: "*" | string[]; channels: "*" | string[]; sensitive: Record<string, boolean> };
+type Perms = { sections: Record<string, string[]>; scope: string; pipelines: "*" | string[]; channels: "*" | string[]; sensitive: Record<string, boolean>; extra?: Record<string, boolean> };
+const EXTRA_LABEL: Record<string, string> = { pipelines_setup: "Налаштування воронок", task_templates: "Шаблони задач", exclude_contacts: "Позначати «Поза воронкою»" };
 type Role = { id: string; code: string; name: string; permissions: Perms };
 type RolesRef = { roles: Role[]; sections: string[]; actions: string[]; sensitive: string[] };
 type User = {
@@ -100,7 +101,7 @@ function UserCard({ u, refs, isSelf, onClose, onChanged, onSecret }: { u: User; 
   const role = refs.roles.find((r) => r.code === f.roleCode);
   const [custom, setCustom] = useState(!!u.permissionsOverride);
   const base: Perms = role?.permissions ?? { sections: {}, scope: "all", pipelines: "*", channels: "*", sensitive: {} };
-  const [perms, setPerms] = useState<Perms>(() => ({ ...base, ...(u.permissionsOverride ?? {}), sensitive: { ...base.sensitive, ...(u.permissionsOverride?.sensitive ?? {}) } }));
+  const [perms, setPerms] = useState<Perms>(() => ({ ...base, ...(u.permissionsOverride ?? {}), sensitive: { ...base.sensitive, ...(u.permissionsOverride?.sensitive ?? {}) }, extra: { ...(base.extra ?? {}), ...(u.permissionsOverride?.extra ?? {}) } }));
   const shown = custom ? perms : base;
   const [busy, setBusy] = useState(false);
   const [blocking, setBlocking] = useState(false);
@@ -117,7 +118,7 @@ function UserCard({ u, refs, isSelf, onClose, onChanged, onSecret }: { u: User; 
       await api(`/api/admin/users/${u.id}`, {
         method: "PATCH",
         body: { fullName: f.fullName, phone: f.phone || null, telegram: f.telegram || null, roleCode: f.roleCode,
-          permissionsOverride: custom ? { sections: perms.sections, scope: perms.scope, sensitive: perms.sensitive } : null },
+          permissionsOverride: custom ? { sections: perms.sections, scope: perms.scope, sensitive: perms.sensitive, extra: perms.extra ?? {} } : null },
       });
       toast("Збережено"); onChanged(); onClose();
     } catch (e) { toast((e as ApiError).message, true); }
@@ -134,7 +135,7 @@ function UserCard({ u, refs, isSelf, onClose, onChanged, onSecret }: { u: User; 
   return (
     <Modal wide title={u.fullName} onClose={onClose} footer={<>
       {!isSelf && (u.isActive
-        ? <button className="btn btn-ghost" style={{ marginRight: "auto", color: "var(--accent-active)" }} onClick={() => setBlocking(true)}>Заблокувати</button>
+        ? <button className="btn btn-ghost" style={{ marginRight: "auto", color: "var(--error)" }} onClick={() => setBlocking(true)}>Заблокувати</button>
         : <button className="btn btn-ghost" style={{ marginRight: "auto" }} onClick={() => action("unblock", "Розблоковано")}>Розблокувати</button>)}
       <button className="btn btn-ghost" onClick={onClose}>Скасувати</button>
       <button className="btn btn-primary" disabled={busy} onClick={save}>Зберегти</button>
@@ -182,6 +183,18 @@ function UserCard({ u, refs, isSelf, onClose, onChanged, onSecret }: { u: User; 
             ))}
           </div>
         </div>
+      </div>
+
+      <div className="field"><label className="label">Окремі права</label>
+        <div className="chips">
+          {Object.entries(EXTRA_LABEL).map(([k, v]) => (
+            <label key={k} className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input type="checkbox" disabled={!custom} checked={shown.extra?.[k] === true} onChange={(e) => setPerms({ ...perms, extra: { ...(perms.extra ?? {}), [k]: e.target.checked } })} />
+              {v}
+            </label>
+          ))}
+        </div>
+        <div className="small muted" style={{ marginTop: 6 }}>Адміністратор має ці права завжди. Видалення угод - галочка «Видалення» в рядку «Угоди».</div>
       </div>
 
       <div className="divider" />

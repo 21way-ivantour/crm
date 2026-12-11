@@ -3,10 +3,11 @@ import { useState } from "react";
 import { api, ApiError } from "./api";
 import { Empty, PlatformPill, toast } from "./components";
 import { dateTime } from "./format";
-import { useData } from "./useData";
+import type { UserLite } from "./types";
+import { useData, useRef0 } from "./useData";
 
 type Key = { key: string; label: string; kind: "api" | "webhook"; source: "db" | "env" | null; preview: string | null };
-type Account = { id: string; provider: string; platform: string; externalId: string; name: string; isActive: boolean; lastEventAt: string | null };
+type Account = { id: string; provider: string; platform: string; externalId: string; name: string; isActive: boolean; lastEventAt: string | null; ownerUserId?: string | null };
 type Data = { keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[] };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, referral.received, conversation.started";
@@ -117,7 +118,8 @@ function Regenerate({ k, onDone }: { k: Key; onDone: () => void }) {
 
 function AccountRow({ a, onSaved }: { a: Account; onSaved: () => void }) {
   const [name, setName] = useState(a.name);
-  async function save(patch: { name?: string; isActive?: boolean }) {
+  const users = useRef0<UserLite[]>("/api/users");
+  async function save(patch: { name?: string; isActive?: boolean; ownerUserId?: string | null }) {
     try { await api(`/api/channels/${a.id}`, { method: "PATCH", body: patch }); toast("Збережено"); onSaved(); }
     catch (e) { toast((e as ApiError).message, true); }
   }
@@ -125,6 +127,12 @@ function AccountRow({ a, onSaved }: { a: Account; onSaved: () => void }) {
     <div className="int-row" style={{ alignItems: "center" }}>
       <PlatformPill platform={a.platform} />
       <input className="input" style={{ flex: 1 }} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== a.name && save({ name: name.trim() })} />
+      {a.platform === "telegram" && (
+        <select className="select" style={{ width: 200 }} value={a.ownerUserId ?? ""} onChange={(e) => save({ ownerUserId: e.target.value || null })} title="Чий це особистий акаунт: повідомлення, написані з телефону, підписуються цим менеджером">
+          <option value="">Власник: не вказано</option>
+          {users?.map((u) => <option key={u.id} value={u.id}>Власник: {u.fullName}</option>)}
+        </select>
+      )}
       <span className="small muted" style={{ width: 170 }}>{a.lastEventAt ? `остання подія ${dateTime(a.lastEventAt)}` : "подій ще не було"}</span>
       <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
         <input type="checkbox" checked={a.isActive} onChange={(e) => save({ isActive: e.target.checked })} /> активний

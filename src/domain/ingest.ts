@@ -185,7 +185,9 @@ async function adTouchpoint(ex: Executor, clientId: string, accountId: string, r
 }
 
 /** Вхідне від клієнта: знайти/підняти угоду або створити нову з правильним джерелом */
-async function dealForInbound(ex: Executor, clientId: string, accountId: string, at: Date, referral: Referral | null | undefined, textForDirection: string | null) {
+async function dealForInbound(ex: Executor, clientId: string, accountId: string, at: Date, referral: Referral | null | undefined, textForDirection: string | null): Promise<string | null> {
+  // «Поза воронкою»: переписка зберігається, але угоди не створюються і не піднімаються
+  if (await isExcluded(ex, clientId)) return null;
   const open = await findOpenDeal(ex, clientId, PIPELINES.main);
   if (open) {
     if (referral && isAdReferral(referral)) {
@@ -343,6 +345,7 @@ export async function handleSubscription(ex: Executor, ev: SubscriptionEvent): P
     audience: ad?.audience ?? null, geo: ad?.geo ?? null, directionId: ad?.directionId ?? null,
     campaignName: ad?.campaignName ?? null, adsetName: ad?.adsetName ?? null,
   });
+  if (await isExcluded(ex, clientId)) return { status: "done", clientId, dealId: null };
   const open = await findOpenDeal(ex, clientId, PIPELINES.main);
   if (open) {
     await ex.update(schema.touchpoints).set({ dealId: open.id }).where(eq(schema.touchpoints.id, tp.id));
@@ -379,6 +382,7 @@ export async function handleLead(ex: Executor, ev: LeadEvent): Promise<IngestRes
   await ex.update(schema.conversations).set({ lastMessageAt: ev.at, lastInboundAt: ev.at, unreadCount: sql`${schema.conversations.unreadCount} + 1` })
     .where(eq(schema.conversations.id, conv!.id));
 
+  if (await isExcluded(ex, clientId)) return { status: "done", clientId, dealId: null };
   const directions = await loadDirections(ex);
   const directionId = ev.directionHint ? matchDirection(ev.directionHint, directions) : null;
   const open = await findOpenDeal(ex, clientId, PIPELINES.main);
@@ -421,4 +425,9 @@ export async function applyEvent(ex: Executor, ev: NormalizedEvent): Promise<Ing
 /** Обробити подію в окремій транзакції (для тестів і ручного запуску) */
 export function ingest(ev: NormalizedEvent) {
   return db.transaction((tx) => applyEvent(tx, ev));
+}
+
+async function isExcluded(ex: Executor, clientId: string) {
+  const c = await ex.query.clients.findFirst({ where: eq(schema.clients.id, clientId), columns: { excludedAt: true } });
+  return !!c?.excludedAt;
 }

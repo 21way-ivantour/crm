@@ -9,6 +9,7 @@ import { DIRECTIONS, directionCodeByName } from "../seed-data/directions";
 import { DEPARTURES } from "../seed-data/departures";
 import { clearRefCache } from "./refs";
 import { clearDirectionCache } from "./touchpoints";
+import { seedTaskTemplates } from "./tasks";
 
 export const PIPELINE_DEFS: { code: string; name: string; stages: { code: string; name: string; kind?: "open" | "won" | "lost"; color?: string }[] }[] = [
   {
@@ -88,6 +89,7 @@ export async function seedReference(ex: Executor) {
     };
     await ex.insert(schema.departures).values(values).onConflictDoUpdate({ target: schema.departures.code, set: { ...values } });
   }
+  await seedTaskTemplates(ex);
   clearRefCache();
   clearDirectionCache();
 }

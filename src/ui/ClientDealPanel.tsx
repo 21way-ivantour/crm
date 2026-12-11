@@ -1,19 +1,19 @@
 "use client";
 import { useMemo, useState } from "react";
-import Link from "next/link";
 import { api, ApiError } from "./api";
-import { Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
+import { Avatar, Icon, Modal, PlatformPill, SourcePill, toast } from "./components";
 import { dateTime, eur } from "./format";
 import { INQUIRY } from "./labels";
-import { canDo, useMe } from "./Shell";
+import { canDo, useMe, useTabs } from "./Shell";
 import type { ClientCard, Deal, Direction, Pipeline, Touchpoint, UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
 
 const AUDIENCE: Record<string, string> = { cold: "холодна", retarget: "ретаргет", lookalike: "схожа", other: "інша" };
 
 /** Права панель: клієнт, його відкрита угода (етап, напрямок, сума, відповідальний) і джерела звернень */
-export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient }: { clientId: string; focusDealId?: string; onChanged?: () => void; hideClient?: boolean }) {
+export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, onFocusDeal, onDeleteDeal }: { clientId: string; focusDealId?: string; onChanged?: () => void; hideClient?: boolean; onFocusDeal?: (id: string) => void; onDeleteDeal?: (d: Deal) => void }) {
   const me = useMe();
+  const tabs = useTabs();
   const { data: card, reload } = useData<ClientCard>(`/api/clients/${clientId}`, 15000);
   const pipelines = useRef0<Pipeline[]>("/api/pipelines");
   const users = useRef0<UserLite[]>("/api/users");
@@ -56,7 +56,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient }
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
         <Avatar name={c.displayName} />
         <div style={{ minWidth: 0, flex: 1 }}>
-          <Link href={`/clients/${c.id}`} className="ellipsis" style={{ fontWeight: 600, fontSize: 16, display: "block" }}>{c.displayName}</Link>
+          <a href={`/clients/${c.id}`} onClick={(e) => { e.preventDefault(); tabs.open(c.id, c.displayName); }} className="ellipsis link-accent" style={{ fontSize: 16, display: "block" }}>{c.displayName}</a>
           <div className="small muted">Клієнт з {new Date(c.firstTouchAt ?? c.createdAt).toLocaleDateString("uk-UA")}</div>
         </div>
       </div>
@@ -87,6 +87,9 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient }
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
             <h3 style={{ flex: 1 }} className="ellipsis">{deal.title}</h3>
             {deal.status !== "open" && <span className="pill">{deal.status === "won" ? "Успішно" : "Відмова"}</span>}
+            {onDeleteDeal && canDo(me, "deals", "delete") && (deal.status !== "won" || canDo(me, "users", "edit")) && (
+              <button className="icon-btn" title="Видалити угоду" aria-label="Видалити угоду" onClick={() => onDeleteDeal(deal)}><Icon name="trash" size={16} /></button>
+            )}
           </div>
           <div className="field">
             <label className="label">Етап{pipe ? ` · ${pipe.name}` : ""}</label>
@@ -118,7 +121,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient }
           <dl className="kv">
             <dt>Джерело</dt><dd><SourcePill type={deal.inquiryType} /> {deal.isRepeat && deal.inquiryType !== "repeat" && <span className="pill">Повторне</span>}</dd>
             <dt>Створено</dt><dd>{dateTime(deal.createdAt)}</dd>
-            <dt>Перша відповідь</dt><dd>{deal.firstResponseAt ? dateTime(deal.firstResponseAt) : <span style={{ color: "var(--accent-active)" }}>ще немає</span>}</dd>
+            <dt>Перша відповідь</dt><dd>{deal.firstResponseAt ? dateTime(deal.firstResponseAt) : <span style={{ color: "var(--accent2-active)" }}>ще немає</span>}</dd>
             {deal.lostReason && <><dt>Причина відмови</dt><dd>{deal.lostReason}</dd></>}
           </dl>
           {tpOf(deal).length > 0 && (
@@ -134,7 +137,8 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient }
         <div>
           <div className="label">Усі угоди клієнта</div>
           {deals.map((d) => (
-            <div key={d.id} className="small" style={{ display: "flex", gap: 8, padding: "6px 0", borderBottom: "1px solid var(--hairline-soft)" }}>
+            <div key={d.id} className="small" onClick={onFocusDeal ? () => onFocusDeal(d.id) : undefined}
+              style={{ display: "flex", gap: 8, padding: "6px 4px", borderBottom: "1px solid var(--hairline-soft)", cursor: onFocusDeal ? "pointer" : undefined, background: d.id === deal?.id ? "var(--surface-soft)" : undefined, borderRadius: 6 }}>
               <span className="ellipsis" style={{ flex: 1 }}>{d.title}</span>
               <span className="muted">{d.status === "open" ? "відкрита" : d.status === "won" ? "успішна" : "відмова"}</span>
               <span>{eur(d.amountEur)}</span>
@@ -151,7 +155,8 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient }
 }
 
 function TouchpointRow({ t }: { t: Touchpoint }) {
-  const details = [t.campaignName, t.adsetName, t.adTitle ?? (t.adId ? `оголошення ${t.adId}` : null), t.utmSource && `utm: ${t.utmSource}`].filter(Boolean);
+  const details = [t.campaignName && `кампанія: ${t.campaignName}`, t.adsetName && `група: ${t.adsetName}`, t.adTitle ? `оголошення: ${t.adTitle}` : t.adId ? `оголошення ${t.adId}` : null].filter(Boolean);
+  const utm = ([["source", t.utmSource], ["medium", t.utmMedium], ["campaign", t.utmCampaign], ["content", t.utmContent], ["term", t.utmTerm]] as const).filter(([, v]) => v);
   return (
     <div style={{ padding: "8px 0", borderBottom: "1px solid var(--hairline-soft)" }}>
       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
@@ -161,6 +166,7 @@ function TouchpointRow({ t }: { t: Touchpoint }) {
         <span className="small muted" style={{ marginLeft: "auto" }}>{dateTime(t.occurredAt)}</span>
       </div>
       {details.length > 0 && <div className="small muted" style={{ marginTop: 4 }}>{details.join(" · ")}</div>}
+      {utm.length > 0 && <div className="small" style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>{utm.map(([k, v]) => <span key={k} className="pill" title={`utm_${k}`}>utm_{k}: {v}</span>)}</div>}
     </div>
   );
 }

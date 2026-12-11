@@ -175,7 +175,7 @@ export function ClientPage({ id }: { id: string }) {
   );
 }
 
-function EditClientModal({ c, users, onClose, onSaved }: { c: Client; users: UserLite[]; onClose: () => void; onSaved: () => void }) {
+export function EditClientModal({ c, users, onClose, onSaved }: { c: Client; users: UserLite[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState<Editable>({ displayName: c.displayName, firstName: c.firstName, lastName: c.lastName, birthDate: c.birthDate, notes: c.notes, responsibleUserId: c.responsibleUserId });
   const [busy, setBusy] = useState(false);
   const set = (k: keyof Editable, v: string) => setF({ ...f, [k]: k === "displayName" ? v : v || null });
@@ -208,7 +208,7 @@ function EditClientModal({ c, users, onClose, onSaved }: { c: Client; users: Use
   );
 }
 
-function MergeModal({ primary, onClose, onDone }: { primary: Client; onClose: () => void; onDone: () => void }) {
+export function MergeModal({ primary, onClose, onDone }: { primary: Client; onClose: () => void; onDone: () => void }) {
   const [q, setQ] = useState("");
   const { data } = useData<Client[]>(q.trim().length >= 2 ? `/api/clients?q=${encodeURIComponent(q.trim())}&limit=10` : null);
   async function merge(other: Client) {

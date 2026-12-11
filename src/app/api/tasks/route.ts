@@ -3,7 +3,7 @@ import { z } from "zod";
 import { inArray } from "drizzle-orm";
 import { db, schema } from "../../../db/client";
 import { createTask, listTasks } from "../../../domain/tasks";
-import { actorOf, body, handle, qp, requireUser } from "../../../server/http";
+import { actorOf, body, handle, qDate, qp, requireUser } from "../../../server/http";
 
 export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "tasks", "view");
@@ -11,6 +11,7 @@ export const GET = handle(async (req: NextRequest) => {
   const rows = await listTasks(db, {
     assigneeUserId: mine ? u.id : qp(req, "assignee"), status: (qp(req, "status") as "open" | undefined) ?? "open",
     overdue: qp(req, "overdue") === "1", clientId: qp(req, "clientId"), dealId: qp(req, "dealId"),
+    dueFrom: qDate(req, "dueFrom"), dueTo: qDate(req, "dueTo"),
   });
   // Імʼя клієнта поруч із задачею - щоб у списку було видно, кому відповісти
   const ids = [...new Set(rows.map((t) => t.clientId).filter((x): x is string => !!x))];

@@ -2,8 +2,9 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "../../../../db/client";
 import { getClientCard, updateClient } from "../../../../domain/clients";
+import { readPassport } from "../../../../domain/workspace";
 import { forbidden } from "../../../../lib/errors";
-import { maskClient } from "../../../../lib/permissions";
+import { canSee, maskClient } from "../../../../lib/permissions";
 import { actorOf, body, handle, requireUser, type Ctx } from "../../../../server/http";
 
 export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
@@ -11,7 +12,12 @@ export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
   const card = await getClientCard(db, (await ctx.params).id);
   if (u.permissions.scope === "own" && card.client.responsibleUserId !== u.id && !card.deals.some((d) => d.responsibleUserId === u.id)) throw forbidden();
   const canContacts = u.permissions.sensitive.contacts === true;
-  return { ...card, client: maskClient(u.permissions, card.client), contacts: canContacts ? card.contacts : [] };
+  const { passportEnc, ...customFields } = (card.client.customFields as Record<string, unknown>) ?? {};
+  const passport = canSee(u.permissions, "passport") ? readPassport({ passportEnc }) : null;
+  return {
+    ...card, client: { ...maskClient(u.permissions, card.client), customFields },
+    contacts: canContacts ? card.contacts : [], passport, hasPassport: !!passportEnc,
+  };
 });
 
 const fields = z.object({

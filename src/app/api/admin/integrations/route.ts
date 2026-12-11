@@ -32,7 +32,7 @@ export const GET = handle(async (req: NextRequest) => {
   const accounts = await db.select({
     id: schema.channelAccounts.id, provider: schema.channelAccounts.provider, platform: schema.channelAccounts.platform,
     externalId: schema.channelAccounts.externalId, name: schema.channelAccounts.name, isActive: schema.channelAccounts.isActive,
-    lastEventAt: schema.channelAccounts.lastEventAt,
+    lastEventAt: schema.channelAccounts.lastEventAt, ownerUserId: schema.channelAccounts.ownerUserId,
   }).from(schema.channelAccounts).orderBy(asc(schema.channelAccounts.platform), asc(schema.channelAccounts.name));
   return { keys, webhooks, accounts };
 });

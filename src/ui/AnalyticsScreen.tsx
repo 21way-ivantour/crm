@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import { Empty } from "./components";
+import { usePeriod } from "./DashboardScreen";
+import { DateRange, FilterButton, fq, type Filter } from "./FilterPanel";
 import { eur, minutes } from "./format";
 import { INQUIRY } from "./labels";
 import type { Pipeline } from "./types";
@@ -12,21 +14,22 @@ type Funnel = { code: string; name: string; sort: number; deals: number }[];
 
 const GROUPS: Record<string, string> = {
   inquiry_type: "Тип звернення", audience: "Аудиторія", campaign: "Кампанія", adset: "Група оголошень", ad: "Оголошення",
-  direction: "Напрямок", geo: "Гео", utm_source: "UTM джерело", utm_campaign: "UTM кампанія",
+  direction: "Напрямок", geo: "Гео", utm_source: "UTM source", utm_medium: "UTM medium", utm_campaign: "UTM campaign", utm_content: "UTM content",
+  manager: "Менеджер", channel: "Канал (акаунт)", pipeline: "Воронка",
 };
 const AUD: Record<string, string> = { cold: "Холодна", retarget: "Ретаргет", lookalike: "Схожа", other: "Інша" };
-const PERIODS = [7, 30, 90];
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
 
 /** Аналітика: звідки приходять заявки і що з них купують, конверсія підписок, воронка зараз */
 export function AnalyticsScreen() {
-  const [days, setDays] = useState(30);
+  const [period, setPeriod] = usePeriod();
+  const [filter, setFilter] = useState<Filter>({});
   const [groupBy, setGroupBy] = useState("inquiry_type");
   const [pipe, setPipe] = useState("main");
   const pipelines = useRef0<Pipeline[]>("/api/pipelines");
-  const from = new Date(Date.now() - days * 86400000).toISOString();
-  const { data: rows } = useData<SrcRow[]>(`/api/analytics/sources?groupBy=${groupBy}&from=${from.slice(0, 10)}`);
-  const { data: sub } = useData<Sub>(`/api/analytics/subscriptions?from=${from.slice(0, 10)}`);
+  const range = `from=${encodeURIComponent(period.from)}&to=${encodeURIComponent(period.to)}`;
+  const { data: rows } = useData<SrcRow[]>(`/api/analytics/sources?groupBy=${groupBy}&${range}&f=${fq(filter)}`);
+  const { data: sub } = useData<Sub>(`/api/analytics/subscriptions?${range}`);
   const { data: funnel } = useData<Funnel>(`/api/analytics/funnel?pipeline=${pipe}`);
   const total = (rows ?? []).reduce((a, r) => ({ deals: a.deals + r.deals, won: a.won + r.won, rev: a.rev + Number(r.revenue_eur) }), { deals: 0, won: 0, rev: 0 });
   const label = (k: string | null) => (k == null ? "Не визначено" : groupBy === "inquiry_type" ? INQUIRY[k] ?? k : groupBy === "audience" ? AUD[k] ?? k : k);
@@ -36,7 +39,9 @@ export function AnalyticsScreen() {
     <div className="page">
       <div className="page-head">
         <h1>Аналітика</h1>
-        <div className="chips">{PERIODS.map((p) => <button key={p} className={`chip ${days === p ? "active" : ""}`} onClick={() => setDays(p)}>{p} днів</button>)}</div>
+        <div className="spacer" />
+        <FilterButton value={filter} onChange={setFilter} fields={["source", "direction", "tags", "responsible", "platforms", "utm", "status"]} />
+        <DateRange from={period.from} to={period.to} onChange={setPeriod} />
       </div>
 
       <div className="stats-row">

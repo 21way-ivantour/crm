@@ -30,6 +30,7 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
     lt(schema.conversations.lastInboundAt, new Date(now.getTime() - 60 * 60_000)),
     sql`(${schema.conversations.lastOutboundAt} is null or ${schema.conversations.lastOutboundAt} < ${schema.conversations.lastInboundAt})`,
     gte(schema.conversations.lastInboundAt, new Date(now.getTime() - 7 * 86400_000)),
+    sql`not exists (select 1 from clients c where c.id = ${schema.conversations.clientId} and c.excluded_at is not null)`,
   )));
   if (unanswered) out.push({ code: "unanswered", severity: "medium", title: "Клієнти чекають відповіді понад годину", count: unanswered });
 
@@ -40,7 +41,8 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
   if (files) out.push({ code: "files_failed", severity: "low", title: "Файли з переписки не вдалося зберегти", count: files });
 
   const noResponsible = await count(ex.select({ n: sql<number>`count(*)::int` }).from(schema.deals)
-    .where(and(eq(schema.deals.status, "open"), sql`${schema.deals.responsibleUserId} is null`, sql`${schema.deals.deletedAt} is null`)));
+    .where(and(eq(schema.deals.status, "open"), sql`${schema.deals.responsibleUserId} is null`, sql`${schema.deals.deletedAt} is null`,
+      sql`not exists (select 1 from clients c where c.id = ${schema.deals.clientId} and c.excluded_at is not null)`)));
   if (noResponsible) out.push({ code: "deals_unassigned", severity: "low", title: "Відкриті угоди без відповідального", count: noResponsible });
 
   return out;

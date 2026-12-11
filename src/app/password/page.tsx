@@ -13,7 +13,7 @@ export default function PasswordPage() {
     const r = await fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current, next }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return setError(j.message ?? "Не вдалося змінити пароль");
-    location.href = "/chats";
+    location.href = "/";
   }
 
   return (

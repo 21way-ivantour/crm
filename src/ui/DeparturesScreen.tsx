@@ -1,5 +1,7 @@
 "use client";
+import { useState } from "react";
 import { Empty } from "./components";
+import { DepartureDealsModal } from "./DashboardScreen";
 import { eur } from "./format";
 import { useData } from "./useData";
 
@@ -29,11 +31,13 @@ export function DeparturesScreen() {
 }
 
 function DepCard({ r }: { r: Row }) {
+  const [open, setOpen] = useState(false);
   const d = r.departure;
   const limit = d.seatLimit ?? 0;
   const pct = limit ? Math.min(100, Math.round((r.wonDeals / limit) * 100)) : 0;
   return (
-    <div className="card">
+    <div className="card clickable" style={{ cursor: "pointer" }} onClick={() => setOpen(true)} title="Список угод виїзду">
+      {open && <span onClick={(e) => e.stopPropagation()}><DepartureDealsModal id={d.id} title={d.title} onClose={() => setOpen(false)} /></span>}
       <div className="small muted">{r.direction ?? "Напрямок не вказано"}</div>
       <h3 style={{ margin: "4px 0 8px" }}>{d.title}</h3>
       <div className="small">{fmt(d.startDate)} - {fmt(d.endDate)}</div>

@@ -1,0 +1,128 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "./components";
+import { INQUIRY, PLATFORM } from "./labels";
+import type { Direction, Pipeline, UserLite } from "./types";
+import { useRef0 } from "./useData";
+
+/** Те саме, що src/domain/filters.ts (Filter): один набір фільтрів для угод, клієнтів, аналітики, кластерів */
+export type Filter = {
+  q?: string; pipelineCode?: string; stageIds?: string[]; responsibleUserIds?: string[]; inquiryTypes?: string[];
+  directionIds?: string[]; tagCodes?: string[]; status?: ("open" | "won" | "lost")[];
+  createdFrom?: string; createdTo?: string; msgFrom?: string; msgTo?: string; msgClientOnly?: boolean;
+  utmSource?: string; utmMedium?: string; utmCampaign?: string; campaign?: string; geo?: string;
+  platforms?: string[]; unreadOnly?: boolean; departureId?: string; excludedOnly?: boolean;
+};
+type Tag = { code: string; name: string; group: string | null };
+export type FilterField = "stages" | "responsible" | "source" | "direction" | "tags" | "status" | "created" | "messages" | "utm" | "platforms" | "unread" | "excluded";
+
+const toLocal = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("sv-SE") : "");
+const dayStart = (d: string) => (d ? new Date(`${d}T00:00:00`).toISOString() : undefined);
+const dayEnd = (d: string) => (d ? new Date(`${d}T23:59:59.999`).toISOString() : undefined);
+
+export function filterCount(f: Filter): number {
+  return Object.entries(f).filter(([k, v]) => k !== "q" && k !== "pipelineCode" && (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== "" && v !== false)).length;
+}
+export function cleanFilter(f: Filter): Filter {
+  return Object.fromEntries(Object.entries(f).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== "" && v !== false))) as Filter;
+}
+
+/** Діапазон дат (календар), значення - мітки часу початку і кінця дня в часовому поясі користувача */
+export function DateRange({ from, to, onChange }: { from?: string; to?: string; onChange: (from?: string, to?: string) => void }) {
+  return (
+    <div className="range">
+      <input className="input" type="date" value={toLocal(from)} onChange={(e) => onChange(dayStart(e.target.value), to)} aria-label="Від" />
+      <span className="muted">-</span>
+      <input className="input" type="date" value={toLocal(to)} onChange={(e) => onChange(from, dayEnd(e.target.value))} aria-label="До" />
+    </div>
+  );
+}
+
+function Multi({ options, value, onChange }: { options: { v: string; label: string }[]; value?: string[]; onChange: (v: string[]) => void }) {
+  const set = new Set(value ?? []);
+  return (
+    <div className="multi">
+      {options.map((o) => (
+        <button type="button" key={o.v} className={`chip ${set.has(o.v) ? "active" : ""}`}
+          onClick={() => { if (set.has(o.v)) set.delete(o.v); else set.add(o.v); onChange([...set]); }}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
+
+/** Кнопка «Фільтри» з великою панеллю будь-яких комбінацій (запис 7) */
+export function FilterButton({ value, onChange, fields, pipelineCode }: { value: Filter; onChange: (f: Filter) => void; fields: FilterField[]; pipelineCode?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, [open]);
+  const n = filterCount(value);
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <button className={`chip ${n ? "active" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><Icon name="filter" size={14} /> Фільтри{n ? <span className="fcount" style={{ background: "#fff", color: "var(--ink)" }}>{n}</span> : null}</span>
+      </button>
+      {open && <div className="filter-panel"><FilterBody value={value} onChange={onChange} fields={fields} pipelineCode={pipelineCode} onClose={() => setOpen(false)} /></div>}
+    </div>
+  );
+}
+
+export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose }: { value: Filter; onChange: (f: Filter) => void; fields: FilterField[]; pipelineCode?: string; onClose?: () => void }) {
+  const users = useRef0<UserLite[]>("/api/users");
+  const directions = useRef0<Direction[]>("/api/directions");
+  const tags = useRef0<Tag[]>("/api/tags");
+  const pipelines = useRef0<Pipeline[]>("/api/pipelines");
+  const pipe = pipelines?.find((p) => p.code === (pipelineCode ?? f.pipelineCode));
+  const has = (x: FilterField) => fields.includes(x);
+  const set = (patch: Partial<Filter>) => onChange(cleanFilter({ ...f, ...patch }));
+  return (
+    <>
+      <div className="filter-grid">
+        {has("responsible") && <div className="field"><label className="label">Менеджер</label>
+          <Multi options={(users ?? []).map((u) => ({ v: u.id, label: u.fullName }))} value={f.responsibleUserIds} onChange={(v) => set({ responsibleUserIds: v })} /></div>}
+        {has("stages") && pipe && <div className="field"><label className="label">Етап</label>
+          <Multi options={pipe.stages.map((s) => ({ v: s.id, label: s.name }))} value={f.stageIds} onChange={(v) => set({ stageIds: v })} /></div>}
+        {has("source") && <div className="field"><label className="label">Джерело (тип звернення)</label>
+          <Multi options={Object.entries(INQUIRY).map(([v, label]) => ({ v, label }))} value={f.inquiryTypes} onChange={(v) => set({ inquiryTypes: v })} /></div>}
+        {has("direction") && <div className="field"><label className="label">Напрямок</label>
+          <Multi options={[...(directions ?? []).map((d) => ({ v: d.id, label: d.name })), { v: "none", label: "Не визначено" }]} value={f.directionIds} onChange={(v) => set({ directionIds: v })} /></div>}
+        {has("tags") && <div className="field"><label className="label">Мітки</label>
+          <Multi options={(tags ?? []).map((t) => ({ v: t.code, label: t.name }))} value={f.tagCodes} onChange={(v) => set({ tagCodes: v })} /></div>}
+        {has("platforms") && <div className="field"><label className="label">Канал</label>
+          <Multi options={["instagram", "messenger", "whatsapp", "telegram", "site", "email"].map((p) => ({ v: p, label: PLATFORM[p]!.name }))} value={f.platforms} onChange={(v) => set({ platforms: v })} /></div>}
+        {has("status") && <div className="field"><label className="label">Стан угоди</label>
+          <Multi options={[{ v: "open", label: "Відкрита" }, { v: "won", label: "Успішна" }, { v: "lost", label: "Відмова" }]} value={f.status} onChange={(v) => set({ status: v as Filter["status"] })} /></div>}
+        {has("created") && <div className="field"><label className="label">Дата створення угоди</label>
+          <DateRange from={f.createdFrom} to={f.createdTo} onChange={(a, b) => set({ createdFrom: a, createdTo: b })} /></div>}
+        {has("messages") && <div className="field"><label className="label">Дата переписки (було хоча б одне повідомлення)</label>
+          <DateRange from={f.msgFrom} to={f.msgTo} onChange={(a, b) => set({ msgFrom: a, msgTo: b })} />
+          <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+            <input type="checkbox" checked={!!f.msgClientOnly} onChange={(e) => set({ msgClientOnly: e.target.checked })} /> лише повідомлення від клієнта
+          </label></div>}
+        {has("utm") && <div className="field" style={{ gridColumn: "1 / -1" }}><label className="label">Реклама і UTM-мітки</label>
+          <div className="grid-2" style={{ gap: 8, gridTemplateColumns: "repeat(5, 1fr)" }}>
+            <input className="input" placeholder="utm_source" value={f.utmSource ?? ""} onChange={(e) => set({ utmSource: e.target.value })} />
+            <input className="input" placeholder="utm_medium" value={f.utmMedium ?? ""} onChange={(e) => set({ utmMedium: e.target.value })} />
+            <input className="input" placeholder="utm_campaign" value={f.utmCampaign ?? ""} onChange={(e) => set({ utmCampaign: e.target.value })} />
+            <input className="input" placeholder="Кампанія" value={f.campaign ?? ""} onChange={(e) => set({ campaign: e.target.value })} />
+            <input className="input" placeholder="Гео (UA, PL…)" value={f.geo ?? ""} onChange={(e) => set({ geo: e.target.value })} />
+          </div></div>}
+        {has("unread") && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <input type="checkbox" checked={!!f.unreadOnly} onChange={(e) => set({ unreadOnly: e.target.checked })} /> лише з непрочитаними</label>}
+        {has("excluded") && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <input type="checkbox" checked={!!f.excludedOnly} onChange={(e) => set({ excludedOnly: e.target.checked })} /> показати контакти «Поза воронкою»</label>}
+      </div>
+      <div className="modal-foot" style={{ marginTop: 16 }}>
+        <button className="btn btn-ghost" onClick={() => onChange(cleanFilter({ q: f.q, pipelineCode: f.pipelineCode }))}>Скинути</button>
+        {onClose && <button className="btn btn-primary" onClick={onClose}>Готово</button>}
+      </div>
+    </>
+  );
+}
+
+/** Фільтр у рядок запиту */
+export const fq = (f: Filter) => encodeURIComponent(JSON.stringify(cleanFilter(f)));

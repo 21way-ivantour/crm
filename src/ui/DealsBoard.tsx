@@ -1,42 +1,106 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as RMouseEvent } from "react";
 import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, Modal, SourcePill, toast } from "./components";
-import { ClientDealPanel, LostReasonModal } from "./ClientDealPanel";
-import { eur, timeShort } from "./format";
-import { INQUIRY } from "./labels";
-import { canDo, useMe } from "./Shell";
+import { LostReasonModal } from "./ClientDealPanel";
+import { FilterButton, fq, type Filter } from "./FilterPanel";
+import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
+import { dateTime, eur, timeShort } from "./format";
+import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
 import type { Deal, Pipeline, UserLite } from "./types";
-import { useData, useRef0 } from "./useData";
+import { invalidateRef, useData, useRef0 } from "./useData";
 
 type Row = { deal: Deal & { closedAt: string | null }; clientName: string };
 const CLOSED_DAYS = 30;
+const EDGE = 110; // зона біля краю, де дошка сама прокручується під час перетягування
+const MAX_SPEED = 26;
 
-/** Воронка угод: колонки-етапи, перетягування картки змінює етап */
+/** Воронка угод: колонки-етапи, перетягування картки змінює етап, дошку можна тягнути рукою */
 export function DealsBoard() {
   const me = useMe();
-  const pipelines = useRef0<Pipeline[]>("/api/pipelines");
+  const tabs = useTabs();
+  const { data: pipelines, reload: reloadPipes } = useData<Pipeline[]>("/api/pipelines");
   const users = useRef0<UserLite[]>("/api/users");
   const [pipe, setPipe] = useState("main");
-  const [resp, setResp] = useState("");
-  const [source, setSource] = useState("");
+  const [filter, setFilter] = useState<Filter>({});
   const [q, setQ] = useState("");
-  const { data, reload, setData } = useData<Row[]>(`/api/deals?pipeline=${pipe}&limit=500`, 10000);
+  const [term, setTerm] = useState("");
+  useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
+  const fullFilter: Filter = { ...filter, q: term || undefined };
+  const { data, reload, setData } = useData<Row[]>(`/api/deals?pipeline=${pipe}&limit=500&f=${fq(fullFilter)}`, 10000);
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  const [open, setOpen] = useState<Row | null>(null);
   const [lost, setLost] = useState<{ row: Row; stageId: string } | null>(null);
-  const p = pipelines?.find((x) => x.code === pipe);
+  const [del, setDel] = useState<Row | null>(null);
+  const [settings, setSettings] = useState(false);
+  const [newPipe, setNewPipe] = useState(false);
+  const [trash, setTrash] = useState(false);
+  const p = pipelines?.find((x) => x.code === pipe) ?? pipelines?.[0];
   const canEdit = canDo(me, "deals", "edit");
+  const canDelete = canDo(me, "deals", "delete");
+  const canSetup = canExtra(me, "pipelines_setup");
+  useEffect(() => { if (pipelines && !pipelines.some((x) => x.code === pipe) && pipelines[0]) setPipe(pipelines[0].code); }, [pipelines, pipe]);
 
   const rows = useMemo(() => {
-    const term = q.trim().toLowerCase();
     const since = Date.now() - CLOSED_DAYS * 86400000;
-    return (data ?? []).filter((r) =>
-      (!resp || r.deal.responsibleUserId === resp) && (!source || r.deal.inquiryType === source) &&
-      (!term || r.clientName.toLowerCase().includes(term) || r.deal.title.toLowerCase().includes(term)) &&
-      (r.deal.status === "open" || new Date(r.deal.closedAt ?? r.deal.lastActivityAt).getTime() > since));
-  }, [data, resp, source, q]);
+    const hasStatusFilter = (filter.status?.length ?? 0) > 0 || !!filter.createdFrom;
+    return (data ?? []).filter((r) => hasStatusFilter || r.deal.status === "open" || new Date(r.deal.closedAt ?? r.deal.lastActivityAt).getTime() > since);
+  }, [data, filter]);
+
+  // ---------- Рука: тягнемо дошку за порожнє місце (запис 21) ----------
+  const board = useRef<HTMLDivElement>(null);
+  const [grabbing, setGrabbing] = useState(false);
+  function onMouseDown(e: RMouseEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    const t = e.target as HTMLElement;
+    if (t.closest(".deal, button, a, input, select, textarea")) return;
+    const el = board.current;
+    if (!el) return;
+    const col = t.closest(".col-body") as HTMLElement | null;
+    const sx = e.clientX, sy = e.clientY, sl = el.scrollLeft, st = col?.scrollTop ?? 0;
+    let moved = false;
+    const move = (ev: MouseEvent) => {
+      if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 4) { moved = true; setGrabbing(true); }
+      if (!moved) return;
+      el.scrollLeft = sl - (ev.clientX - sx);
+      if (col) col.scrollTop = st - (ev.clientY - sy);
+      ev.preventDefault();
+    };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); setGrabbing(false); };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+
+  // ---------- Автопрокрутка під час перетягування угоди до краю ----------
+  const speed = useRef({ x: 0, y: 0, col: null as HTMLElement | null });
+  const raf = useRef<number | null>(null);
+  useEffect(() => {
+    if (!dragId) return;
+    const tick = () => {
+      const s = speed.current;
+      if (board.current && s.x) board.current.scrollLeft += s.x;
+      if (s.col && s.y) s.col.scrollTop += s.y;
+      raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+    return () => { if (raf.current) cancelAnimationFrame(raf.current); speed.current = { x: 0, y: 0, col: null }; };
+  }, [dragId]);
+  const edgeSpeed = (pos: number, start: number, end: number) => {
+    if (pos < start + EDGE) return -MAX_SPEED * Math.min(1, (start + EDGE - pos) / EDGE);
+    if (pos > end - EDGE) return MAX_SPEED * Math.min(1, (pos - (end - EDGE)) / EDGE);
+    return 0;
+  };
+  function onBoardDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!dragId || !board.current) return;
+    const r = board.current.getBoundingClientRect();
+    speed.current.x = edgeSpeed(e.clientX, r.left, r.right);
+    const col = (e.target as HTMLElement).closest(".col-body") as HTMLElement | null;
+    if (col) {
+      const cr = col.getBoundingClientRect();
+      speed.current.col = col;
+      speed.current.y = edgeSpeed(e.clientY, cr.top, cr.bottom) / 1.5;
+    } else speed.current.y = 0;
+  }
 
   async function move(row: Row, stageId: string, lostReason?: string) {
     if (row.deal.stageId === stageId) return;
@@ -53,35 +117,40 @@ export function DealsBoard() {
     }
   }
 
+  function onPipelinesChanged(code?: string) {
+    invalidateRef("/api/pipelines");
+    reloadPipes();
+    if (code) setPipe(code);
+    reload();
+  }
+
   return (
-    <div className="page" style={{ paddingBottom: 0 }}>
-      <div className="page-head">
+    <div className="page" style={{ paddingBottom: 0, display: "flex", flexDirection: "column" }}>
+      <div className="page-head" style={{ marginBottom: 16 }}>
         <h1>Угоди</h1>
         <div className="chips">
-          {pipelines?.map((x) => <button key={x.code} className={`chip ${pipe === x.code ? "active" : ""}`} onClick={() => setPipe(x.code)}>{x.name}</button>)}
+          {pipelines?.map((x) => <button key={x.code} className={`chip ${p?.code === x.code ? "active" : ""}`} onClick={() => { setPipe(x.code); setFilter({ ...filter, stageIds: undefined }); }}>{x.name}</button>)}
+          {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>
         <span className="spacer" />
-        <div className="search" style={{ minWidth: 220, height: 40, boxShadow: "none" }}><Icon name="search" size={16} /><input placeholder="Пошук" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        <select className="chip" value={resp} onChange={(e) => setResp(e.target.value)} aria-label="Відповідальний">
-          <option value="">Усі менеджери</option>
-          {users?.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
-        </select>
-        <select className="chip" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Джерело">
-          <option value="">Усі джерела</option>
-          {Object.entries(INQUIRY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
+        <div className="search" style={{ minWidth: 220, height: 40, boxShadow: "none" }}><Icon name="search" size={16} /><input placeholder="Імʼя, телефон, @нік" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <FilterButton value={filter} onChange={setFilter} pipelineCode={p?.code}
+          fields={["responsible", "stages", "source", "direction", "tags", "status", "created", "messages", "utm", "platforms", "unread"]} />
+        {isAdmin(me) && <button className="icon-btn" title="Видалені угоди" aria-label="Видалені угоди" onClick={() => setTrash(true)}><Icon name="trash" size={16} /></button>}
+        {canSetup && p && <button className="icon-btn" title="Налаштування воронки" aria-label="Налаштування воронки" onClick={() => setSettings(true)}><Icon name="gear" size={18} /></button>}
       </div>
       {!p ? <Empty>Завантаження…</Empty> : (
-        <div className="board">
+        <div ref={board} className={`board ${grabbing ? "grabbing" : ""}`} onMouseDown={onMouseDown} onDragOver={onBoardDragOver}
+          style={{ flex: 1, height: "auto", minHeight: 0 }}>
           {p.stages.map((s) => {
             const items = rows.filter((r) => r.deal.stageId === s.id);
             const sum = items.reduce((a, r) => a + Number(r.deal.amountEur ?? 0), 0);
             return (
               <div key={s.id} className={`col ${over === s.id ? "drop" : ""}`}
                 onDragOver={(e) => { if (canEdit && dragId) { e.preventDefault(); setOver(s.id); } }}
-                onDragLeave={() => setOver(null)}
+                onDragLeave={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(null); }}
                 onDrop={(e) => { e.preventDefault(); setOver(null); const r = rows.find((x) => x.deal.id === dragId); if (r) move(r, s.id); setDragId(null); }}>
-                <div className="col-head">
+                <div className="col-head" style={{ borderTop: `3px solid ${s.color ?? "var(--hairline)"}`, borderRadius: "var(--r-md) var(--r-md) 0 0" }}>
                   <span className="dot" style={{ background: s.color ?? "var(--muted)" }} />
                   <span className="ellipsis" style={{ flex: 1 }}>{s.name}</span>
                   <span className="small muted">{items.length}</span>
@@ -89,7 +158,13 @@ export function DealsBoard() {
                 {sum > 0 && <div className="small muted" style={{ padding: "0 14px 8px" }}>{eur(sum)}</div>}
                 <div className="col-body">
                   {items.map((r) => (
-                    <div key={r.deal.id} className="deal" draggable={canEdit} onDragStart={() => setDragId(r.deal.id)} onDragEnd={() => setDragId(null)} onClick={() => setOpen(r)}>
+                    <div key={r.deal.id} className={`deal ${dragId === r.deal.id ? "dragging" : ""}`} draggable={canEdit}
+                      onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.deal.id); e.dataTransfer.effectAllowed = "move"; setDragId(r.deal.id); }}
+                      onDragEnd={() => { setDragId(null); setOver(null); }}
+                      onClick={() => tabs.open(r.deal.clientId, r.clientName, { deal: r.deal.id })}>
+                      {canDelete && (r.deal.status !== "won" || isAdmin(me)) && (
+                        <button className="icon-btn deal-del" title="Видалити угоду" aria-label="Видалити угоду" onClick={(e) => { e.stopPropagation(); setDel(r); }}><Icon name="trash" size={14} /></button>
+                      )}
                       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div className="deal-title ellipsis">{r.clientName}</div>
@@ -111,15 +186,56 @@ export function DealsBoard() {
           })}
         </div>
       )}
-      {open && (
-        <Modal title="Угода" onClose={() => { setOpen(null); reload(); }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <ClientDealPanel clientId={open.deal.clientId} focusDealId={open.deal.id} onChanged={reload} />
-            <a className="btn" href={`/clients/${open.deal.clientId}`}>Відкрити картку клієнта і переписку</a>
-          </div>
-        </Modal>
-      )}
       {lost && <LostReasonModal onClose={() => setLost(null)} onSave={(reason) => { const l = lost; setLost(null); move(l.row, l.stageId, reason); }} />}
+      {del && <DeleteDealModal dealId={del.deal.id} title={`${del.clientName} · ${del.deal.title.split(" · ").slice(1).join(" · ")}`} onClose={() => setDel(null)} onDone={() => { setDel(null); reload(); }} />}
+      {settings && p && <PipelineSettingsModal pipeline={p} onClose={() => setSettings(false)} onSaved={(code) => { setSettings(false); onPipelinesChanged(code); }} />}
+      {newPipe && <NewPipelineModal pipelines={pipelines ?? []} onClose={() => setNewPipe(false)} onCreated={(code) => { setNewPipe(false); onPipelinesChanged(code); }} />}
+      {trash && <DeletedDealsModal onClose={() => { setTrash(false); reload(); }} />}
     </div>
+  );
+}
+
+/** Підтвердження видалення з причиною (рішення 11) */
+export function DeleteDealModal({ dealId, title, onClose, onDone }: { dealId: string; title: string; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const REASONS = ["Дубль", "Спам / не клієнт", "Помилково створена", "Тестова"];
+  async function go() {
+    setBusy(true);
+    try { await api(`/api/deals/${dealId}/delete`, { body: { reason: reason.trim() } }); toast("Угоду видалено. Адміністратор може її відновити"); onDone(); }
+    catch (e) { toast((e as ApiError).message, true); setBusy(false); }
+  }
+  return (
+    <Modal title="Видалити угоду?" onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" style={{ background: "var(--error)", borderColor: "var(--error)" }} disabled={busy || reason.trim().length < 2} onClick={go}>Видалити</button></>}>
+      <p style={{ marginTop: 0 }}><b>{title}</b></p>
+      <p className="muted small">Угода зникне з воронки, списків і аналітики. Клієнт і переписка лишаються. Якщо клієнт напише знову - створиться нова угода.</p>
+      <div className="chips" style={{ marginBottom: 10 }}>{REASONS.map((r) => <button key={r} className={`chip ${reason === r ? "active" : ""}`} onClick={() => setReason(r)}>{r}</button>)}</div>
+      <input className="input" placeholder="Причина видалення" value={reason} onChange={(e) => setReason(e.target.value)} />
+    </Modal>
+  );
+}
+
+type DeletedRow = { deal: Deal & { deleteReason: string | null; deletedAt: string }; clientName: string; pipelineName: string };
+function DeletedDealsModal({ onClose }: { onClose: () => void }) {
+  const { data, reload } = useData<DeletedRow[]>("/api/deals/deleted");
+  async function restore(id: string) {
+    try { await api(`/api/deals/${id}/restore`, { body: {} }); toast("Угоду відновлено"); reload(); }
+    catch (e) { toast((e as ApiError).message, true); }
+  }
+  return (
+    <Modal wide title="Видалені угоди" onClose={onClose}>
+      {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Видалених угод немає</Empty> : (
+        <table className="table">
+          <thead><tr><th>Клієнт</th><th>Воронка</th><th>Причина</th><th>Видалено</th><th /></tr></thead>
+          <tbody>{data.map((r) => (
+            <tr key={r.deal.id}>
+              <td><b>{r.clientName}</b><div className="small muted">{r.deal.title}</div></td>
+              <td>{r.pipelineName}</td><td className="small">{r.deal.deleteReason ?? "—"}</td><td className="small muted">{dateTime(r.deal.deletedAt)}</td>
+              <td><button className="btn btn-sm" onClick={() => restore(r.deal.id)}>Відновити</button></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+    </Modal>
   );
 }

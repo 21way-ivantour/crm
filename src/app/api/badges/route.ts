@@ -10,7 +10,8 @@ export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req);
   const out: Record<string, number> = {};
   if (can(u.permissions, "chats", "view")) {
-    const r = await db.select({ n: sql<number>`count(*)::int` }).from(schema.conversations).where(sql`${schema.conversations.unreadCount} > 0`);
+    const r = await db.select({ n: sql<number>`count(*)::int` }).from(schema.conversations)
+      .where(sql`${schema.conversations.unreadCount} > 0 and not exists (select 1 from clients c where c.id = ${schema.conversations.clientId} and c.excluded_at is not null)`);
     out.chats = r[0]?.n ?? 0;
   }
   if (can(u.permissions, "tasks", "view")) {

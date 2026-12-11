@@ -16,6 +16,10 @@ export type Action = (typeof ACTIONS)[number];
 export const SENSITIVE = ["passport", "contacts", "payments", "health"] as const;
 export type Sensitive = (typeof SENSITIVE)[number];
 
+/** Окремі галочки в картці користувача (не прив'язані до розділу) */
+export const EXTRA = ["pipelines_setup", "task_templates", "exclude_contacts"] as const;
+export type Extra = (typeof EXTRA)[number];
+
 export const permissionsSchema = z.object({
   sections: z.partialRecord(z.enum(SECTIONS), z.array(z.enum(ACTIONS))),
   /** all - усі записи; own - де користувач відповідальний; pipelines - лише записи своїх воронок */
@@ -25,6 +29,7 @@ export const permissionsSchema = z.object({
   /** ID наших акаунтів каналів або "*" */
   channels: z.union([z.literal("*"), z.array(z.string())]),
   sensitive: z.partialRecord(z.enum(SENSITIVE), z.boolean()),
+  extra: z.partialRecord(z.enum(EXTRA), z.boolean()).optional(),
 });
 export type Permissions = z.infer<typeof permissionsSchema>;
 export const permissionsOverrideSchema = permissionsSchema.partial();
@@ -38,11 +43,17 @@ export function effectivePermissions(role: Permissions, override?: Partial<Permi
     pipelines: override.pipelines ?? role.pipelines,
     channels: override.channels ?? role.channels,
     sensitive: { ...role.sensitive, ...(override.sensitive ?? {}) },
+    extra: { ...(role.extra ?? {}), ...(override.extra ?? {}) },
   };
 }
 
 export function can(p: Permissions, section: Section, action: Action): boolean {
   return p.sections[section]?.includes(action) ?? false;
+}
+
+/** Адміністратор (повний доступ до користувачів) має всі окремі права */
+export function canExtra(p: Permissions, k: Extra): boolean {
+  return p.extra?.[k] === true || (p.sections.users?.includes("edit") ?? false);
 }
 
 export function canSee(p: Permissions, field: Sensitive): boolean {
@@ -87,7 +98,7 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: Permissio
     code: "head", name: "Керівник",
     permissions: {
       sections: { ...allSections(all), settings: viewOnly, users: viewOnly },
-      scope: "all", pipelines: "*", channels: "*", sensitive: sens(true),
+      scope: "all", pipelines: "*", channels: "*", sensitive: sens(true), extra: { task_templates: true },
     },
   },
   {

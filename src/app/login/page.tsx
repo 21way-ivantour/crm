@@ -15,7 +15,7 @@ export default function LoginPage() {
     const j = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) return setError(j.message ?? "Не вдалося увійти");
-    location.href = j.mustChangePassword ? "/password" : "/chats";
+    location.href = j.mustChangePassword ? "/password" : "/";
   }
 
   return (

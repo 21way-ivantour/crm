@@ -1,8 +1,8 @@
 "use client";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type { Permissions, Section, Action } from "../lib/permissions";
+import { usePathname, useRouter } from "next/navigation";
+import type { Permissions, Section, Action, Extra } from "../lib/permissions";
 import { api } from "./api";
 import { Avatar, Icon, Toaster } from "./components";
 
@@ -10,11 +10,15 @@ export type Me = { id: string; fullName: string; roleCode: string; permissions: 
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx)!;
 export const canDo = (me: Me, s: Section, a: Action = "view") => me.permissions.sections[s]?.includes(a) ?? false;
+export const isAdmin = (me: Me) => canDo(me, "users", "edit");
+export const canExtra = (me: Me, k: Extra) => me.permissions.extra?.[k] === true || isAdmin(me);
 
 const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; section: Section; badge?: "chats" | "tasks" | "problems" }[] = [
+  { href: "/dashboard", label: "Головна", icon: "home", section: "analytics" },
   { href: "/chats", label: "Чати", icon: "chat", section: "chats", badge: "chats" },
   { href: "/deals", label: "Угоди", icon: "board", section: "deals" },
   { href: "/clients", label: "Клієнти", icon: "users", section: "clients" },
+  { href: "/clusters", label: "Кластери", icon: "layers", section: "clients" },
   { href: "/tasks", label: "Задачі", icon: "check", section: "tasks", badge: "tasks" },
   { href: "/departures", label: "Виїзди", icon: "map", section: "departures" },
   { href: "/analytics", label: "Аналітика", icon: "chart", section: "analytics" },
@@ -23,9 +27,86 @@ const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name
   { href: "/admin/integrations", label: "Інтеграції", icon: "link", section: "settings" },
 ];
 
+// ---------- Вкладки клієнтів (Журнал правок, запис 3): одна вкладка на клієнта, переживають оновлення сторінки ----------
+type Tab = { id: string; name: string };
+type TabsApi = { tabs: Tab[]; open: (id: string, name?: string, opts?: { deal?: string }) => void; close: (id: string) => void; rename: (id: string, name: string) => void };
+const TabsCtx = createContext<TabsApi | null>(null);
+export const useTabs = () => useContext(TabsCtx)!;
+const TABS_KEY = "crm.clientTabs";
+
+function useClientTabs(): TabsApi {
+  const router = useRouter();
+  const path = usePathname();
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  useEffect(() => { try { setTabs(JSON.parse(localStorage.getItem(TABS_KEY) ?? "[]")); } catch { /* порожньо */ } }, []);
+  const save = (t: Tab[]) => { setTabs(t); localStorage.setItem(TABS_KEY, JSON.stringify(t)); };
+  const open = useCallback((id: string, name?: string, opts?: { deal?: string }) => {
+    setTabs((cur) => {
+      const next = cur.some((t) => t.id === id) ? cur.map((t) => (t.id === id && name ? { ...t, name } : t)) : [...cur, { id, name: name ?? "Клієнт" }];
+      localStorage.setItem(TABS_KEY, JSON.stringify(next));
+      return next;
+    });
+    router.push(`/clients/${id}${opts?.deal ? `?deal=${opts.deal}` : ""}`);
+  }, [router]);
+  const close = (id: string) => {
+    const idx = tabs.findIndex((t) => t.id === id);
+    const next = tabs.filter((t) => t.id !== id);
+    save(next);
+    if (path === `/clients/${id}`) {
+      const nb = next[idx] ?? next[idx - 1];
+      router.push(nb ? `/clients/${nb.id}` : "/clients");
+    }
+  };
+  const rename = useCallback((id: string, name: string) => {
+    setTabs((cur) => {
+      if (!cur.some((t) => t.id === id && t.name !== name)) return cur;
+      const next = cur.map((t) => (t.id === id ? { ...t, name } : t));
+      localStorage.setItem(TABS_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  return { tabs, open, close, rename };
+}
+
+function TabsBar({ tabs }: { tabs: TabsApi }) {
+  const path = usePathname();
+  const router = useRouter();
+  const [unread, setUnread] = useState<Record<string, number>>({});
+  const ids = tabs.tabs.map((t) => t.id).join(",");
+  useEffect(() => {
+    if (!ids) return;
+    let alive = true;
+    const load = () => api<Record<string, number>>(`/api/clients/unread?ids=${ids}`).then((r) => alive && setUnread(r)).catch(() => {});
+    load();
+    const t = setInterval(load, 10000);
+    return () => { alive = false; clearInterval(t); };
+  }, [ids]);
+  if (!tabs.tabs.length) return null;
+  return (
+    <div className="tabs-bar" role="tablist" aria-label="Відкриті клієнти">
+      {tabs.tabs.map((t) => {
+        const active = path === `/clients/${t.id}`;
+        const n = unread[t.id] ?? 0;
+        return (
+          <div key={t.id} role="tab" aria-selected={active} className={`ctab ${active ? "active" : ""}`} onClick={() => router.push(`/clients/${t.id}`)}
+            onAuxClick={(e) => { if (e.button === 1) tabs.close(t.id); }} title={t.name}>
+            <span className="ellipsis">{t.name}</span>
+            {n > 0 && <span className="unread" style={{ minWidth: 18, height: 18, fontSize: 10 }}>{n}</span>}
+            <button className="x" aria-label={`Закрити вкладку ${t.name}`} onClick={(e) => { e.stopPropagation(); tabs.close(t.id); }}>×</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function Shell({ user, children }: { user: Me; children: ReactNode }) {
   const path = usePathname();
+  const tabs = useClientTabs();
   const [badges, setBadges] = useState<Record<string, number>>({});
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => { setCollapsed(localStorage.getItem("crm.sidebar") === "collapsed"); }, []);
+  const toggle = () => { const v = !collapsed; setCollapsed(v); localStorage.setItem("crm.sidebar", v ? "collapsed" : "open"); };
   useEffect(() => {
     let alive = true;
     const load = () => api("/api/badges").then((b) => alive && setBadges(b)).catch(() => {});
@@ -41,29 +122,37 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
 
   return (
     <MeCtx.Provider value={user}>
-      <div className="app">
-        <aside className="sidebar">
-          <div className="brand"><span className="brand-mark">21°</span>21° WAY CRM</div>
-          {NAV.filter((n) => canDo(user, n.section)).map((n) => {
-            const count = n.badge ? badges[n.badge] ?? 0 : 0;
-            return (
-              <Link key={n.href} href={n.href} className={`nav-item ${path.startsWith(n.href) ? "active" : ""}`}>
-                <Icon name={n.icon} />{n.label}
-                {count > 0 && <span className="count">{count > 99 ? "99+" : count}</span>}
-              </Link>
-            );
-          })}
-          <div className="sidebar-foot">
-            <div className="me">
-              <Avatar name={user.fullName} size="sm" />
-              <div style={{ minWidth: 0, flex: 1 }}><div className="ellipsis" style={{ fontWeight: 600 }}>{user.fullName}</div></div>
-              <button className="icon-btn" onClick={logout} title="Вийти" aria-label="Вийти"><Icon name="logout" size={16} /></button>
+      <TabsCtx.Provider value={tabs}>
+        <div className={`app ${collapsed ? "collapsed" : ""}`}>
+          <aside className="sidebar">
+            <div className="brand"><span className="brand-mark">21°</span><span className="brand-name">21° WAY CRM</span></div>
+            <button className="icon-btn collapse-btn" onClick={toggle} title={collapsed ? "Розгорнути меню" : "Згорнути меню"} aria-label={collapsed ? "Розгорнути меню" : "Згорнути меню"}>
+              <Icon name={collapsed ? "chevronRight" : "back"} size={16} />
+            </button>
+            {NAV.filter((n) => canDo(user, n.section)).map((n) => {
+              const count = n.badge ? badges[n.badge] ?? 0 : 0;
+              return (
+                <Link key={n.href} href={n.href} className={`nav-item ${path.startsWith(n.href) ? "active" : ""}`} title={collapsed ? n.label : undefined}>
+                  <Icon name={n.icon} /><span className="nav-label">{n.label}</span>
+                  {count > 0 && <span className="count">{count > 99 ? "99+" : count}</span>}
+                </Link>
+              );
+            })}
+            <div className="sidebar-foot">
+              <div className="me">
+                <Avatar name={user.fullName} size="sm" />
+                <div className="me-name" style={{ minWidth: 0, flex: 1 }}><div className="ellipsis" style={{ fontWeight: 600 }}>{user.fullName}</div></div>
+                <button className="icon-btn" onClick={logout} title="Вийти" aria-label="Вийти"><Icon name="logout" size={16} /></button>
+              </div>
             </div>
+          </aside>
+          <div className="main-col">
+            <TabsBar tabs={tabs} />
+            <main className="main">{children}</main>
           </div>
-        </aside>
-        <main className="main">{children}</main>
-      </div>
-      <Toaster />
+        </div>
+        <Toaster />
+      </TabsCtx.Provider>
     </MeCtx.Provider>
   );
 }

@@ -37,3 +37,6 @@ export function useRef0<T>(url: string) {
   }, [url]);
   return data;
 }
+
+/** Скинути кеш довідника (після зміни налаштувань воронок тощо) */
+export function invalidateRef(url: string) { cache.delete(url); }

@@ -27,8 +27,10 @@ export async function updateTask(ex: Executor, actor: Actor, id: string, patch: 
   return u!;
 }
 
-export async function listTasks(ex: Executor, f: { assigneeUserId?: string; status?: "open" | "done" | "cancelled"; overdue?: boolean; clientId?: string; dealId?: string; limit?: number }) {
+export async function listTasks(ex: Executor, f: { assigneeUserId?: string; status?: "open" | "done" | "cancelled"; overdue?: boolean; clientId?: string; dealId?: string; limit?: number; dueFrom?: Date; dueTo?: Date }) {
   const conds: (SQL | undefined)[] = [];
+  if (f.dueFrom) conds.push(sql`${schema.tasks.dueAt} >= ${f.dueFrom.toISOString()}::timestamptz`);
+  if (f.dueTo) conds.push(sql`${schema.tasks.dueAt} <= ${f.dueTo.toISOString()}::timestamptz`);
   if (f.assigneeUserId) conds.push(eq(schema.tasks.assigneeUserId, f.assigneeUserId));
   if (f.status) conds.push(eq(schema.tasks.status, f.status));
   if (f.overdue) conds.push(and(eq(schema.tasks.status, "open"), lt(schema.tasks.dueAt, new Date())));
@@ -49,6 +51,7 @@ export async function generateAutoTasks(ex: Executor, now = new Date(), waitMinu
     .innerJoin(schema.clients, eq(schema.clients.id, schema.conversations.clientId))
     .where(and(
       eq(schema.conversations.kind, "direct"),
+      isNull(schema.clients.excludedAt),
       sql`${schema.conversations.lastInboundAt} < ${new Date(now.getTime() - waitMinutes * 60_000).toISOString()}::timestamptz`,
       sql`${schema.conversations.lastInboundAt} > ${new Date(now.getTime() - 7 * 86400_000).toISOString()}::timestamptz`,
       sql`(${schema.conversations.lastOutboundAt} is null or ${schema.conversations.lastOutboundAt} < ${schema.conversations.lastInboundAt})`,
@@ -62,7 +65,7 @@ export async function generateAutoTasks(ex: Executor, now = new Date(), waitMinu
   }
   const md = `${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}`;
   const bdays = await ex.select().from(schema.clients)
-    .where(and(isNull(schema.clients.deletedAt), sql`to_char(${schema.clients.birthDate}, 'MM-DD') = ${md}`)).limit(500);
+    .where(and(isNull(schema.clients.deletedAt), isNull(schema.clients.excludedAt), sql`to_char(${schema.clients.birthDate}, 'MM-DD') = ${md}`)).limit(500);
   for (const c of bdays) {
     const t = await createTask(ex, { userId: null }, {
       title: `Привітати з днем народження: ${c.displayName}`, kind: "birthday", clientId: c.id, assigneeUserId: c.responsibleUserId,
@@ -79,3 +82,37 @@ export async function generateAutoTasks(ex: Executor, now = new Date(), waitMinu
   return created;
 }
 
+
+// ---------- Шаблони задач (Журнал правок, запис 10) ----------
+export async function listTaskTemplates(ex: Executor, includeInactive = false) {
+  return ex.select().from(schema.taskTemplates).where(includeInactive ? undefined : eq(schema.taskTemplates.isActive, true))
+    .orderBy(schema.taskTemplates.sort, schema.taskTemplates.createdAt);
+}
+
+export async function saveTaskTemplates(ex: Executor, actor: Actor, items: { id?: string | null; title: string; dueInMinutes: number | null }[]) {
+  const cur = await listTaskTemplates(ex, true);
+  const keep = new Set(items.map((i) => i.id).filter(Boolean));
+  for (const c of cur) if (!keep.has(c.id) && c.isActive) await ex.update(schema.taskTemplates).set({ isActive: false }).where(eq(schema.taskTemplates.id, c.id));
+  for (const [i, t] of items.entries()) {
+    const title = t.title.trim();
+    if (!title) continue;
+    if (t.id) await ex.update(schema.taskTemplates).set({ title, dueInMinutes: t.dueInMinutes, sort: i, isActive: true }).where(eq(schema.taskTemplates.id, t.id));
+    else await ex.insert(schema.taskTemplates).values({ title, dueInMinutes: t.dueInMinutes, sort: i });
+  }
+  await audit(ex, actor, "task_templates.save", "task_templates", undefined, { count: items.length });
+  return listTaskTemplates(ex);
+}
+
+export const DEFAULT_TASK_TEMPLATES = [
+  { title: "Повторне касання", dueInMinutes: 1440 },
+  { title: "Нагадати про пропозицію", dueInMinutes: 2880 },
+  { title: "Написати наступного дня", dueInMinutes: 1440 },
+  { title: "Передзвонити", dueInMinutes: 120 },
+  { title: "Нагадати про оплату", dueInMinutes: 4320 },
+];
+
+export async function seedTaskTemplates(ex: Executor) {
+  const n = await ex.select({ n: sql<number>`count(*)::int` }).from(schema.taskTemplates);
+  if ((n[0]?.n ?? 0) > 0) return;
+  await ex.insert(schema.taskTemplates).values(DEFAULT_TASK_TEMPLATES.map((t, i) => ({ ...t, sort: i })));
+}

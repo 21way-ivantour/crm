@@ -6,11 +6,11 @@ import { Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
 import { ClientDealPanel } from "./ClientDealPanel";
 import { dayLabel, timeShort } from "./format";
 import { PLATFORM } from "./labels";
-import { canDo, useMe } from "./Shell";
+import { canDo, useMe, useTabs } from "./Shell";
 import type { InboxItem, Message, UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
 
-type Filter = "all" | "unread" | "mine";
+type Filter = "all" | "unread" | "mine" | "excluded";
 
 /** Єдина стрічка всіх месенджерів: список діалогів | листування | клієнт і угода */
 export function ChatsScreen() {
@@ -23,6 +23,7 @@ export function ChatsScreen() {
   const qs = new URLSearchParams();
   if (filter === "unread") qs.set("unread", "1");
   if (filter === "mine") qs.set("mine", "1");
+  if (filter === "excluded") qs.set("excluded", "only");
   if (platform) qs.set("platform", platform);
   qs.set("limit", "100");
   const { data: inbox, reload } = useData<InboxItem[]>(`/api/inbox?${qs}`, 5000);
@@ -43,9 +44,9 @@ export function ChatsScreen() {
             <input placeholder="Пошук за імʼям" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <div className="chips">
-            {(["all", "unread", "mine"] as Filter[]).map((f) => (
+            {(["all", "unread", "mine", "excluded"] as Filter[]).map((f) => (
               <button key={f} className={`chip ${filter === f ? "active" : ""}`} onClick={() => setFilter(f)}>
-                {f === "all" ? "Усі" : f === "unread" ? "Непрочитані" : "Мої"}
+                {f === "all" ? "Усі" : f === "unread" ? "Непрочитані" : f === "mine" ? "Мої" : "Поза воронкою"}
               </button>
             ))}
             <select className="chip" value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Канал">
@@ -71,7 +72,7 @@ export function ChatsScreen() {
                   <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     <span className="small muted ellipsis" style={{ flex: 1 }}>{i.lastText ?? "Вкладення"}</span>
                     {i.conversation.unreadCount > 0 ? <span className="unread">{i.conversation.unreadCount}</span>
-                      : waiting ? <span className="dot" style={{ background: "var(--accent)" }} title="Чекає відповіді" /> : null}
+                      : waiting ? <span className="dot" style={{ background: "var(--accent2)" }} title="Чекає відповіді" /> : null}
                   </div>
                   <div className="small muted ellipsis">{i.account.name}{i.conversation.kind === "group" ? " · група" : ""}</div>
                 </div>
@@ -94,6 +95,7 @@ export function ChatsScreen() {
 
 function Thread({ item, onBack, onSent }: { item: InboxItem; onBack: () => void; onSent: () => void }) {
   const me = useMe();
+  const tabs = useTabs();
   const id = item.conversation.id;
   const { data, reload, setData } = useData<{ messages: Message[] }>(`/api/conversations/${id}/messages?limit=100`, 3000);
   const users = useRef0<UserLite[]>("/api/users");
@@ -142,6 +144,7 @@ function Thread({ item, onBack, onSent }: { item: InboxItem; onBack: () => void;
           <div className="small muted">{item.account.name}</div>
         </div>
         <PlatformPill platform={item.account.platform} />
+        {item.client && <button className="btn btn-sm" onClick={() => tabs.open(item.client!.id, item.client!.displayName)} title="Відкрити робоче місце клієнта у вкладці"><Icon name="external" size={16} />Відкрити клієнта</button>}
         {item.conversation.kind === "direct" && canDo(me, "clients", "edit") && (
           <button className="btn btn-sm" onClick={() => setLinking(true)} title="Обʼєднати з наявним клієнтом"><Icon name="link" size={16} />Привʼязати</button>
         )}
@@ -155,7 +158,7 @@ function Thread({ item, onBack, onSent }: { item: InboxItem; onBack: () => void;
           const out = m.direction === "out";
           const cls = `msg ${out ? "out" : ""} ${m.senderType === "native_app" ? "native" : ""} ${m.senderType === "automation" ? "auto" : ""} ${m.deletedAt ? "deleted" : ""}`;
           const who = !out ? (item.conversation.kind === "group" ? m.senderName : null)
-            : m.senderType === "user" ? userName(m.senderUserId) : m.senderType === "native_app" ? "з телефону" : m.senderType === "automation" ? "бот" : null;
+            : m.senderType === "user" ? userName(m.senderUserId) : m.senderType === "native_app" ? (item.account.ownerUserId ? `${userName(item.account.ownerUserId)} (з телефону)` : "з телефону") : m.senderType === "automation" ? "бот" : null;
           return (
             <FragmentKey key={m.id}>
               {sep}
