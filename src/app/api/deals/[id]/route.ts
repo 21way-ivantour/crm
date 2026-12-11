@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../../../../db/client";
+import { withAdNames } from "../../../../domain/clients";
 import { updateDeal } from "../../../../domain/deals";
 import { forbidden, notFound } from "../../../../lib/errors";
 import { actorOf, body, handle, requireUser, type Ctx } from "../../../../server/http";
@@ -11,7 +12,7 @@ export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
   const d = await db.query.deals.findFirst({ where: eq(schema.deals.id, (await ctx.params).id) });
   if (!d || d.deletedAt) throw notFound("Угоду");
   if (u.permissions.scope === "own" && d.responsibleUserId !== u.id) throw forbidden();
-  const touchpoints = await db.select().from(schema.touchpoints).where(eq(schema.touchpoints.dealId, d.id));
+  const touchpoints = await withAdNames(db, await db.select().from(schema.touchpoints).where(eq(schema.touchpoints.dealId, d.id)));
   const tags = await db.select({ code: schema.tags.code, name: schema.tags.name }).from(schema.dealTags)
     .innerJoin(schema.tags, eq(schema.tags.id, schema.dealTags.tagId)).where(eq(schema.dealTags.dealId, d.id));
   return { deal: d, touchpoints, tags };

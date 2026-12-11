@@ -21,7 +21,7 @@ export const GET = handle(async (req: NextRequest) => {
     return {
       key: k, label: meta.label, kind: meta.kind, source: await secretSource(k),
       // Ключі API назад не показуємо - лише останні 4 символи; секрети вебхуків потрібні для копіювання
-      preview: !v ? null : meta.kind === "webhook" ? v : k === "UNIPILE_DSN" || k === "KOMMO_DOMAIN" ? v : `••••${v.slice(-4)}`,
+      preview: !v ? null : meta.kind === "webhook" ? v : k === "UNIPILE_DSN" || k === "KOMMO_DOMAIN" || k === "AD_SPEND_EUR_RATE" ? v : `••••${v.slice(-4)}`,
     };
   }));
   const s = async (k: SecretKey) => encodeURIComponent((await getSecret(k)) ?? "");

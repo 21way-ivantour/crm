@@ -92,6 +92,34 @@
       "when": 1797028591872,
       "tag": "0012_kommo_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797031612211,
+      "tag": "0013_ad_spend",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797032254795,
+      "tag": "0014_perf_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797032288563,
+      "tag": "0015_updated_at_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797032302301,
+      "tag": "0016_deals_updated_idx",
+      "breakpoints": true
     }
   ]
 }

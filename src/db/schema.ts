@@ -168,7 +168,7 @@ export const clientMerges = pgTable("client_merges", {
   snapshot: jsonb("snapshot").notNull(),
   createdAt: createdAt(),
   undoneAt: ts("undone_at"),
-});
+}, (t) => [index("client_merges_primary_idx").on(t.primaryClientId), index("client_merges_merged_idx").on(t.mergedClientId)]);
 
 export const duplicateSuggestions = pgTable("duplicate_suggestions", {
   id: id(),
@@ -250,7 +250,7 @@ export const attachments = pgTable("attachments", {
   validUntil: date("valid_until"),
   downloadAttempts: integer("download_attempts").notNull().default(0),
   createdAt: createdAt(),
-}, (t) => [index("attachments_status_idx").on(t.status), index("attachments_client_idx").on(t.clientId)]);
+}, (t) => [index("attachments_status_idx").on(t.status), index("attachments_client_idx").on(t.clientId), index("attachments_message_idx").on(t.messageId)]);
 
 /** Черга вихідних повідомлень із CRM (захист від подвійного натискання - idempotency_key) */
 export const outboundMessages = pgTable("outbound_messages", {
@@ -265,7 +265,7 @@ export const outboundMessages = pgTable("outbound_messages", {
   error: text("error"),
   createdAt: createdAt(),
   sentAt: ts("sent_at"),
-});
+}, (t) => [index("outbound_status_idx").on(t.status)]);
 
 /** Усі вхідні події від посередників - зберігаються «як є» до обробки */
 export const inboundEvents = pgTable("inbound_events", {
@@ -364,6 +364,8 @@ export const deals = pgTable("deals", {
   advanceAmountEur: numeric("advance_amount_eur", { precision: 12, scale: 2 }),
 }, (t) => [
   index("deals_client_idx").on(t.clientId),
+  index("deals_created_idx").on(t.createdAt),
+  index("deals_updated_idx").on(t.updatedAt),
   index("deals_board_idx").on(t.pipelineId, t.stageId, t.lastActivityAt),
   // Одна відкрита угода на клієнта в межах воронки
   uniqueIndex("deals_one_open_uq").on(t.clientId, t.pipelineId).where(sql`status = 'open' and deleted_at is null`),
@@ -410,6 +412,7 @@ export const touchpoints = pgTable("touchpoints", {
   index("touchpoints_client_idx").on(t.clientId, t.occurredAt),
   index("touchpoints_ad_idx").on(t.adId),
   index("touchpoints_type_idx").on(t.inquiryType, t.occurredAt),
+  index("touchpoints_deal_idx").on(t.dealId),
 ]);
 
 /** Довідник реклами: ID оголошення → кампанія, група, аудиторія, гео (з Zernio/Meta або вручну) */
@@ -436,9 +439,25 @@ export const adCatalog = pgTable("ad_catalog", {
   thumbnailUrl: text("thumbnail_url"),
   /** Витрати, покази, кліки за період з кабінету (сирі, для майбутньої наскрізної аналітики - запис 59) */
   metrics: jsonb("metrics"),
+  /** ID оголошення в Zernio (для витрат по днях) і валюта рекламного кабінету */
+  zernioId: text("zernio_id"),
+  currency: text("currency"),
+  /** Коли востаннє оновлено витрати по днях */
+  dailySyncedAt: ts("daily_synced_at"),
   syncedAt: ts("synced_at"),
   updatedAt: updatedAt(),
 }, (t) => [index("ad_catalog_ig_media_idx").on(t.igMediaId), index("ad_catalog_shortcode_idx").on(t.shortcode)]);
+
+/** Витрати оголошення по днях з рекламного кабінету (запис 77) - основа вартості заявки і CAC */
+export const adSpendDaily = pgTable("ad_spend_daily", {
+  adId: text("ad_id").notNull(),
+  day: date("day").notNull(),
+  spend: numeric("spend", { precision: 12, scale: 2 }).notNull().default("0"),
+  impressions: integer("impressions").notNull().default(0),
+  clicks: integer("clicks").notNull().default(0),
+  reach: integer("reach").notNull().default(0),
+  updatedAt: updatedAt(),
+}, (t) => [primaryKey({ columns: [t.adId, t.day] }), index("ad_spend_day_idx").on(t.day)]);
 
 // ---------- Мітки ----------
 export const tags = pgTable("tags", {
@@ -480,7 +499,7 @@ export const tasks = pgTable("tasks", {
   autoKey: text("auto_key").unique(),
   completedAt: ts("completed_at"),
   createdAt: createdAt(),
-}, (t) => [index("tasks_assignee_idx").on(t.assigneeUserId, t.status, t.dueAt)]);
+}, (t) => [index("tasks_assignee_idx").on(t.assigneeUserId, t.status, t.dueAt), index("tasks_client_idx").on(t.clientId), index("tasks_deal_idx").on(t.dealId)]);
 
 // ---------- Збережені фільтри ----------
 export const savedViews = pgTable("saved_views", {

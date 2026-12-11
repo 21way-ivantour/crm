@@ -32,7 +32,9 @@ export function DealsBoard() {
     ...filter, q: term || undefined,
     ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}),
   };
-  const { data, reload, setData } = useData<Row[]>(`/api/deals?pipeline=${pipe}&limit=500&f=${fq(fullFilter)}`, 5000);
+  const { data: page, reload, setData: setPage } = useData<{ rows: Row[]; stamp: string }>(`/api/deals?board=1&pipeline=${pipe}&limit=3000&f=${fq(fullFilter)}`, 5000, { stamped: true });
+  const data = page?.rows ?? null;
+  const setData = (rows: Row[] | null) => setPage(rows ? { rows, stamp: "" } : null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [lost, setLost] = useState<{ row: Row; stageId: string } | null>(null);

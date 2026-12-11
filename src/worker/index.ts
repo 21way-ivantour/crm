@@ -10,7 +10,7 @@ import { downloadPendingAttachments } from "./attachments";
 import { runProductAutomation } from "../domain/automation";
 import { enrichZernioProfiles } from "../domain/enrich";
 import { runHistoryBackfill, runSyncJobs } from "../domain/history";
-import { runAdSync } from "../domain/ads";
+import { runAdSpendSync, runAdSync } from "../domain/ads";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
 import { runKommoImport } from "../domain/kommo";
@@ -38,6 +38,7 @@ async function tick(n: number) {
   if (n % 300 === 15) await autoLinkClients(db).then((r) => { if (r.merged) console.log("Автозвʼязка:", r); }).catch((e) => console.error("Автозвʼязка:", e));
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
+  if (n % 10 === 8) history += await runAdSpendSync(10).catch((e) => { console.error("Витрати реклами:", e); return 0; });
   if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));
   // Переходи воронки «Продукт» за датами виїзду - приблизно щогодини
   if (n % 1200 === 10) await runProductAutomation(db).catch((e) => console.error("Автоматика «Продукт»:", e));

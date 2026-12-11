@@ -5,6 +5,7 @@ import { api, ApiError } from "./api";
 import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
 import { InlineSelect, InlineText } from "./Inline";
 import { ClientDealPanel } from "./ClientDealPanel";
+import { AcquisitionCard } from "./MarketingPanel";
 import { MergeModal } from "./ClientPage";
 import { DupRow } from "./ClientsList";
 import { DeleteDealModal } from "./DealsBoard";
@@ -40,7 +41,7 @@ export function ClientWorkspace({ id }: { id: string }) {
   const tabs = useTabs();
   const params = useSearchParams();
   const [focusDeal, setFocusDeal] = useState<string | undefined>(params.get("deal") ?? undefined);
-  const { data: card, reload, error } = useData<ClientCard>(`/api/clients/${id}`, 5000);
+  const { data: card, reload, error } = useData<ClientCard>(`/api/clients/${id}`, 10000);
   const canEdit = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canEdit ? `/api/duplicates?clientId=${id}` : null);
   const tags = useRef0<Tag[]>("/api/tags");
@@ -199,6 +200,8 @@ export function ClientWorkspace({ id }: { id: string }) {
           </div>
         </div>
 
+        {canDo(me, "analytics") && <AcquisitionCard clientId={c.id} onOpenDeal={setFocusDeal} />}
+
         {card.merges.length > 0 && (
           <div className="card">
             <h3 style={{ marginBottom: 8 }}>Обʼєднані картки</h3>
@@ -253,7 +256,7 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   const me = useMe();
   const [sel, setSel] = useState<string | null>(null); // null = «Уся переписка»
   const [picked, setPicked] = useState(false);
-  const { data: feed, reload } = useData<Feed>(canDo(me, "chats", "view") ? `/api/clients/${clientId}/feed${sel ? `?conversation=${sel}` : ""}` : null, 3000);
+  const { data: feed, reload } = useData<Feed>(canDo(me, "chats", "view") ? `/api/clients/${clientId}/feed${sel ? `?conversation=${sel}` : ""}` : null, 3000, { stamped: true });
   const [typing, setTyping] = useState(false);
   const viewers = usePresence(focusDealId, clientId, typing);
   const bottom = useRef<HTMLDivElement>(null);

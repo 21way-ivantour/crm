@@ -179,10 +179,14 @@ export async function markDealRead(ex: Executor, dealId: string) {
 }
 
 /** Перелік угод для дошки/списку з урахуванням прав (усі / свої / свої воронки) */
-export async function listDeals(ex: Executor, user: { id: string; permissions: Permissions }, f: {
+type ListFilter = {
   pipelineCode?: string; stageId?: string; responsibleUserId?: string; status?: "open" | "won" | "lost";
   inquiryType?: InquiryType; unreadOnly?: boolean; limit?: number; offset?: number; filter?: Filter;
-} = {}) {
+  /** Дошка: відкриті угоди + закриті за останні 30 днів (якщо фільтр не задає статус чи дату) - щоб відкриті не губилися за лімітом */
+  board?: boolean;
+};
+
+async function listConds(ex: Executor, user: { id: string; permissions: Permissions }, f: ListFilter) {
   const conds: (SQL | undefined)[] = [isNull(schema.deals.deletedAt), ...dealFilterConds(f.filter ?? {})];
   if (f.pipelineCode) conds.push(eq(schema.deals.pipelineId, await pipelineId(ex, f.pipelineCode)));
   if (f.stageId) conds.push(eq(schema.deals.stageId, f.stageId));
@@ -190,8 +194,16 @@ export async function listDeals(ex: Executor, user: { id: string; permissions: P
   if (f.status) conds.push(eq(schema.deals.status, f.status));
   if (f.inquiryType) conds.push(eq(schema.deals.inquiryType, f.inquiryType));
   if (f.unreadOnly) conds.push(sql`${schema.deals.unreadCount} > 0`);
+  if (f.board && !(f.filter?.status?.length) && !f.filter?.createdFrom && !f.status) {
+    conds.push(sql`(${schema.deals.status} = 'open' or coalesce(${schema.deals.closedAt}, ${schema.deals.lastActivityAt}) > now() - interval '30 days')`);
+  }
   conds.push(...(await scopeConds(ex, user)));
-  return ex.select({
+  return conds;
+}
+
+export async function listDeals(ex: Executor, user: { id: string; permissions: Permissions }, f: ListFilter = {}) {
+  const conds = await listConds(ex, user, f);
+  const rows = await ex.select({
     deal: schema.deals, clientName: schema.clients.displayName, clientAvatar: schema.clients.avatarUrl,
     // Останнє повідомлення переписки (для картки на дошці) і чи чекає клієнт відповіді
     lastText: sql<string | null>`(select m.text from messages m where m.client_id = ${schema.deals.clientId} order by m.sent_at desc limit 1)`,
@@ -199,7 +211,18 @@ export async function listDeals(ex: Executor, user: { id: string; permissions: P
   })
     .from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
     .where(and(...conds)).orderBy(desc(schema.deals.lastActivityAt))
-    .limit(Math.min(f.limit ?? 100, 500)).offset(f.offset ?? 0);
+    .limit(Math.min(f.limit ?? 100, f.board ? 3000 : 500)).offset(f.offset ?? 0);
+  // Для дошки додаткові поля угоди (дані Kommo тощо) не потрібні - менше даних по мережі
+  return f.board ? rows.map((r) => ({ ...r, deal: { ...r.deal, customFields: {} } })) : rows;
+}
+
+/** Відбиток списку угод: дошка опитує його кожні 5 с і тягне весь список лише коли щось змінилось */
+export async function dealsStamp(ex: Executor, user: { id: string; permissions: Permissions }, f: ListFilter) {
+  const conds = await listConds(ex, user, f);
+  const [r] = await ex.select({
+    s: sql<string>`count(*) || ':' || coalesce(max(${schema.deals.updatedAt})::text, '') || ':' || coalesce(max(${schema.clients.updatedAt})::text, '') || ':' || coalesce(sum(${schema.deals.unreadCount}), 0)`,
+  }).from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId)).where(and(...conds));
+  return r?.s ?? "";
 }
 
 export async function scopeConds(ex: Executor, user: { id: string; permissions: Permissions }): Promise<SQL[]> {

@@ -16,6 +16,7 @@ export const SECRET_KEYS = {
   UNIPILE_WEBHOOK_SECRET: { label: "Unipile: секрет вебхука (з кабінету Unipile)", kind: "api" },
   KOMMO_DOMAIN: { label: "Kommo: адреса акаунта (наприклад ivantour.kommo.com)", kind: "api" },
   KOMMO_TOKEN: { label: "Kommo: довгостроковий токен", kind: "api" },
+  AD_SPEND_EUR_RATE: { label: "Реклама: курс валюти кабінету до EUR (1, якщо кабінет в EUR)", kind: "api" },
   CHATPLACE_WEBHOOK_SECRET: { label: "ChatPlace: секрет", kind: "webhook" },
   TILDA_WEBHOOK_SECRET: { label: "Tilda: секрет", kind: "webhook" },
 } as const;

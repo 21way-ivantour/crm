@@ -6,6 +6,15 @@ import { scopeConds } from "../../../domain/deals";
 import { can } from "../../../lib/permissions";
 import { handle, requireUser } from "../../../server/http";
 
+/** Кількість проблем рахується важко (багато перевірок) - кешуємо на хвилину для всіх користувачів */
+let problemsCache: { at: number; n: number } | null = null;
+async function problemsCount() {
+  if (problemsCache && Date.now() - problemsCache.at < 60_000) return problemsCache.n;
+  const n = (await getProblems(db)).filter((p) => p.severity !== "low").length;
+  problemsCache = { at: Date.now(), n };
+  return n;
+}
+
 /** Лічильники для меню: непрочитані діалоги, мої прострочені/сьогоднішні задачі, проблеми */
 export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req);
@@ -23,7 +32,7 @@ export const GET = handle(async (req: NextRequest) => {
     out.tasks = r[0]?.n ?? 0;
   }
   if (can(u.permissions, "settings", "view")) {
-    out.problems = (await getProblems(db)).filter((p) => p.severity !== "low").length;
+    out.problems = await problemsCount();
   }
   return out;
 });

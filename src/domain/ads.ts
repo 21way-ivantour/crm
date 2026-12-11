@@ -10,6 +10,7 @@ import { getSecret } from "../lib/settings";
 import { applyAdToDeal } from "./ingest";
 import { findOpenDeal } from "./deals";
 import { adForShare } from "./adMatch";
+import { loadDirections, parseAdNames } from "./touchpoints";
 
 const s = (v: unknown) => (v == null || v === "" ? null : String(v));
 const day = (d: Date) => d.toISOString().slice(0, 10);
@@ -31,6 +32,7 @@ export function catalogRow(a: any) {
     igMediaId: s(c.effectiveInstagramMediaId), objectStoryId: s(c.effectiveObjectStoryId ?? c.objectStoryId),
     permalink, shortcode: shortcodeOf(permalink), thumbnailUrl: s(c.thumbnailUrl ?? c.imageUrl),
     metrics: a.metrics ?? null, syncedAt: new Date(),
+    zernioId: s(a._id ?? a.id), currency: s(a.currency ?? a.metrics?.currency ?? a.adAccountCurrency ?? a.platformAdAccountCurrency),
   };
 }
 
@@ -48,6 +50,14 @@ export async function syncAdCatalog() {
       const { adId, ...rest } = row;
       await db.insert(schema.adCatalog).values(row).onConflictDoUpdate({ target: schema.adCatalog.adId, set: { ...rest, updatedAt: new Date() } });
       n++;
+      // Аудиторія, напрямок і гео з назв (за шаблоном «RT|COLD|LAL | Напрямок | ГЕО»); вручну задане не перезаписуємо
+      const cur = await db.query.adCatalog.findFirst({ where: eq(schema.adCatalog.adId, adId) });
+      if (cur && (!cur.audience || !cur.directionId || !cur.geo)) {
+        const p = parseAdNames([row.adsetName, row.campaignName, row.adName], await loadDirections(db));
+        await db.update(schema.adCatalog).set({
+          audience: cur.audience ?? p.audience ?? null, directionId: cur.directionId ?? p.directionId, geo: cur.geo ?? p.geo,
+        }).where(eq(schema.adCatalog.adId, adId));
+      }
     }
     if (!r.more || page >= 50) break;
     page++;
@@ -74,6 +84,37 @@ export async function matchSharedPosts(days = 30) {
       await applyAdToDeal(tx, open.id, r.clientId, r.accountId, ref, r.sentAt, 30 * 86400_000);
       n++;
     });
+  }
+  return n;
+}
+
+/**
+ * Витрати по днях (запис 77): невеликими порціями. Спершу ті, що ще не завантажувались,
+ * далі активні оголошення - раз на 3 години, решта - раз на тиждень (дані за минуле в кабінеті можуть уточнюватися).
+ */
+export async function runAdSpendSync(limit = 15) {
+  if (!(await getSecret("ZERNIO_API_KEY"))) return 0;
+  const rows = await db.select().from(schema.adCatalog).where(sql`${schema.adCatalog.dailySyncedAt} is null
+      or (${schema.adCatalog.status} = 'active' and ${schema.adCatalog.dailySyncedAt} < now() - interval '3 hours')
+      or ${schema.adCatalog.dailySyncedAt} < now() - interval '7 days'`)
+    .orderBy(sql`${schema.adCatalog.dailySyncedAt} asc nulls first`).limit(limit);
+  let n = 0;
+  for (const ad of rows) {
+    try {
+      const daily = (ad.zernioId ? await remote.zernioAdDaily(ad.zernioId) : null) ?? await remote.zernioAdDaily(ad.adId);
+      await db.transaction(async (tx) => {
+        for (const d of daily ?? []) {
+          const v = { spend: d.spend.toFixed(2), impressions: d.impressions, clicks: d.clicks, reach: d.reach, updatedAt: new Date() };
+          await tx.insert(schema.adSpendDaily).values({ adId: ad.adId, day: d.date, ...v }).onConflictDoUpdate({ target: [schema.adSpendDaily.adId, schema.adSpendDaily.day], set: v });
+        }
+        await tx.update(schema.adCatalog).set({ dailySyncedAt: new Date() }).where(eq(schema.adCatalog.adId, ad.adId));
+      });
+      n++;
+    } catch (e) {
+      console.error("Витрати оголошення", ad.adId, (e as Error).message);
+      // Не блокуємо чергу: активне - повтор через 3 години, решта - через тиждень
+      await db.update(schema.adCatalog).set({ dailySyncedAt: new Date() }).where(eq(schema.adCatalog.adId, ad.adId));
+    }
   }
   return n;
 }

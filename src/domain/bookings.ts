@@ -14,6 +14,10 @@ import { AppError, notFound } from "../lib/errors";
 import { audit, SYSTEM, type Actor } from "./audit";
 import { addContact, createClient } from "./clients";
 import { createDeal, markAdvance, moveDeal } from "./deals";
+
+/** Поля броні, які можна редагувати в CRM: повторне завантаження таблиці з порожньою клітинкою їх не стирає */
+const KEEP_IF_EMPTY = ["role", "account", "paymentScheme", "plan", "visaSubmitted", "visaSubmittedAt", "visaReceivedAt", "extraDays", "accommodation", "payMethod",
+  "contractChanges", "firstContactAt", "comment", "contractUrl", "payerName", "dueDate", "basePriceEur", "contractDate", "managerName", "managerUserId"] as const;
 import { PIPELINES, PRODUCT_STAGE, stageId } from "./refs";
 
 export const BOOKING_STATUSES = ["Очікує оплати", "Прострочено", "Оплачено", "Дитина", "Відміна"] as const;
@@ -475,7 +479,14 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
     const existing = await ex.query.bookings.findFirst({ where: eq(schema.bookings.externalKey, key) });
     let bookingId: string;
     let dealId = existing?.dealId ?? null;
-    if (existing) { await ex.update(schema.bookings).set(values).where(eq(schema.bookings.id, existing.id)); bookingId = existing.id; }
+    if (existing) {
+      // Порожня клітинка в таблиці не стирає те, що менеджер заповнив у CRM (роль, візи, проживання, коментар...)
+      const keep = values as Record<string, unknown>;
+      const old = existing as unknown as Record<string, unknown>;
+      for (const k of KEEP_IF_EMPTY) if ((keep[k] == null || keep[k] === "") && old[k] != null && old[k] !== "") keep[k] = old[k];
+      if (!txt(r["Візу отримано"]) && existing.visaReceived) keep.visaReceived = true;
+      await ex.update(schema.bookings).set(values).where(eq(schema.bookings.id, existing.id)); bookingId = existing.id;
+    }
     else { const [b] = await ex.insert(schema.bookings).values(values).returning(); bookingId = b!.id; }
     bookingByKey.set(key, bookingId);
     bookingByContract.set(contractNo, bookingByContract.get(contractNo) ?? bookingId);

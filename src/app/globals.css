@@ -342,6 +342,7 @@ select.inline-input { appearance: auto; }
 .comment-post img { width: 44px; height: 44px; object-fit: cover; border-radius: var(--r-sm); }
 .comment-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .danger-zone { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.danger-zone .btn { max-width: 100%; white-space: normal; height: auto; min-height: 32px; text-align: left; justify-content: flex-start; padding-top: 6px; padding-bottom: 6px; }
 .conv-block { border: 1px solid var(--hairline); border-radius: var(--r-md); padding: 14px; background: var(--canvas); }
 .conv-row { display: flex; align-items: center; gap: 10px; }
 .conv-bar { flex: 1; height: 10px; background: var(--surface-strong); border-radius: var(--r-full); overflow: hidden; }
@@ -532,3 +533,35 @@ a.dep-card { color: inherit; text-decoration: none; display: block; }
 .composer .attach { flex-shrink: 0; width: 40px; height: 40px; border-radius: var(--r-full); border: 1px solid var(--hairline); background: var(--canvas); color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .composer .attach:hover { color: var(--ink); border-color: var(--ink); }
 .file-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; align-self: center; flex-shrink: 0; border: 1px solid var(--hairline); border-radius: var(--r-full); padding: 4px 10px; font-size: 12px; background: var(--surface-soft); }
+
+/* Маркетинг (записи 77-79) */
+.mkt-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.stats-row.kpi6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.stats-row.kpi6 .stat { font-size: 24px; }
+.hint-line { margin-top: 12px; padding: 10px 14px; border-radius: var(--r-sm); background: var(--accent2-soft); font-size: 13px; }
+.chart-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+.chart-pair .card + .card { margin-top: 0; }
+.bars { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 120px; margin-top: 14px; border-bottom: 1px solid var(--hairline); border-top: 1px dashed var(--hairline-soft); }
+.bars-max { position: absolute; top: -17px; right: 0; font-size: 11px; }
+.bar-slot { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; cursor: default; }
+.bar-slot > span { display: block; width: 100%; min-height: 0; background: var(--accent); border-radius: 4px 4px 0 0; opacity: .85; }
+.bar-slot.on > span { opacity: 1; background: var(--accent-active); }
+.bar-slot.on { background: var(--surface-soft); }
+.bars-x { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; }
+.leaders { display: flex; gap: 8px 20px; flex-wrap: wrap; font-size: 13px; padding: 8px 0 12px; }
+.table-scroll { overflow-x: auto; }
+.mkt-table th, .mkt-table td { white-space: nowrap; }
+.mkt-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.mkt-table th.sortable { cursor: pointer; user-select: none; }
+.mkt-table th.sortable:hover { color: var(--ink); }
+.mkt-table tfoot td { border-top: 1px solid var(--hairline); border-bottom: 0; font-weight: 600; }
+.mkt-name { display: flex; align-items: center; gap: 10px; max-width: 360px; min-width: 180px; }
+.mkt-name .ellipsis { flex: 1; min-width: 0; }
+.ad-thumb { width: 36px; height: 36px; border-radius: var(--r-sm); object-fit: cover; background: var(--surface-strong); flex-shrink: 0; display: inline-block; }
+.icon-link { color: var(--muted); display: inline-flex; }
+.icon-link:hover { color: var(--ink); }
+.acq-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--hairline-soft); font-size: 13px; }
+.acq-booking { background: var(--accent-soft); margin: 0 -12px; padding: 8px 12px; border-radius: var(--r-sm); border-top: 0; margin-top: 4px; }
+.link-btn { display: block; max-width: 100%; text-align: left; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+@media (max-width: 1280px) { .stats-row.kpi6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .stats-row.kpi6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .chart-pair { grid-template-columns: 1fr; } }

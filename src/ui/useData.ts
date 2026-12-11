@@ -2,29 +2,50 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 
-/** Завантаження з автооновленням (poll мс). reload() - примусово. */
-export function useData<T>(url: string | null, poll?: number) {
+/**
+ * Завантаження з автооновленням (poll мс). reload() - примусово.
+ * Щоб не перемальовувати екран щоразу, однакова відповідь не оновлює стан; запити не накладаються.
+ * stamped: сервер віддає { stamp } і на ?stamp=<той самий> відповідає { unchanged: true } - без важких запитів.
+ */
+export function useData<T>(url: string | null, poll?: number, opts?: { stamped?: boolean }) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const urlRef = useRef(url);
   urlRef.current = url;
-  const load = useCallback(async () => {
+  const last = useRef<{ url: string | null; json: string; stamp: string | null }>({ url: null, json: "", stamp: null });
+  const busy = useRef(false);
+  const stamped = !!opts?.stamped;
+  const load = useCallback(async (polling = false) => {
     if (!urlRef.current) return;
+    if (polling && busy.current) return;
     const u = urlRef.current;
+    const stamp = polling && stamped && last.current.url === u ? last.current.stamp : null;
+    busy.current = true;
     try {
-      const d = await api<T>(u);
-      if (urlRef.current === u) { setData(d); setError(null); }
+      const d = await api<T>(stamp ? `${u}${u.includes("?") ? "&" : "?"}stamp=${encodeURIComponent(stamp)}` : u);
+      if (urlRef.current !== u) return;
+      setError(null);
+      if (stamped && (d as { unchanged?: boolean })?.unchanged) return;
+      const json = JSON.stringify(d);
+      if (last.current.url === u && last.current.json === json) return;
+      last.current = { url: u, json, stamp: (d as { stamp?: string })?.stamp ?? null };
+      setData(d);
     } catch (e) { setError((e as Error).message); }
-  }, []);
+    finally { busy.current = false; }
+  }, [stamped]);
+  const reload = useCallback(() => load(false), [load]);
   useEffect(() => {
     setData(null);
+    last.current = { url: null, json: "", stamp: null };
     if (!url) return;
-    load();
+    load(false);
     if (!poll) return;
-    const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, poll);
+    const t = setInterval(() => { if (document.visibilityState === "visible") load(true); }, poll);
     return () => clearInterval(t);
   }, [url, poll, load]);
-  return { data, error, reload: load, setData };
+  // Ручна зміна (оптимістичне оновлення): наступна відповідь сервера застосується в будь-якому разі
+  const set = useCallback((v: T | null) => { last.current = { ...last.current, json: "" }; setData(v); }, []);
+  return { data, error, reload, setData: set };
 }
 
 /** Довідники, що рідко змінюються: кешуються на сесію сторінки */

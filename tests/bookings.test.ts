@@ -65,12 +65,17 @@ describe("таблиця бронювань і оплати (записи 53-54)
     expect(b).toMatchObject({ paidEur: "1600.00", balanceEur: "1000.00", status: "Очікує оплати" });
     expect(b!.payments).toHaveLength(3);
 
+    // Що менеджер заповнив у CRM, повторне завантаження з порожніми клітинками не стирає
+    const [first] = await db.select().from(schema.bookings);
+    await db.update(schema.bookings).set({ accommodation: "з мамою", visaReceived: true, comment: "вегетаріанка" }).where(eq(schema.bookings.id, first!.id));
     // Повторне завантаження - без дублів; відміна в таблиці знімає місце
     const s2 = await importBookingSheet(db, SYSTEM, await readWorkbook(await workbook({ cancelSecond: true })));
     expect(s2.deals).toBe(0);
     expect(await db.select().from(schema.bookings)).toHaveLength(2);
     expect(await db.select().from(schema.payments)).toHaveLength(3);
     expect((await departureMoney(db)).find((x) => x.id === peru.id)!.booked).toBe(1);
+    const kept = (await db.select().from(schema.bookings).where(eq(schema.bookings.id, first!.id)))[0]!;
+    expect([kept.accommodation, kept.visaReceived, kept.comment]).toEqual(["з мамою", true, "вегетаріанка"]);
   });
 
   it("доплата до повної суми ставить «Оплачено», відміна вимагає причину", async () => {

@@ -95,7 +95,7 @@ function TabsBar({ tabs }: { tabs: TabsApi }) {
     let alive = true;
     const load = () => api<Record<string, number>>(`/api/clients/unread?ids=${ids}`).then((r) => alive && setUnread(r)).catch(() => {});
     load();
-    const t = setInterval(load, 5000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 5000);
     return () => { alive = false; clearInterval(t); };
   }, [ids]);
   if (!tabs.tabs.length) return null;
@@ -128,7 +128,7 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
     let alive = true;
     const load = () => api("/api/badges").then((b) => alive && setBadges(b)).catch(() => {});
     load();
-    const t = setInterval(load, 8000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 10000);
     return () => { alive = false; clearInterval(t); };
   }, []);
 

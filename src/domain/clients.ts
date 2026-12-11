@@ -268,7 +268,20 @@ export async function getClientCard(ex: Executor, clientId: string) {
     id: m.id, mergedClientId: m.mergedClientId, reason: m.reason, createdAt: m.createdAt,
     mergedName: mergedNames.find((n) => n.id === m.mergedClientId)?.displayName ?? "—",
   }));
-  return { client: c, contacts, identities, deals, touchpoints, tags, merges };
+  return { client: c, contacts, identities, deals, touchpoints: await withAdNames(ex, touchpoints), tags, merges };
+}
+
+/** Назви оголошення, кампанії й групи з довідника рекламного кабінету, якщо в дотику лише ID */
+export async function withAdNames<T extends { adId: string | null; adTitle: string | null; campaignName: string | null; adsetName: string | null }>(ex: Executor, tps: T[]): Promise<T[]> {
+  const ids = [...new Set(tps.filter((t) => t.adId && (!t.adTitle || !t.campaignName || !t.adsetName)).map((t) => t.adId!))];
+  if (!ids.length) return tps;
+  const ads = await ex.select({ adId: schema.adCatalog.adId, adName: schema.adCatalog.adName, campaignName: schema.adCatalog.campaignName, adsetName: schema.adCatalog.adsetName })
+    .from(schema.adCatalog).where(inArray(schema.adCatalog.adId, ids));
+  const by = new Map(ads.map((a) => [a.adId, a]));
+  return tps.map((t) => {
+    const a = t.adId ? by.get(t.adId) : undefined;
+    return a ? { ...t, adTitle: t.adTitle ?? a.adName, campaignName: t.campaignName ?? a.campaignName, adsetName: t.adsetName ?? a.adsetName } : t;
+  });
 }
 
 export async function searchClients(ex: Executor, q: string, limit = 30, responsibleUserId?: string) {

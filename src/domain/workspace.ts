@@ -29,6 +29,26 @@ export async function clientConversations(ex: Executor, user: U, clientId: strin
 export type FeedEvent = { id: string; at: Date; kind: string; text: string; userId: string | null };
 
 /** Стрічка: повідомлення (каналу або всі), нотатки, події (лише в «Уся переписка») */
+/**
+ * Відбиток стрічки клієнта: змінюється, коли з'являється/змінюється повідомлення, нотатка, угода, задача, обʼєднання чи канал.
+ * Робоче місце опитує стрічку кожні 3 с - якщо відбиток той самий, важку стрічку не збираємо.
+ */
+export async function feedStamp(ex: Executor, clientId: string, conversationId: string | null) {
+  const [r] = await ex.execute(sql`select concat_ws('|',
+      (select count(*) || ':' || coalesce(max(greatest(m.created_at, m.edited_at, m.deleted_at))::text, '') from messages m
+        where m.conversation_id in (select cv.id from conversations cv where cv.client_id = ${clientId})),
+      (select md5(coalesce(string_agg(coalesce(x.meta::text, ''), ','), '')) from (select m.meta from messages m
+        where m.conversation_id in (select cv.id from conversations cv where cv.client_id = ${clientId}) order by m.sent_at desc limit 500) x),
+      (select count(*) || ':' || coalesce(max(greatest(n.created_at, n.deleted_at))::text, '') from notes n where n.client_id = ${clientId}),
+      (select count(*) || ':' || coalesce(max(d.updated_at)::text, '') from deals d where d.client_id = ${clientId}),
+      (select count(*) || ':' || coalesce(max(greatest(t.created_at, t.completed_at))::text, '') from tasks t where t.client_id = ${clientId}),
+      (select count(*) || ':' || coalesce(max(greatest(g.created_at, g.undone_at))::text, '') from client_merges g where g.primary_client_id = ${clientId} or g.merged_client_id = ${clientId}),
+      (select string_agg(cv.id::text || coalesce(cv.last_message_at::text, '') || coalesce(cv.history_synced_at::text, '') || coalesce(cv.client_id::text, ''), ',' order by cv.id) from conversations cv where cv.client_id = ${clientId}),
+      (select coalesce(max(f.created_at)::text, '') from field_history f where f.entity = 'client' and f.entity_id = ${clientId}),
+      ${conversationId ?? ""}::text) as stamp`) as unknown as { stamp: string }[];
+  return r?.stamp ?? "";
+}
+
 export async function clientFeed(ex: Executor, user: U, rawClientId: string, conversationId: string | null) {
   const clientId = await resolveClientId(ex, rawClientId);
   const convs = await clientConversations(ex, user, clientId);

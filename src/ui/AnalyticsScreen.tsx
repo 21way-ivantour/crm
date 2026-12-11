@@ -5,8 +5,9 @@ import { usePeriod } from "./DashboardScreen";
 import { DateRange, FilterButton, fq, type Filter } from "./FilterPanel";
 import { eur, minutes } from "./format";
 import { INQUIRY } from "./labels";
+import { MarketingPanel } from "./MarketingPanel";
 import type { Pipeline } from "./types";
-import { useData, useRef0 } from "./useData";
+import { useData, useRef0, useStored } from "./useData";
 
 type SrcRow = { key: string | null; deals: number; won: number; lost: number; repeat: number; revenue_eur: string; avg_first_response_min: number | null };
 type Sub = { subscribed: number; wrote: number; bought: number };
@@ -24,6 +25,24 @@ const pct = (a: number, b: number) => (b && a <= b ? `${Math.round((a / b) * 100
 /** Аналітика: звідки приходять заявки і що з них купують, конверсія підписок, воронка зараз */
 export function AnalyticsScreen() {
   const [period, setPeriod] = usePeriod();
+  const [tab, setTab] = useStored<"marketing" | "sources">("analytics.tab", "marketing");
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Аналітика</h1>
+        <div className="mode-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "marketing"} className={`chip ${tab === "marketing" ? "active" : ""}`} onClick={() => setTab("marketing")}>Маркетинг</button>
+          <button role="tab" aria-selected={tab === "sources"} className={`chip ${tab === "sources" ? "active" : ""}`} onClick={() => setTab("sources")}>Джерела і воронка</button>
+        </div>
+        <div className="spacer" />
+        <DateRange from={period.from} to={period.to} onChange={setPeriod} />
+      </div>
+      {tab === "marketing" ? <MarketingPanel from={period.from} to={period.to} /> : <SourcesPanel period={period} />}
+    </div>
+  );
+}
+
+function SourcesPanel({ period }: { period: { from: string; to: string } }) {
   const [filter, setFilter] = useState<Filter>({});
   const [groupBy, setGroupBy] = useState("inquiry_type");
   const [pipe, setPipe] = useState("main");
@@ -37,12 +56,9 @@ export function AnalyticsScreen() {
   const maxF = Math.max(1, ...(funnel ?? []).map((f) => f.deals));
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Аналітика</h1>
-        <div className="spacer" />
+    <>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
         <FilterButton value={filter} onChange={setFilter} fields={["source", "direction", "tags", "responsible", "platforms", "utm", "status"]} />
-        <DateRange from={period.from} to={period.to} onChange={setPeriod} />
       </div>
 
       <div className="stats-row">
@@ -92,6 +108,6 @@ export function AnalyticsScreen() {
           </div>
         ))}
       </div>
-    </div>
+    </>
   );
 }

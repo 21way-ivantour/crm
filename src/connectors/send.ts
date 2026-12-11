@@ -133,6 +133,18 @@ export async function zernioListAds(page: number, dateStart: string, dateEnd: st
   return { items, more: page < pages && items.length > 0 };
 }
 
+/** Метрики оголошення по днях: GET /v1/ads/{adId}/analytics → analytics.daily[{date, spend, impressions, clicks, reach}] */
+export async function zernioAdDaily(adId: string): Promise<{ date: string; spend: number; impressions: number; clicks: number; reach: number }[] | null> {
+  const key = await zernioKey();
+  const res = await fetch(`${ZERNIO_V1}/ads/${encodeURIComponent(adId)}/analytics`, { headers: { Authorization: `Bearer ${key}` } });
+  if (res.status === 404) return null;
+  const b: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(b).slice(0, 300)}`);
+  const daily = (b?.analytics?.daily ?? b?.data?.analytics?.daily ?? b?.daily ?? []) as any[];
+  const n = (v: unknown) => Number(v ?? 0) || 0;
+  return daily.filter((d) => d?.date).map((d) => ({ date: String(d.date).slice(0, 10), spend: n(d.spend), impressions: Math.round(n(d.impressions)), clicks: Math.round(n(d.clicks)), reach: Math.round(n(d.reach)) }));
+}
+
 /** Свіже посилання на вкладення Zernio (Instagram/Facebook підписують посилання і обмежують їх у часі) */
 export async function zernioAttachmentUrl(conversationId: string, messageId: string, index: number, accountId: string): Promise<string | null> {
   const key = await zernioKey();
