@@ -10,5 +10,5 @@ export const dynamic = "force-dynamic";
 export default async function Home() {
   const u = await getSessionUser((await cookies()).get(SESSION_COOKIE)?.value);
   if (!u) redirect("/login");
-  redirect(can(u.permissions, "analytics", "view") ? "/dashboard" : "/chats");
+  redirect(can(u.permissions, "analytics", "view") ? "/dashboard" : "/deals");
 }

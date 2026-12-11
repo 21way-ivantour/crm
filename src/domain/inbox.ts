@@ -1,5 +1,5 @@
-/** Єдина стрічка діалогів (усі месенджери) і повідомлення діалогу */
-import { and, asc, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
+/** Повідомлення діалогу, прочитання, привʼязка діалогу до клієнта (окремого розділу «Чати» більше немає - запис 26) */
+import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { forbidden, notFound } from "../lib/errors";
 import { mergeClients } from "./clients";
@@ -7,34 +7,6 @@ import type { Actor } from "./audit";
 import { canUseChannel, maskClient, type Permissions } from "../lib/permissions";
 
 type U = { id: string; permissions: Permissions };
-
-export async function listInbox(ex: Executor, user: U, f: { platform?: string; accountId?: string; unreadOnly?: boolean; mine?: boolean; kind?: "direct" | "group"; before?: Date; limit?: number; excluded?: "hide" | "only" | "all" } = {}) {
-  const conds: (SQL | undefined)[] = [];
-  // Контакти «Поза воронкою» в стрічці приховані за замовчуванням і видні за фільтром
-  const ex2 = f.excluded ?? "hide";
-  if (ex2 === "hide") conds.push(sql`${schema.clients.excludedAt} is null`);
-  if (ex2 === "only") conds.push(sql`${schema.clients.excludedAt} is not null`);
-  const p = user.permissions;
-  if (p.channels !== "*") conds.push(inArray(schema.conversations.channelAccountId, p.channels.length ? p.channels : ["00000000-0000-0000-0000-000000000000"]));
-  if (p.scope === "own" || f.mine) conds.push(sql`(${schema.conversations.assignedUserId} = ${user.id} or ${schema.clients.responsibleUserId} = ${user.id})`);
-  if (f.platform) conds.push(sql`${schema.channelAccounts.platform} = ${f.platform}`);
-  if (f.accountId) conds.push(eq(schema.conversations.channelAccountId, f.accountId));
-  if (f.unreadOnly) conds.push(sql`${schema.conversations.unreadCount} > 0`);
-  if (f.kind) conds.push(eq(schema.conversations.kind, f.kind));
-  if (f.before) conds.push(lt(schema.conversations.lastMessageAt, f.before));
-  const rows = await ex.select({
-    conversation: schema.conversations,
-    account: { id: schema.channelAccounts.id, name: schema.channelAccounts.name, platform: schema.channelAccounts.platform, ownerUserId: schema.channelAccounts.ownerUserId },
-    client: { id: schema.clients.id, displayName: schema.clients.displayName, primaryPhone: schema.clients.primaryPhone, excludedAt: schema.clients.excludedAt },
-    lastText: sql<string | null>`(select m.text from messages m where m.conversation_id = ${schema.conversations.id} order by m.sent_at desc limit 1)`,
-  }).from(schema.conversations)
-    .innerJoin(schema.channelAccounts, eq(schema.channelAccounts.id, schema.conversations.channelAccountId))
-    .leftJoin(schema.clients, eq(schema.clients.id, schema.conversations.clientId))
-    .where(and(...conds))
-    .orderBy(sql`${schema.conversations.lastMessageAt} desc nulls last`)
-    .limit(Math.min(f.limit ?? 50, 200));
-  return rows.map((r) => ({ ...r, client: r.client ? maskClient(p, r.client) : null }));
-}
 
 export async function getMessages(ex: Executor, user: U, conversationId: string, opts: { before?: Date; limit?: number } = {}) {
   const conv = await ex.query.conversations.findFirst({ where: eq(schema.conversations.id, conversationId) });

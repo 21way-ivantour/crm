@@ -1,6 +1,6 @@
-import { Suspense } from "react";
-import { ChatsScreen } from "../../../ui/ChatsScreen";
+import { redirect } from "next/navigation";
 
-export default function ChatsPage() {
-  return <Suspense><ChatsScreen /></Suspense>;
+/** Розділу «Чати» більше немає (запис 26): переписка живе в угоді. Старі посилання ведуть на дошку угод. */
+export default function ChatsGone() {
+  redirect("/deals");
 }

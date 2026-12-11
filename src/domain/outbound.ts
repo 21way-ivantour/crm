@@ -9,8 +9,7 @@ import { AppError, forbidden, notFound } from "../lib/errors";
 import { canUseChannel, type Permissions } from "../lib/permissions";
 import { sender } from "../connectors/send";
 import type { Provider } from "../connectors/types";
-import { onManagerReply, findOpenDeal } from "./deals";
-import { PIPELINES } from "./refs";
+import { dealForOutbound } from "./ingest";
 import { audit } from "./audit";
 
 export async function queueMessage(ex: Executor, user: { id: string; permissions: Permissions }, conversationId: string, text: string, idempotencyKey: string) {
@@ -19,6 +18,7 @@ export async function queueMessage(ex: Executor, user: { id: string; permissions
   const conv = await ex.query.conversations.findFirst({ where: eq(schema.conversations.id, conversationId) });
   if (!conv) throw notFound("Діалог");
   if (!canUseChannel(user.permissions, conv.channelAccountId)) throw forbidden();
+  if (conv.externalId.startsWith("comments:")) throw new AppError("comment_thread", "На коментар відповідайте кнопками «Відповісти публічно» або «Написати в особисті» під коментарем");
   const ins = await ex.insert(schema.outboundMessages).values({ conversationId, userId: user.id, idempotencyKey, text })
     .onConflictDoNothing().returning();
   if (ins[0]) {
@@ -35,7 +35,7 @@ export async function sendOne(outboundId: string) {
   const acc = (await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, conv.channelAccountId) }))!;
   let externalId: string;
   try {
-    ({ externalId } = await sender().send({ provider: acc.provider as Provider, accountExternalId: acc.externalId, conversationExternalId: conv.externalId, text: ob.text }));
+    ({ externalId } = await sender().send({ provider: acc.provider as Provider, accountExternalId: acc.externalId, conversationExternalId: conv.externalId, text: ob.text, idempotencyKey: ob.idempotencyKey }));
   } catch (e) {
     await db.update(schema.outboundMessages).set({ status: "failed", error: String((e as Error).message ?? e).slice(0, 1000) }).where(eq(schema.outboundMessages.id, ob.id));
     return null;
@@ -52,10 +52,7 @@ export async function sendOne(outboundId: string) {
     });
     await tx.update(schema.conversations).set({ lastOutboundAt: now, lastMessageAt: now, unreadCount: 0, assignedUserId: sql`coalesce(${schema.conversations.assignedUserId}, ${ob.userId})` })
       .where(eq(schema.conversations.id, conv.id));
-    if (conv.clientId && conv.kind === "direct") {
-      const open = await findOpenDeal(tx, conv.clientId, PIPELINES.main);
-      if (open) await onManagerReply(tx, open.id, now, ob.userId);
-    }
+    if (conv.clientId && conv.kind === "direct") await dealForOutbound(tx, conv.clientId, acc.id, now, ob.userId);
     return u;
   });
 }
@@ -70,4 +67,55 @@ export async function sendQueued(limit = 20) {
 /** Повторити відправку, що не вдалася */
 export async function retryOutbound(ex: Executor, id: string) {
   await ex.update(schema.outboundMessages).set({ status: "queued", error: null }).where(and(eq(schema.outboundMessages.id, id), eq(schema.outboundMessages.status, "failed")));
+}
+
+/**
+ * Відповідь на коментар під постом (запис 36): публічно під коментарем або в особисті (один раз, до 7 днів).
+ * Відповідь зберігається в тій самій вкладці «Коментарі». idempotencyKey захищає від подвійного натискання.
+ */
+export async function replyToComment(user: { id: string; permissions: Permissions }, input: { messageId: string; mode: "public" | "private"; text: string; idempotencyKey: string }) {
+  const text = input.text.trim();
+  if (!text) throw new AppError("empty", "Порожня відповідь");
+  const msg = await db.query.messages.findFirst({ where: eq(schema.messages.id, input.messageId) });
+  const meta = (msg?.meta ?? null) as Record<string, any> | null;
+  if (!msg || meta?.type !== "comment") throw notFound("Коментар");
+  const conv = (await db.query.conversations.findFirst({ where: eq(schema.conversations.id, msg.conversationId) }))!;
+  if (!canUseChannel(user.permissions, conv.channelAccountId)) throw forbidden();
+  const acc = (await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, conv.channelAccountId) }))!;
+  if (input.mode === "private") {
+    if (meta.privateReplyAt) throw new AppError("private_reply_used", "В особисті на цей коментар уже написали - Instagram дозволяє лише одне таке повідомлення");
+    if (Date.now() - msg.sentAt.getTime() > 7 * 24 * 3600_000) throw new AppError("private_reply_expired", "Минуло понад 7 днів - написати в особисті з коментаря вже не можна. Відповідайте публічно або напишіть у Direct");
+  }
+  const existing = await db.query.outboundMessages.findFirst({ where: eq(schema.outboundMessages.idempotencyKey, input.idempotencyKey) });
+  if (existing) return existing;
+  const [ob] = await db.insert(schema.outboundMessages).values({
+    conversationId: conv.id, userId: user.id, idempotencyKey: input.idempotencyKey, text, attachments: [{ commentReply: input.mode, messageId: msg.id }],
+  }).returning();
+  const s = sender();
+  if (!s.replyComment) throw new AppError("unsupported", "Відповідь на коментар не підтримується");
+  let externalId: string;
+  try {
+    ({ externalId } = await s.replyComment({
+      provider: acc.provider as Provider, accountExternalId: acc.externalId, mode: input.mode,
+      postId: String(meta.postId ?? meta.platformPostId ?? ""), commentId: String(meta.commentId), text, idempotencyKey: input.idempotencyKey,
+    }));
+  } catch (e) {
+    await db.update(schema.outboundMessages).set({ status: "failed", error: String((e as Error).message ?? e).slice(0, 1000) }).where(eq(schema.outboundMessages.id, ob!.id));
+    throw new AppError("send_failed", `Не вдалося відповісти: ${String((e as Error).message ?? e).slice(0, 200)}`, 502);
+  }
+  const now = new Date();
+  return db.transaction(async (tx) => {
+    const [u] = await tx.update(schema.outboundMessages).set({ status: "sent", externalId, sentAt: now }).where(eq(schema.outboundMessages.id, ob!.id)).returning();
+    await tx.insert(schema.messages).values({
+      conversationId: conv.id, clientId: conv.clientId, externalId: `reply:${externalId}`, direction: "out", senderType: "user", senderUserId: user.id,
+      text, sentAt: now, source: acc.provider, meta: { type: "comment_reply", mode: input.mode, commentId: meta.commentId, replyToMessageId: msg.id },
+    }).onConflictDoNothing();
+    if (input.mode === "private") {
+      await tx.update(schema.messages).set({ meta: { ...meta, privateReplyAt: now.toISOString() } }).where(eq(schema.messages.id, msg.id));
+    }
+    await tx.update(schema.conversations).set({ lastOutboundAt: now, lastMessageAt: now, unreadCount: 0 }).where(eq(schema.conversations.id, conv.id));
+    if (conv.clientId) await dealForOutbound(tx, conv.clientId, acc.id, now, user.id);
+    await audit(tx, { userId: user.id }, "comment.reply", "conversation", conv.id, { mode: input.mode });
+    return u;
+  });
 }

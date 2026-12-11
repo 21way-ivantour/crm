@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { db, schema } from "../../../db/client";
 import { getProblems } from "../../../domain/problems";
+import { scopeConds } from "../../../domain/deals";
 import { can } from "../../../lib/permissions";
 import { handle, requireUser } from "../../../server/http";
 
@@ -9,10 +10,12 @@ import { handle, requireUser } from "../../../server/http";
 export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req);
   const out: Record<string, number> = {};
-  if (can(u.permissions, "chats", "view")) {
-    const r = await db.select({ n: sql<number>`count(*)::int` }).from(schema.conversations)
-      .where(sql`${schema.conversations.unreadCount} > 0 and not exists (select 1 from clients c where c.id = ${schema.conversations.clientId} and c.excluded_at is not null)`);
-    out.chats = r[0]?.n ?? 0;
+  if (can(u.permissions, "deals", "view")) {
+    // Угоди з непрочитаними повідомленнями (у межах прав користувача)
+    const r = await db.select({ n: sql<number>`count(*)::int` }).from(schema.deals)
+      .where(and(sql`${schema.deals.unreadCount} > 0 and ${schema.deals.deletedAt} is null and ${schema.deals.status} = 'open'
+        and not exists (select 1 from clients c where c.id = ${schema.deals.clientId} and c.excluded_at is not null)`, ...(await scopeConds(db, u))));
+    out.deals = r[0]?.n ?? 0;
   }
   if (can(u.permissions, "tasks", "view")) {
     const r = await db.select({ n: sql<number>`count(*)::int` }).from(schema.tasks)

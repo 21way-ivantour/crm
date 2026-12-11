@@ -132,6 +132,8 @@ export function tagForInquiry(t: InquiryType): string | null {
     case "subscription": return "subscription";
     case "organic": return "organic";
     case "site": return "site";
+    case "comment": return "comment";
+    case "outbound": return "outbound";
     default: return null;
   }
 }

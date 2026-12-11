@@ -19,8 +19,9 @@ export async function dashboard(ex: Executor, o: { from: Date; to: Date; pipelin
     ds as (
       select d.direction_id as dir,
         count(*) filter (where d.created_at >= ${iso(o.from)}::timestamptz and d.created_at <= ${iso(o.to)}::timestamptz)::int as deals,
-        count(*) filter (where d.status = 'won' and d.closed_at >= ${iso(o.from)}::timestamptz and d.closed_at <= ${iso(o.to)}::timestamptz)::int as won,
-        coalesce(sum(d.amount_eur) filter (where d.status = 'won' and d.closed_at >= ${iso(o.from)}::timestamptz and d.closed_at <= ${iso(o.to)}::timestamptz), 0)::text as revenue,
+        -- Продаж = отримано аванс (або угода успішна без відмітки авансу), за датою авансу
+        count(*) filter (where (d.advance_paid_at is not null or d.status = 'won') and coalesce(d.advance_paid_at, d.closed_at) >= ${iso(o.from)}::timestamptz and coalesce(d.advance_paid_at, d.closed_at) <= ${iso(o.to)}::timestamptz)::int as won,
+        coalesce(sum(d.amount_eur) filter (where (d.advance_paid_at is not null or d.status = 'won') and coalesce(d.advance_paid_at, d.closed_at) >= ${iso(o.from)}::timestamptz and coalesce(d.advance_paid_at, d.closed_at) <= ${iso(o.to)}::timestamptz), 0)::text as revenue,
         count(*) filter (where d.status = 'open')::int as open_now
       from deals d join clients c on c.id = d.client_id and c.excluded_at is null
       where d.deleted_at is null group by 1)
@@ -57,19 +58,22 @@ export async function dashboard(ex: Executor, o: { from: Date; to: Date; pipelin
       id: string; name: string; color: string | null; kind: "open" | "won" | "lost"; sort: number; now: number; reached: number;
     }[];
   const cohort = (await ex.execute(sql`
-    select count(*)::int as n from deals d join clients c on c.id = d.client_id and c.excluded_at is null
-    join pipelines p on p.id = d.pipeline_id and p.code = ${o.pipelineCode}
-    where d.deleted_at is null and d.created_at >= ${iso(o.from)}::timestamptz and d.created_at <= ${iso(o.to)}::timestamptz ${dirCond}`)) as unknown as { n: number }[];
+    select count(*)::int as n, count(*) filter (where (d.advance_paid_at is not null or d.status = 'won'))::int as sold
+    from deals d join clients c on c.id = d.client_id and c.excluded_at is null
+    where d.deleted_at is null and d.created_at >= ${iso(o.from)}::timestamptz and d.created_at <= ${iso(o.to)}::timestamptz ${dirCond}
+      and (d.pipeline_id = (select id from pipelines where code = ${o.pipelineCode})
+        or exists (select 1 from deal_stage_history h join stages st on st.id = h.from_stage_id join pipelines pp on pp.id = st.pipeline_id
+                   where h.deal_id = d.id and pp.code = ${o.pipelineCode}))`)) as unknown as { n: number; sold: number }[];
 
   const departures = (await ex.execute(sql`
     select dep.id, dep.title, dep.start_date, dep.end_date, dep.seat_limit, dir.name as direction,
-      (select count(*)::int from deals d join clients c on c.id = d.client_id and c.excluded_at is null where d.departure_id = dep.id and d.status = 'won' and d.deleted_at is null) as won,
-      (select count(*)::int from deals d join clients c on c.id = d.client_id and c.excluded_at is null where d.departure_id = dep.id and d.status = 'open' and d.deleted_at is null) as open
+      (select count(*)::int from deals d join clients c on c.id = d.client_id and c.excluded_at is null where d.departure_id = dep.id and (d.advance_paid_at is not null or d.status = 'won') and d.status <> 'lost' and d.deleted_at is null) as won,
+      (select count(*)::int from deals d join clients c on c.id = d.client_id and c.excluded_at is null where d.departure_id = dep.id and d.status = 'open' and d.advance_paid_at is null and d.deleted_at is null) as open
     from departures dep left join directions dir on dir.id = dep.direction_id
     where dep.end_date is null or dep.end_date >= current_date
     order by dep.start_date nulls last limit 30`)) as unknown as {
       id: string; title: string; start_date: string | null; end_date: string | null; seat_limit: number | null; direction: string | null; won: number; open: number;
     }[];
 
-  return { byDirection, funnel, cohort: cohort[0]?.n ?? 0, departures };
+  return { byDirection, funnel, cohort: cohort[0]?.n ?? 0, cohortSold: cohort[0]?.sold ?? 0, departures };
 }

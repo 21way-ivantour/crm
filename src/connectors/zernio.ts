@@ -61,13 +61,15 @@ export function parseZernio(body: any): ParsedWebhook {
   const partName = str(pick(d, "conversation.participantName", "conversation.participant.name", "participant.name", "participantName"));
   const partUser = str(pick(d, "conversation.participantUsername", "conversation.participant.username", "participant.username", "participantUsername"));
   const cleanName = (n: string | null) => (n && n.startsWith("@") ? null : n); // до першого повідомлення Zernio кладе @нік в participantName
-  let contact: { externalUserId: string; username: string | null; displayName: string | null; phone: string | null } | null = null;
+  const partPic = str(pick(d, "conversation.participantPicture", "conversation.participant.picture", "participantPicture"));
+  let contact: { externalUserId: string; username: string | null; displayName: string | null; phone: string | null; avatarUrl: string | null } | null = null;
   if (!isOutEvent && senderSrc) {
     contact = {
       externalUserId: String(pick(senderSrc, "id", "platformId", "psid", "igsid", "phoneNumber", "phone", "wa_id") ?? partId ?? ""),
       username: str(pick(senderSrc, "username", "handle")) ?? partUser ?? (partName?.startsWith("@") ? partName.slice(1) : null),
       displayName: cleanName(str(pick(senderSrc, "name", "displayName", "fullName"))) ?? cleanName(partName),
       phone: str(pick(senderSrc, "phoneNumber", "phone", "wa_id")),
+      avatarUrl: str(pick(senderSrc, "picture", "profilePicture", "avatar", "profile_pic")) ?? partPic,
     };
   } else if (partId) {
     contact = {
@@ -75,9 +77,10 @@ export function parseZernio(body: any): ParsedWebhook {
       username: partUser ?? (partName?.startsWith("@") ? partName.slice(1) : null),
       displayName: cleanName(partName),
       phone: platform === "whatsapp" ? partId : null,
+      avatarUrl: partPic,
     };
   } else if (senderSrc && !isOutEvent) {
-    contact = { externalUserId: String(pick(senderSrc, "id") ?? ""), username: str(pick(senderSrc, "username")), displayName: str(pick(senderSrc, "name")), phone: null };
+    contact = { externalUserId: String(pick(senderSrc, "id") ?? ""), username: str(pick(senderSrc, "username")), displayName: str(pick(senderSrc, "name")), phone: null, avatarUrl: str(pick(senderSrc, "picture")) };
   }
   const at = toDate(pick(msg, "createdAt", "timestamp", "sentAt") ?? pick(body, "timestamp"));
   const events: NormalizedEvent[] = [];
@@ -109,8 +112,50 @@ export function parseZernio(body: any): ParsedWebhook {
     const referral = zernioReferral(d);
     if (referral && contact?.externalUserId) events.push({ ...base, kind: "referral", conversationExternalId: conversationExternalId || null, contact, referral, at });
     else events.push({ kind: "ignored", reason: "no referral" });
+  } else if (eventType === "comment.received") {
+    events.push(parseComment(d, base, at));
   } else {
     events.push({ kind: "ignored", reason: `event ${eventType}` });
   }
   return { externalEventId, eventType, events };
+}
+
+/**
+ * Коментар під постом/оголошенням (comment.received, документація Zernio):
+ * comment {id, postId, platformPostId, text, author{id, username, name, picture, isOwnAccount}, isReply, parentCommentId, ad{id,title}},
+ * post {id, platformPostId, content, imageUrl, permalink}.
+ * Усі коментарі однієї людини в одному акаунті - одна «розмова» comments:<автор>, вона показується вкладкою «Коментарі».
+ */
+function parseComment(d: unknown, base: { provider: "zernio"; platform: Platform; accountExternalId: string; accountName: string | null }, fallbackAt: Date): NormalizedEvent {
+  const c = pick(d, "comment") ?? d;
+  const author = pick(c, "author") ?? pick(c, "from");
+  const commentId = str(pick(c, "id", "commentId"));
+  const authorId = str(pick(author, "id"));
+  if (!commentId || !authorId) return { kind: "ignored", reason: "comment without id/author" };
+  if (pick(author, "isOwnAccount") === true) return { kind: "ignored", reason: "own comment" };
+  const postId = str(pick(c, "postId")) ?? str(pick(d, "post.id"));
+  const platformPostId = str(pick(c, "platformPostId")) ?? str(pick(d, "post.platformPostId"));
+  const ad = pick(c, "ad");
+  const adId = str(pick(ad, "id"));
+  const platform = platformOf(pick(c, "platform") ?? pick(d, "account.platform") ?? base.platform);
+  const at = toDate(pick(c, "createdAt", "timestamp"), fallbackAt);
+  const username = str(pick(author, "username"));
+  return {
+    ...base, platform, kind: "message", conversationExternalId: `comments:${authorId}`, conversationKind: "direct",
+    contact: {
+      externalUserId: authorId, username, displayName: str(pick(author, "name")),
+      avatarUrl: str(pick(author, "picture", "profilePicture")),
+    },
+    message: {
+      externalId: `comment:${commentId}`, direction: "in", senderType: "client", text: str(pick(c, "text", "message")), sentAt: at, attachments: [],
+      meta: {
+        type: "comment", commentId, postId, platformPostId,
+        permalink: str(pick(d, "post.permalink")), postText: str(pick(d, "post.content")), imageUrl: str(pick(d, "post.imageUrl")),
+        isReply: pick(c, "isReply") === true, parentCommentId: str(pick(c, "parentCommentId")),
+        adId, adTitle: str(pick(ad, "title")),
+      },
+    },
+    referral: adId ? { adId, adTitle: str(pick(ad, "title")), source: "ADS", ref: null, ctwaClid: null, campaignId: null, campaignName: null, adsetId: null, adsetName: null, adName: str(pick(ad, "title")), raw: ad } : null,
+    inquiryHint: "comment",
+  };
 }

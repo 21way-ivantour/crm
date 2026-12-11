@@ -4,13 +4,20 @@ import { schema, type Executor } from "../db/client";
 import { AppError } from "../lib/errors";
 
 export const PIPELINES = {
-  main: "main", retention: "retention", individual: "individual", b2b: "b2b",
+  main: "main", product: "product", retention: "retention", individual: "individual", b2b: "b2b",
 } as const;
 
 export const STAGE = {
   subscribed: "subscribed", newInquiry: "new_inquiry", inWork: "in_work", qualification: "qualification",
   followup: "followup", noAnswer: "no_answer", booking: "booking", won: "won", lost: "lost",
 } as const;
+
+/** Етапи воронки «Продукт» (запис 34): від авансу до відгуку після туру */
+export const PRODUCT_STAGE = {
+  booking: "booking", paidFull: "paid_full", inGroup: "in_group", onTour: "on_tour", review: "review", won: "won", lost: "lost",
+} as const;
+/** Перший етап воронки «Повторні продажі» */
+export const RETENTION_FIRST_STAGE = "after_trip";
 
 /** Етапи, з яких нове повідомлення клієнта повертає угоду «В роботу» */
 export const REVIVE_STAGES: string[] = [STAGE.followup, STAGE.noAnswer];

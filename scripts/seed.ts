@@ -8,7 +8,7 @@ import { db, schema, sqlClient } from "../src/db/client";
 import { seedReference } from "../src/domain/seed";
 import { createUser } from "../src/domain/auth";
 import { SYSTEM } from "../src/domain/audit";
-import { seedDemo } from "../src/domain/demo";
+import { purgeDemo } from "../src/domain/purgeDemo";
 
 async function main() {
   await db.transaction(async (tx) => {
@@ -24,15 +24,12 @@ async function main() {
   });
   console.log("Довідники заповнено.");
 
-  // Демо-дані - лише в тестовій копії (адреса test-…) і лише в порожню базу
+  // Демо-записи більше не потрібні (прохання власника 11.12): прибираємо їх із тестової копії.
+  // Лише адреса test-… ; у робочій копії (crm.…) не виконується. Справжні переписки не зачіпаються.
   const url = process.env.APP_URL ?? "";
-  const demoAllowed = process.env.DEMO_DATA === "1" || url.includes("://test-");
-  if (demoAllowed && !url.includes("://crm.")) {
-    const any = await db.select({ id: schema.clients.id }).from(schema.clients).limit(1);
-    if (any.length === 0) {
-      const r = await db.transaction((tx) => seedDemo(tx));
-      console.log(`Тестова копія: додано демо-дані (${r.messages} повідомлень).`);
-    }
+  if ((url.includes("://test-") || process.env.PURGE_DEMO === "1") && !url.includes("://crm.")) {
+    const r = await db.transaction((tx) => purgeDemo(tx));
+    if (r.accounts) console.log(`Тестова копія: видалено демо-записи (клієнтів: ${r.clients}, демо-акаунтів: ${r.accounts}).`);
   }
   await sqlClient.end();
 }

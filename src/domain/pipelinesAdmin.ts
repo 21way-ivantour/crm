@@ -7,12 +7,14 @@ import { randomBytes } from "node:crypto";
 import { schema, type Executor } from "../db/client";
 import { AppError, notFound } from "../lib/errors";
 import { audit, type Actor } from "./audit";
-import { PIPELINES, STAGE, clearRefCache } from "./refs";
+import { PIPELINES, PRODUCT_STAGE, RETENTION_FIRST_STAGE, STAGE, clearRefCache } from "./refs";
 
 /** Етапи, на які спирається автоматика: перейменувати й перефарбувати можна, видалити - ні */
 export const PROTECTED_STAGES: string[] = [STAGE.subscribed, STAGE.newInquiry, STAGE.inWork, STAGE.qualification, STAGE.won, STAGE.lost];
 export const isProtectedStage = (pipelineCode: string, stageCode: string) =>
-  stageCode === STAGE.won || stageCode === STAGE.lost || (pipelineCode === PIPELINES.main && PROTECTED_STAGES.includes(stageCode));
+  stageCode === STAGE.won || stageCode === STAGE.lost || (pipelineCode === PIPELINES.main && PROTECTED_STAGES.includes(stageCode))
+  || (pipelineCode === PIPELINES.product && (Object.values(PRODUCT_STAGE) as string[]).includes(stageCode))
+  || (pipelineCode === PIPELINES.retention && stageCode === RETENTION_FIRST_STAGE);
 
 const code = (p: string) => `${p}_${randomBytes(4).toString("hex")}`;
 

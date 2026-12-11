@@ -26,7 +26,7 @@ export const stageKindEnum = pgEnum("stage_kind", ["open", "won", "lost"]);
 export const dealStatusEnum = pgEnum("deal_status", ["open", "won", "lost"]);
 export const inquiryTypeEnum = pgEnum("inquiry_type", [
   "ad_cold", "ad_retarget", "ad_lookalike", "ad_other", "subscription", "organic",
-  "repeat", "site", "lead_form", "call", "referral", "b2b",
+  "repeat", "site", "lead_form", "call", "referral", "b2b", "comment", "outbound",
 ]);
 export const taskStatusEnum = pgEnum("task_status", ["open", "done", "cancelled"]);
 export const eventStatusEnum = pgEnum("event_status", ["pending", "done", "error", "ignored"]);
@@ -109,6 +109,9 @@ export const clients = pgTable("clients", {
   excludedAt: ts("excluded_at"),
   excludedByUserId: uuid("excluded_by_user_id"),
   excludedReason: text("excluded_reason"),
+  /** Клієнт = той, хто заплатив аванс (запис 33). До цього людина живе лише як угода (лід) */
+  customerSince: ts("customer_since"),
+  avatarUrl: text("avatar_url"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
@@ -143,6 +146,9 @@ export const channelIdentities = pgTable("channel_identities", {
   username: text("username"),
   displayName: text("display_name"),
   phone: text("phone"),
+  avatarUrl: text("avatar_url"),
+  /** Коли профіль (імʼя, нік, аватарку) востаннє підтягнуто з посередника */
+  profileFetchedAt: ts("profile_fetched_at"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("identities_uq").on(t.channelAccountId, t.externalUserId),
@@ -210,6 +216,8 @@ export const messages = pgTable("messages", {
   deletedAt: ts("deleted_at"),
   source: providerEnum("source").notNull(),
   replyToExternalId: text("reply_to_external_id"),
+  /** Коментарі: пост, оголошення, відповіді (запис 36) */
+  meta: jsonb("meta"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("messages_ext_uq").on(t.conversationId, t.externalId),
@@ -296,6 +304,8 @@ export const directions = pgTable("directions", {
   /** Варіанти написання в назвах реклами: «Мадейра», «Madeira» */
   aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
   isActive: boolean("is_active").notNull().default(true),
+  /** Через скільки днів після кінця туру брати відгук (людина має доїхати додому), запис 35 */
+  reviewDelayDays: integer("review_delay_days").notNull().default(3),
 });
 
 /** Виїзди - довідник для етапу 1 (ліміт місць і брони - у ERP-етапі) */
@@ -341,6 +351,9 @@ export const deals = pgTable("deals", {
   deletedAt: ts("deleted_at"),
   deletedByUserId: uuid("deleted_by_user_id"),
   deleteReason: text("delete_reason"),
+  /** Аванс отримано: угода переходить у воронку «Продукт», людина стає клієнтом (записи 33-35) */
+  advancePaidAt: ts("advance_paid_at"),
+  advanceAmountEur: numeric("advance_amount_eur", { precision: 12, scale: 2 }),
 }, (t) => [
   index("deals_client_idx").on(t.clientId),
   index("deals_board_idx").on(t.pipelineId, t.stageId, t.lastActivityAt),
@@ -514,4 +527,13 @@ export const taskTemplates = pgTable("task_templates", {
   sort: integer("sort").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: createdAt(),
+});
+
+/** Хто зараз відкрив угоду (запис 31): одна строка на користувача, оновлюється кожні ~10 секунд */
+export const presence = pgTable("presence", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  dealId: uuid("deal_id"),
+  clientId: uuid("client_id"),
+  typing: boolean("typing").notNull().default(false),
+  at: ts("at").notNull().defaultNow(),
 });

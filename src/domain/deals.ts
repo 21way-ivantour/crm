@@ -10,16 +10,19 @@ import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm"
 import { schema, type Executor } from "../db/client";
 import { AppError, ConflictError, notFound } from "../lib/errors";
 import { audit, recordFieldChanges, SYSTEM, type Actor } from "./audit";
-import { PIPELINES, REVIVE_STAGES, STAGE, pipelineId, stageId, tagId } from "./refs";
+import { PIPELINES, PRODUCT_STAGE, REVIVE_STAGES, STAGE, pipelineId, stageId, tagId } from "./refs";
 import { tagForInquiry, type InquiryType } from "./touchpoints";
 import type { Permissions } from "../lib/permissions";
 import { dealFilterConds, type Filter } from "./filters";
 
-export async function findOpenDeal(ex: Executor, clientId: string, pipelineCode: string = PIPELINES.main) {
-  const pid = await pipelineId(ex, pipelineCode);
-  return ex.query.deals.findFirst({
-    where: and(eq(schema.deals.clientId, clientId), eq(schema.deals.pipelineId, pid), eq(schema.deals.status, "open"), isNull(schema.deals.deletedAt)),
-  });
+/**
+ * Відкрита угода клієнта. Без коду воронки - у будь-якій воронці (продаж, продукт, повторні):
+ * людина, що вже в продуктовій воронці, пише - піднімається та сама угода, нова в «Продажах» не створюється.
+ */
+export async function findOpenDeal(ex: Executor, clientId: string, pipelineCode?: string) {
+  const conds = [eq(schema.deals.clientId, clientId), eq(schema.deals.status, "open"), isNull(schema.deals.deletedAt)];
+  if (pipelineCode) conds.push(eq(schema.deals.pipelineId, await pipelineId(ex, pipelineCode)));
+  return ex.query.deals.findFirst({ where: and(...conds), orderBy: desc(schema.deals.lastActivityAt) });
 }
 
 export async function hasEarlierDeals(ex: Executor, clientId: string) {
@@ -188,7 +191,12 @@ export async function listDeals(ex: Executor, user: { id: string; permissions: P
   if (f.inquiryType) conds.push(eq(schema.deals.inquiryType, f.inquiryType));
   if (f.unreadOnly) conds.push(sql`${schema.deals.unreadCount} > 0`);
   conds.push(...(await scopeConds(ex, user)));
-  return ex.select({ deal: schema.deals, clientName: schema.clients.displayName })
+  return ex.select({
+    deal: schema.deals, clientName: schema.clients.displayName, clientAvatar: schema.clients.avatarUrl,
+    // Останнє повідомлення переписки (для картки на дошці) і чи чекає клієнт відповіді
+    lastText: sql<string | null>`(select m.text from messages m where m.client_id = ${schema.deals.clientId} order by m.sent_at desc limit 1)`,
+    lastDir: sql<string | null>`(select m.direction::text from messages m where m.client_id = ${schema.deals.clientId} order by m.sent_at desc limit 1)`,
+  })
     .from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
     .where(and(...conds)).orderBy(desc(schema.deals.lastActivityAt))
     .limit(Math.min(f.limit ?? 100, 500)).offset(f.offset ?? 0);
@@ -250,4 +258,52 @@ export async function listDeletedDeals(ex: Executor, limit = 200) {
     .innerJoin(schema.pipelines, eq(schema.pipelines.id, schema.deals.pipelineId))
     .where(sql`${schema.deals.deletedAt} is not null and (${schema.deals.customFields} ->> 'mergedIntoDealId') is null`)
     .orderBy(desc(schema.deals.deletedAt)).limit(limit);
+}
+
+
+/**
+ * Перенести угоду в іншу воронку (вручну або автоматично). Історія етапів зберігається.
+ * expectedStageId - захист від одночасних змін: якщо угоду вже перемістили, повертається конфлікт.
+ */
+export async function moveDealToPipeline(ex: Executor, actor: Actor, dealId: string, toStageId: string, opts: { reason?: string; expectedStageId?: string; at?: Date } = {}) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || d.deletedAt) throw notFound("Угоду");
+  if (opts.expectedStageId && opts.expectedStageId !== d.stageId) {
+    throw new ConflictError("Угоду вже перемістив інший користувач", { currentStageId: d.stageId });
+  }
+  const to = await stageById(ex, toStageId);
+  if (to.pipelineId === d.pipelineId) return moveDeal(ex, actor, dealId, toStageId, { reason: opts.reason, at: opts.at, lostReason: to.kind === "lost" ? "Скасовано" : null });
+  const status = to.kind === "won" ? "won" : to.kind === "lost" ? "lost" : "open";
+  if (status === "open") {
+    const other = await findOpenDealById(ex, d.clientId, to.pipelineId);
+    if (other && other.id !== d.id) throw new AppError("open_deal_exists", "У клієнта вже є відкрита угода в цій воронці");
+  }
+  const at = opts.at ?? new Date();
+  const [u] = await ex.update(schema.deals).set({
+    pipelineId: to.pipelineId, stageId: toStageId, status, stageChangedAt: at, updatedAt: at, closedAt: status === "open" ? null : at,
+  }).where(eq(schema.deals.id, dealId)).returning();
+  await ex.insert(schema.dealStageHistory).values({ dealId, fromStageId: d.stageId, toStageId, byUserId: actor.userId, reason: opts.reason ?? "pipeline", at });
+  await audit(ex, actor, "deal.pipeline", "deal", dealId, { fromStage: d.stageId, toStage: toStageId, fromPipeline: d.pipelineId, toPipeline: to.pipelineId });
+  return u!;
+}
+
+/**
+ * Аванс отримано (записи 33, 35): людина стає клієнтом, угода сама переходить у воронку «Продукт» на «Бронь / оплата».
+ * Повторна відмітка лише оновлює суму й дату.
+ */
+export async function markAdvance(ex: Executor, actor: Actor, dealId: string, input: { amountEur: string | null; paidAt?: Date }) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || d.deletedAt) throw notFound("Угоду");
+  const at = input.paidAt ?? new Date();
+  await recordFieldChanges(ex, actor, "deal", dealId, { advanceAmountEur: d.advanceAmountEur, advancePaidAt: d.advancePaidAt?.toISOString() ?? null },
+    { advanceAmountEur: input.amountEur, advancePaidAt: at.toISOString() });
+  await ex.update(schema.deals).set({ advancePaidAt: at, advanceAmountEur: input.amountEur, updatedAt: new Date() }).where(eq(schema.deals.id, dealId));
+  await ex.update(schema.clients).set({ customerSince: sql`coalesce(${schema.clients.customerSince}, ${at.toISOString()}::timestamptz)`, updatedAt: new Date() })
+    .where(eq(schema.clients.id, d.clientId));
+  const productPid = await pipelineId(ex, PIPELINES.product);
+  if (d.pipelineId !== productPid && d.status === "open") {
+    await moveDealToPipeline(ex, actor, dealId, await stageId(ex, PIPELINES.product, PRODUCT_STAGE.booking), { reason: "advance_paid", at });
+  }
+  await audit(ex, actor, "deal.advance", "deal", dealId, { amountEur: input.amountEur });
+  return ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
 }

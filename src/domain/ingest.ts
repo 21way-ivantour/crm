@@ -11,7 +11,7 @@ import type {
 import { addContact, createClient, findClientsByContact, mergeClients, suggestDuplicate } from "./clients";
 import { SYSTEM } from "./audit";
 import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManagerReply, tagDeal } from "./deals";
-import { PIPELINES, STAGE } from "./refs";
+import { STAGE } from "./refs";
 import {
   classifyAd, isAdReferral, matchDirection, loadDirections, recordTouchpoint, tagForInquiry, type InquiryType, type Referral,
 } from "./touchpoints";
@@ -101,17 +101,21 @@ export async function resolveIdentity(ex: Executor, account: typeof schema.chann
   if (!identity) {
     const [ins] = await ex.insert(schema.channelIdentities).values({
       clientId, channelAccountId: account.id, externalUserId: contact.externalUserId, isProvisional: provisional,
-      username, displayName: contact.displayName ?? null, phone,
+      username, displayName: contact.displayName ?? null, phone, avatarUrl: contact.avatarUrl ?? null,
+      profileFetchedAt: contact.avatarUrl || contact.displayName ? at : null,
     }).onConflictDoNothing().returning();
     identity = ins ?? (await ex.query.channelIdentities.findFirst({
       where: and(eq(schema.channelIdentities.channelAccountId, account.id), eq(schema.channelIdentities.externalUserId, contact.externalUserId)),
     }))!;
     clientId = identity.clientId;
-  } else if ((username && identity.username !== username) || (contact.displayName && identity.displayName !== contact.displayName) || (phone && !identity.phone)) {
+  } else if ((username && identity.username !== username) || (contact.displayName && identity.displayName !== contact.displayName) || (phone && !identity.phone)
+    || (contact.avatarUrl && identity.avatarUrl !== contact.avatarUrl)) {
     await ex.update(schema.channelIdentities).set({
       username: username ?? identity.username, displayName: contact.displayName ?? identity.displayName, phone: phone ?? identity.phone,
+      avatarUrl: contact.avatarUrl ?? identity.avatarUrl, ...(contact.avatarUrl ? { profileFetchedAt: at } : {}),
     }).where(eq(schema.channelIdentities.id, identity.id));
   }
+  await refreshClientProfile(ex, clientId, { displayName: contact.displayName ?? null, username, avatarUrl: contact.avatarUrl ?? null });
 
   // Контакти з профілю: якщо вже належать іншому клієнту - автоматична склейка (старша картка головна)
   if (!createdClient) {
@@ -126,6 +130,37 @@ export async function resolveIdentity(ex: Executor, account: typeof schema.chann
     }
   }
   return { identity, clientId, createdClient, matchedBy };
+}
+
+/** Імʼя-заглушка, яке можна замінити справжнім імʼям з профілю */
+export function isPlaceholderName(name: string | null | undefined) {
+  if (!name) return true;
+  const n = name.trim();
+  return n === "" || n === "Новий клієнт" || n.startsWith("@") || /^\+?\d[\d\s-]{5,}$/.test(n);
+}
+
+/**
+ * Дані профілю з месенджера → картка клієнта: справжнє імʼя замінює заглушку («Новий клієнт», «@нік»),
+ * аватарка оновлюється. Імʼя, яке менеджер ввів вручну, не перезаписується.
+ */
+export async function refreshClientProfile(ex: Executor, clientId: string, p: { displayName: string | null; username: string | null; avatarUrl: string | null }) {
+  const c = await ex.query.clients.findFirst({ where: eq(schema.clients.id, clientId), columns: { displayName: true, avatarUrl: true } });
+  if (!c) return;
+  const set: Record<string, unknown> = {};
+  let newName: string | null = null;
+  if (isPlaceholderName(c.displayName)) {
+    if (p.displayName && !isPlaceholderName(p.displayName)) newName = p.displayName.trim();
+    else if (p.username && c.displayName !== `@${p.username}` && (c.displayName === "Новий клієнт" || !c.displayName)) newName = `@${p.username}`;
+  }
+  if (newName && newName !== c.displayName) set.displayName = newName;
+  if (p.avatarUrl && p.avatarUrl !== c.avatarUrl) set.avatarUrl = p.avatarUrl;
+  if (!Object.keys(set).length) return;
+  await ex.update(schema.clients).set({ ...set, updatedAt: new Date() }).where(eq(schema.clients.id, clientId));
+  if (newName && c.displayName) {
+    // Назви угод виду «@нік · Ісландія» → «Імʼя · Ісландія»
+    await ex.execute(sql`update deals set title = ${newName} || substr(title, ${c.displayName.length + 1})
+      where client_id = ${clientId} and left(title, ${c.displayName.length}) = ${c.displayName}`);
+  }
 }
 
 async function autoMerge(ex: Executor, a: string, b: string, reason: string): Promise<string> {
@@ -185,11 +220,13 @@ async function adTouchpoint(ex: Executor, clientId: string, accountId: string, r
 }
 
 /** Вхідне від клієнта: знайти/підняти угоду або створити нову з правильним джерелом */
-async function dealForInbound(ex: Executor, clientId: string, accountId: string, at: Date, referral: Referral | null | undefined, textForDirection: string | null): Promise<string | null> {
+async function dealForInbound(ex: Executor, clientId: string, accountId: string, at: Date, referral: Referral | null | undefined, textForDirection: string | null, hint?: "comment" | null): Promise<string | null> {
   // «Поза воронкою»: переписка зберігається, але угоди не створюються і не піднімаються
   if (await isExcluded(ex, clientId)) return null;
-  const open = await findOpenDeal(ex, clientId, PIPELINES.main);
+  // Відкрита угода в будь-якій воронці (продаж, продукт, повторні) - піднімаємо її, нову не створюємо
+  const open = await findOpenDeal(ex, clientId);
   if (open) {
+    if (hint === "comment") await tagDeal(ex, open.id, "comment");
     if (referral && isAdReferral(referral)) {
       const tp = await adTouchpoint(ex, clientId, accountId, referral, at, open.id);
       await ex.update(schema.deals).set({ lastTouchpointId: tp.id }).where(eq(schema.deals.id, open.id));
@@ -201,7 +238,7 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
   // Немає відкритої угоди - нова
   let tp = referral && isAdReferral(referral) ? await adTouchpoint(ex, clientId, accountId, referral, at, null) : await pendingAdTouchpoint(ex, clientId, at);
   const repeat = await hasEarlierDeals(ex, clientId);
-  let inquiryType: InquiryType = tp?.inquiryType ?? (repeat ? "repeat" : "organic");
+  let inquiryType: InquiryType = tp?.inquiryType ?? (hint === "comment" ? "comment" : repeat ? "repeat" : "organic");
   if (!tp) {
     tp = await recordTouchpoint(ex, { clientId, occurredAt: at, channelAccountId: accountId, inquiryType, referral: referral ?? null });
   }
@@ -212,7 +249,26 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
   });
   await ex.update(schema.touchpoints).set({ dealId: deal.id }).where(eq(schema.touchpoints.id, tp.id));
   if (repeat && inquiryType !== "repeat") await tagDeal(ex, deal.id, "repeat");
+  if (hint === "comment") await tagDeal(ex, deal.id, "comment");
   await ex.update(schema.deals).set({ unreadCount: 1 }).where(eq(schema.deals.id, deal.id));
+  return deal.id;
+}
+
+/**
+ * Менеджер написав першим (запис 26): переписка без угоди не лишається - створюється угода «В роботі»,
+ * відповідальний - той, хто написав. Автоматика (боти, розсилки) угод не створює.
+ */
+export async function dealForOutbound(ex: Executor, clientId: string, accountId: string, at: Date, userId: string | null): Promise<string | null> {
+  if (await isExcluded(ex, clientId)) return null;
+  const open = await findOpenDeal(ex, clientId);
+  if (open) { await onManagerReply(ex, open.id, at, userId); return open.id; }
+  const repeat = await hasEarlierDeals(ex, clientId);
+  const tp = await recordTouchpoint(ex, { clientId, occurredAt: at, channelAccountId: accountId, inquiryType: "outbound", referral: null });
+  const { deal } = await createDeal(ex, SYSTEM, {
+    clientId, inquiryType: "outbound", isRepeat: repeat, at, touchpointId: tp.id, stageCode: STAGE.inWork, responsibleUserId: userId,
+  });
+  await ex.update(schema.touchpoints).set({ dealId: deal.id }).where(eq(schema.touchpoints.id, tp.id));
+  await ex.update(schema.deals).set({ firstResponseAt: at }).where(eq(schema.deals.id, deal.id));
   return deal.id;
 }
 
@@ -245,9 +301,14 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   const inserted = await ex.insert(schema.messages).values({
     conversationId: conv.id, clientId, externalId: m.externalId, direction: m.direction, senderType, senderUserId,
     senderExternalId: m.senderExternalId ?? null, senderName: m.senderName ?? null, text: m.text, sentAt: m.sentAt,
-    source: ev.provider, replyToExternalId: m.replyToExternalId ?? null,
+    source: ev.provider, replyToExternalId: m.replyToExternalId ?? null, meta: m.meta ?? null,
   }).onConflictDoNothing().returning();
   const msg = inserted[0];
+  // Старі повідомлення розмови, що прийшли без клієнта (до виправлення розбору Zernio), привʼязуємо до нього
+  if (conv.clientId && ev.conversationKind === "direct") {
+    await ex.update(schema.messages).set({ clientId: conv.clientId })
+      .where(and(eq(schema.messages.conversationId, conv.id), isNull(schema.messages.clientId)));
+  }
   if (!msg) return { status: "duplicate", clientId };
 
   if (m.attachments.length) {
@@ -271,10 +332,9 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
       .where(eq(schema.clients.id, clientId));
     if (inbound) {
       await contactsFromText(ex, clientId, m.text);
-      dealId = await dealForInbound(ex, clientId, account.id, m.sentAt, ev.referral, m.text);
+      dealId = await dealForInbound(ex, clientId, account.id, m.sentAt, ev.referral, m.text, ev.inquiryHint);
     } else if (senderType === "user" || senderType === "native_app") {
-      const open = await findOpenDeal(ex, clientId, PIPELINES.main);
-      if (open) { await onManagerReply(ex, open.id, m.sentAt, senderUserId ?? conv.assignedUserId ?? null); dealId = open.id; }
+      dealId = await dealForOutbound(ex, clientId, account.id, m.sentAt, senderUserId ?? conv.assignedUserId ?? null);
     }
   }
   return { status: "done", clientId, dealId, messageId: msg.id };
@@ -307,7 +367,7 @@ export async function handleDelete(ex: Executor, ev: DeleteEvent): Promise<Inges
 export async function handleReferral(ex: Executor, ev: ReferralEvent): Promise<IngestResult> {
   const account = await ensureAccount(ex, ev);
   const { clientId } = await resolveIdentity(ex, account, ev.contact, ev.at);
-  const open = await findOpenDeal(ex, clientId, PIPELINES.main);
+  const open = await findOpenDeal(ex, clientId);
   // Угода щойно створена без реклами (повідомлення прийшло раніше за перехід) - перекласифікуємо
   if (open && open.createdAt.getTime() > ev.at.getTime() - RECLASSIFY_WINDOW_MS && (open.inquiryType === "organic" || open.inquiryType === "repeat")) {
     const tp = await adTouchpoint(ex, clientId, account.id, ev.referral, ev.at, open.id);
@@ -346,7 +406,7 @@ export async function handleSubscription(ex: Executor, ev: SubscriptionEvent): P
     campaignName: ad?.campaignName ?? null, adsetName: ad?.adsetName ?? null,
   });
   if (await isExcluded(ex, clientId)) return { status: "done", clientId, dealId: null };
-  const open = await findOpenDeal(ex, clientId, PIPELINES.main);
+  const open = await findOpenDeal(ex, clientId);
   if (open) {
     await ex.update(schema.touchpoints).set({ dealId: open.id }).where(eq(schema.touchpoints.id, tp.id));
     await tagDeal(ex, open.id, "subscription");
@@ -385,7 +445,7 @@ export async function handleLead(ex: Executor, ev: LeadEvent): Promise<IngestRes
   if (await isExcluded(ex, clientId)) return { status: "done", clientId, dealId: null };
   const directions = await loadDirections(ex);
   const directionId = ev.directionHint ? matchDirection(ev.directionHint, directions) : null;
-  const open = await findOpenDeal(ex, clientId, PIPELINES.main);
+  const open = await findOpenDeal(ex, clientId);
   const isAd = ev.referral && isAdReferral(ev.referral);
   const cls = isAd ? await classifyAd(ex, ev.referral!) : null;
   const inquiryType: InquiryType = ev.platform === "lead_form" ? "lead_form" : "site";

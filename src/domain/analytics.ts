@@ -33,10 +33,10 @@ export async function sourcesReport(ex: Executor, from: Date, to: Date, groupBy:
   const rows = await ex.execute(sql`
     select ${g} as key,
       count(*)::int as deals,
-      count(*) filter (where deals.status = 'won')::int as won,
+      count(*) filter (where deals.advance_paid_at is not null or deals.status = 'won')::int as won,
       count(*) filter (where deals.status = 'lost')::int as lost,
       count(*) filter (where deals.is_repeat)::int as repeat,
-      coalesce(sum(deals.amount_eur) filter (where deals.status = 'won'), 0)::text as revenue_eur,
+      coalesce(sum(deals.amount_eur) filter (where deals.advance_paid_at is not null or deals.status = 'won'), 0)::text as revenue_eur,
       round(avg(extract(epoch from (deals.first_response_at - deals.created_at)) / 60) filter (where deals.first_response_at is not null))::int as avg_first_response_min
     from deals
     join clients on clients.id = deals.client_id
@@ -61,7 +61,7 @@ export async function subscriptionConversion(ex: Executor, from: Date, to: Date)
       order by tp.client_id, tp.occurred_at)
     select count(*)::int as subscribed,
       count(*) filter (where exists (select 1 from messages m where m.client_id = s.client_id and m.direction = 'in' and m.sender_type = 'client' and m.sent_at >= s.occurred_at))::int as wrote,
-      count(*) filter (where exists (select 1 from deals d where d.client_id = s.client_id and d.status = 'won' and d.deleted_at is null and d.created_at >= s.occurred_at - interval '1 day'))::int as bought
+      count(*) filter (where exists (select 1 from deals d where d.client_id = s.client_id and (d.status = 'won' or d.advance_paid_at is not null) and d.deleted_at is null and d.created_at >= s.occurred_at - interval '1 day'))::int as bought
     from subs s`);
   return (rows as unknown as { subscribed: number; wrote: number; bought: number }[])[0];
 }

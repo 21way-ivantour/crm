@@ -26,6 +26,17 @@ export const PIPELINE_DEFS: { code: string; name: string; stages: { code: string
     ],
   },
   {
+    code: "product", name: "Продукт", stages: [
+      { code: "booking", name: "Бронь / оплата", color: "#00625B" },
+      { code: "paid_full", name: "Повна оплата", color: "#14B8A6" },
+      { code: "in_group", name: "В групі", color: "#3B82F6" },
+      { code: "on_tour", name: "В турі", color: "#FF8336" },
+      { code: "review", name: "Відгук", color: "#8B5CF6" },
+      { code: "won", name: "Завершено", kind: "won", color: "#22C55E" },
+      { code: "lost", name: "Скасовано", kind: "lost", color: "#EF4444" },
+    ],
+  },
+  {
     code: "retention", name: "Повторні продажі", stages: [
       { code: "after_trip", name: "Після туру" },
       { code: "offer_sent", name: "Надіслано пропозицію" },
@@ -61,6 +72,8 @@ export const TAG_DEFS = [
   { code: "subscription", name: "Підписка", group: "Джерело", color: "#9CA3AF" },
   { code: "organic", name: "Органіка", group: "Джерело", color: "#34D399" },
   { code: "site", name: "Сайт", group: "Джерело", color: "#FBBF24" },
+  { code: "comment", name: "Коментар", group: "Джерело", color: "#FF8336" },
+  { code: "outbound", name: "Менеджер написав першим", group: "Джерело", color: "#94A3B8" },
   { code: "repeat", name: "Повторне звернення", group: "Клієнт", color: "#F472B6" },
   { code: "family", name: "Сімʼя", group: "Клієнт", color: "#FB7185" },
   { code: "vip", name: "VIP", group: "Клієнт", color: "#F59E0B" },
@@ -72,6 +85,7 @@ export async function seedReference(ex: Executor) {
   }
   for (const [i, p] of PIPELINE_DEFS.entries()) {
     await ex.insert(schema.pipelines).values({ code: p.code, name: p.name, sort: i }).onConflictDoNothing();
+    await ex.update(schema.pipelines).set({ sort: i }).where(eq(schema.pipelines.code, p.code));
     const pid = (await ex.query.pipelines.findFirst({ where: eq(schema.pipelines.code, p.code) }))!.id;
     for (const [j, s] of p.stages.entries()) {
       await ex.insert(schema.stages).values({ pipelineId: pid, code: s.code, name: s.name, sort: j * 10, kind: s.kind ?? "open", color: s.color ?? null }).onConflictDoNothing();

@@ -11,6 +11,8 @@ export type ContactInfo = {
   /** Телефон із профілю (WhatsApp-номер, форма) - надійний для склейки */
   phone?: string | null;
   email?: string | null;
+  /** Аватарка з профілю (посилання посередника; посилання Instagram з часом застарівають) */
+  avatarUrl?: string | null;
 };
 
 export type AttachmentIn = { kind: "image" | "video" | "audio" | "file" | "sticker" | "other"; url?: string | null; mime?: string | null; fileName?: string | null; sizeBytes?: number | null };
@@ -35,8 +37,12 @@ export type MessageEvent = AccountRef & {
     replyToExternalId?: string | null;
     senderExternalId?: string | null;
     senderName?: string | null;
+    /** Додаткові дані: для коментарів - пост, оголошення, ID коментаря */
+    meta?: Record<string, unknown> | null;
   };
   referral?: Referral | null;
+  /** Джерело нової угоди, якщо це не звичайне повідомлення (коментар під постом) */
+  inquiryHint?: "comment" | null;
 };
 
 export type EditEvent = AccountRef & { kind: "message_edited"; conversationExternalId: string; externalId: string; text: string | null; at: Date };
