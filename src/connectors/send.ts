@@ -4,6 +4,9 @@
  */
 import type { Provider } from "./types";
 import { getSecret } from "../lib/settings";
+import { zernioReferral } from "./zernio";
+import { unipileSendV2 } from "./unipileApi";
+import type { Referral } from "../domain/touchpoints";
 
 export type SendInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; text: string | null; idempotencyKey?: string };
 export type SendResult = { externalId: string };
@@ -62,41 +65,71 @@ async function zernioReplyComment(i: CommentReplyInput): Promise<SendResult> {
   return { externalId: String(id ?? `reply:${i.commentId}:${Date.now()}`) };
 }
 
-/** Картка розмови Zernio: імʼя, @нік і аватарка співрозмовника (GET /v2/conversations/{id}) */
+/** Картка розмови Zernio: імʼя, @нік, аватарка і рекламне джерело (adAttribution, metadata meta_ad_*) */
 export type ZernioParticipant = { id: string | null; name: string | null; username: string | null; picture: string | null; platform: string | null };
-export async function zernioConversationProfile(conversationId: string, accountId: string): Promise<ZernioParticipant | null> {
+export type ZernioCard = ZernioParticipant & { referral: Referral | null; raw: unknown };
+export async function zernioConversationCard(conversationId: string, accountId: string): Promise<ZernioCard | null> {
   const key = await getSecret("ZERNIO_API_KEY");
   if (!key) return null;
-  const pickP = (b: any): ZernioParticipant => {
+  const pickP = (b: any): ZernioCard => {
     const d = b?.data ?? b ?? {};
     const p0 = Array.isArray(d.participants) ? d.participants[0] : null;
     return {
       id: d.participantId ?? p0?.id ?? null, name: d.participantName ?? p0?.name ?? null, username: d.participantUsername ?? p0?.username ?? null,
-      picture: d.participantPicture ?? null, platform: d.platform ?? null,
+      picture: d.participantPicture ?? null, platform: d.platform ?? null, referral: zernioReferral(d), raw: d,
     };
   };
-  const r2 = await fetch(`${ZERNIO_V2}/conversations/${encodeURIComponent(conversationId)}`, { headers: { Authorization: `Bearer ${key}` } }).catch(() => null);
-  if (r2?.ok) return pickP(await r2.json().catch(() => null));
-  // Запасний шлях: v1 (без аватарки)
-  const r1 = await fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(conversationId)}?accountId=${encodeURIComponent(accountId)}`, { headers: { Authorization: `Bearer ${key}` } }).catch(() => null);
-  if (r1?.ok) return pickP(await r1.json().catch(() => null));
-  throw new Error(`Zernio: картку розмови не отримано (${r2?.status ?? "мережа"}/${r1?.status ?? "мережа"})`);
+  const h = { headers: { Authorization: `Bearer ${key}` } };
+  const r2 = await fetch(`${ZERNIO_V2}/conversations/${encodeURIComponent(conversationId)}`, h).catch(() => null);
+  const c2 = r2?.ok ? pickP(await r2.json().catch(() => null)) : null;
+  // v1 - документована картка з adAttribution і metadata; v2 дає аватарку
+  if (c2 && c2.referral && c2.picture) return c2;
+  const r1 = await fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(conversationId)}?accountId=${encodeURIComponent(accountId)}`, h).catch(() => null);
+  const c1 = r1?.ok ? pickP(await r1.json().catch(() => null)) : null;
+  if (!c1 && !c2) throw new Error(`Zernio: картку розмови не отримано (${r2?.status ?? "мережа"}/${r1?.status ?? "мережа"})`);
+  return {
+    id: c2?.id ?? c1?.id ?? null, name: c2?.name ?? c1?.name ?? null, username: c2?.username ?? c1?.username ?? null,
+    picture: c2?.picture ?? c1?.picture ?? null, platform: c2?.platform ?? c1?.platform ?? null,
+    referral: c1?.referral ?? c2?.referral ?? null, raw: c1?.raw ?? c2?.raw,
+  };
+}
+/** Сумісність: стара назва */
+export const zernioConversationProfile = zernioConversationCard;
+
+/** Повідомлення розмови Zernio (до 500 останніх на розмову для Instagram), від нових до старих */
+export async function zernioListMessages(conversationId: string, accountId: string, cursor: string | null) {
+  const key = await zernioKey();
+  const q = new URLSearchParams({ accountId, limit: "100", sortOrder: "desc" });
+  if (cursor) q.set("cursor", cursor);
+  const res = await fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(conversationId)}/messages?${q}`, { headers: { Authorization: `Bearer ${key}` } });
+  const b: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(b).slice(0, 300)}`);
+  return { items: (b?.messages ?? b?.data ?? []) as any[], next: (b?.pagination?.nextCursor ?? null) as string | null };
+}
+
+/** Список розмов акаунта Zernio */
+export async function zernioListConversations(accountId: string, cursor: string | null) {
+  const key = await zernioKey();
+  const q = new URLSearchParams({ accountId, limit: "100" });
+  if (cursor) q.set("cursor", cursor);
+  const res = await fetch(`${ZERNIO_V1}/inbox/conversations?${q}`, { headers: { Authorization: `Bearer ${key}` } });
+  const b: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(b).slice(0, 300)}`);
+  return { items: (b?.data ?? []) as any[], next: (b?.pagination?.nextCursor ?? null) as string | null };
+}
+
+/** Свіже посилання на вкладення Zernio (Instagram/Facebook підписують посилання і обмежують їх у часі) */
+export async function zernioAttachmentUrl(conversationId: string, messageId: string, index: number, accountId: string): Promise<string | null> {
+  const key = await zernioKey();
+  const res = await fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/attachments/${index}?accountId=${encodeURIComponent(accountId)}&format=json`,
+    { headers: { Authorization: `Bearer ${key}` } });
+  if (!res.ok) return null;
+  const b: any = await res.json().catch(() => null);
+  return b?.url ?? b?.data?.url ?? null;
 }
 
 async function unipileSend(i: SendInput): Promise<SendResult> {
-  const dsn = await getSecret("UNIPILE_DSN");
-  const key = await getSecret("UNIPILE_API_KEY");
-  if (!dsn || !key) throw new Error("Не задано DSN або токен Unipile (сторінка «Інтеграції»)");
-  const form = new FormData();
-  form.set("text", i.text ?? "");
-  const res = await fetch(`https://${dsn.replace(/^https?:\/\//, "")}/api/v1/chats/${encodeURIComponent(i.conversationExternalId)}/messages`, {
-    method: "POST", headers: { "X-API-KEY": key, accept: "application/json" }, body: form,
-  });
-  const body: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Unipile ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
-  const id = body?.message_id ?? body?.provider_id ?? body?.id;
-  if (!id) throw new Error("Unipile не повернув ID повідомлення");
-  return { externalId: String(id) };
+  return { externalId: await unipileSendV2(i.accountExternalId, i.conversationExternalId, i.text) };
 }
 
 export const realSender: Sender = {

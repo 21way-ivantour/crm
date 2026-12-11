@@ -43,6 +43,10 @@ export type MessageEvent = AccountRef & {
   referral?: Referral | null;
   /** Джерело нової угоди, якщо це не звичайне повідомлення (коментар під постом) */
   inquiryHint?: "comment" | null;
+  /** Тип чату і співрозмовника треба уточнити в посередника (Unipile v2 не передає їх у події) */
+  chatLookup?: boolean;
+  /** Повідомлення з минулої переписки (догрузка історії): без лічильників непрочитаних і без нових угод */
+  history?: boolean;
 };
 
 export type EditEvent = AccountRef & { kind: "message_edited"; conversationExternalId: string; externalId: string; text: string | null; at: Date };
@@ -56,8 +60,13 @@ export type LeadEvent = AccountRef & {
   kind: "lead"; externalId: string; contact: ContactInfo & { name?: string | null }; at: Date;
   formName?: string | null; fields: Record<string, string>; referral?: Referral | null; directionHint?: string | null;
 };
+/** Реакція на повідомлення (емодзі): від клієнта або від нас. targetExternalId - ID повідомлення, на яке реагують */
+export type ReactionEvent = AccountRef & {
+  kind: "reaction"; conversationExternalId: string; targetExternalId: string | null; emoji: string | null; removed: boolean;
+  fromClient: boolean; contact: ContactInfo | null; externalId: string; at: Date; chatLookup?: boolean;
+};
 export type IgnoredEvent = { kind: "ignored"; reason: string };
 
-export type NormalizedEvent = MessageEvent | EditEvent | DeleteEvent | ReferralEvent | SubscriptionEvent | LeadEvent | IgnoredEvent;
+export type NormalizedEvent = MessageEvent | EditEvent | DeleteEvent | ReactionEvent | ReferralEvent | SubscriptionEvent | LeadEvent | IgnoredEvent;
 
 export type ParsedWebhook = { externalEventId: string; eventType: string; events: NormalizedEvent[] };

@@ -22,23 +22,97 @@ function platformOf(v: unknown): Platform {
   return "instagram";
 }
 
+/** Значення ключа з префіксом у metadata розмови: meta_ad_id, meta_ad_title, ctwa_source_id ... */
+function metaKey(meta: unknown, ...keys: string[]): string | null {
+  if (!meta || typeof meta !== "object") return null;
+  for (const k of keys) {
+    const v = (meta as Record<string, unknown>)[k];
+    if (v !== undefined && v !== null && v !== "") return String(v);
+  }
+  return null;
+}
+
+/**
+ * Рекламне джерело з будь-якого місця, де його віддає Zernio (запис 39, docs.zernio.com):
+ * - message.received: metadata.referral {ref, source, type, ad_id, ads_context_data{ad_title, photo_url, video_url, post_id}}
+ *   і metadata.ad - обʼєкт атрибуції {adId, name, campaignId, campaignName, adSetId, adSetName, platformPostId};
+ * - картка розмови і conversation.started: adAttribution (той самий обʼєкт) і metadata з ключами meta_ad_* (Instagram/Facebook)
+ *   або ctwa_* (WhatsApp).
+ * UTM-міток у переписці з реклами немає - Meta передає лише оголошення.
+ */
 export function zernioReferral(src: unknown): Referral | null {
-  const r = pick(src, "referral", "metadata.referral", "message.referral", "data.referral");
-  const ctwa = str(pick(src, "ctwa_clid", "ctwaClid", "metadata.ctwa_clid", "referral.ctwa_clid", "metadata.referral.ctwa_clid"));
-  if (!r && !ctwa) return null;
+  const r = pick(src, "referral", "metadata.referral", "message.referral", "message.metadata.referral", "data.referral");
+  const att = pick(src, "metadata.ad", "message.metadata.ad", "adAttribution", "conversation.adAttribution", "data.adAttribution", "ad");
+  const cm = pick(src, "conversation.metadata", "metadata");
+  const ctwa = str(pick(src, "ctwa_clid", "ctwaClid", "metadata.ctwa_clid", "referral.ctwa_clid", "metadata.referral.ctwa_clid", "conversation.metadata.ctwa_clid"));
+  const metaAdId = metaKey(cm, "meta_ad_id", "meta_ad_ad_id", "ctwa_source_id");
+  const metaTitle = metaKey(cm, "meta_ad_title", "meta_ad_headline", "meta_ad_name", "ctwa_headline");
+  const metaSource = metaKey(cm, "meta_ad_source", "meta_ad_source_type", "ctwa_source_type");
+  const attObj = att && typeof att === "object" && (pick(att, "adId", "name", "campaignId", "campaignName", "platformPostId") !== undefined) ? att : null;
+  if (!r && !ctwa && !attObj && !metaAdId && !metaTitle && !metaSource) return null;
+  const ctx = pick(r, "ads_context_data") ?? {};
+  const adId = str(pick(r, "ad_id", "adId", "source_id", "sourceId")) ?? str(pick(attObj, "adId")) ?? metaAdId;
+  const adTitle = str(pick(ctx, "ad_title")) ?? str(pick(r, "headline", "adTitle", "ad_title")) ?? str(pick(attObj, "name")) ?? metaTitle;
+  const hasAd = Boolean(adId || attObj || ctwa || (metaSource && /ad/i.test(metaSource)) || metaAdId);
   return {
-    adId: str(pick(r, "ad_id", "adId", "source_id", "sourceId")),
-    adTitle: str(pick(r, "ads_context_data.ad_title", "headline", "adTitle", "ad_title")),
-    source: str(pick(r, "source", "source_type", "sourceType", "type")) ?? (ctwa ? "ADS" : null),
-    ref: str(pick(r, "ref")),
+    adId,
+    adTitle,
+    source: str(pick(r, "source", "source_type", "sourceType")) ?? metaSource ?? (hasAd ? "ADS" : str(pick(r, "type"))),
+    ref: str(pick(r, "ref")) ?? metaKey(cm, "meta_ad_ref", "ref"),
     ctwaClid: ctwa,
-    campaignId: str(pick(r, "campaign_id", "campaignId")),
-    campaignName: str(pick(r, "campaign_name", "campaignName")),
-    adsetId: str(pick(r, "adset_id", "adsetId")),
-    adsetName: str(pick(r, "adset_name", "adsetName")),
-    adName: str(pick(r, "ad_name", "adName")),
-    raw: r ?? { ctwa_clid: ctwa },
+    campaignId: str(pick(r, "campaign_id", "campaignId")) ?? str(pick(attObj, "campaignId")),
+    campaignName: str(pick(r, "campaign_name", "campaignName")) ?? str(pick(attObj, "campaignName")),
+    adsetId: str(pick(r, "adset_id", "adsetId")) ?? str(pick(attObj, "adSetId", "adsetId")),
+    adsetName: str(pick(r, "adset_name", "adsetName")) ?? str(pick(attObj, "adSetName", "adsetName")),
+    adName: str(pick(r, "ad_name", "adName")) ?? str(pick(attObj, "name")),
+    raw: {
+      ...(r ? { referral: r } : {}), ...(attObj ? { attribution: attObj } : {}), ...(ctwa ? { ctwa_clid: ctwa } : {}),
+      // Превʼю оголошення - лише посилання, файл не зберігаємо (запис 37)
+      preview: {
+        photoUrl: str(pick(ctx, "photo_url")) ?? metaKey(cm, "meta_ad_photo_url", "meta_ad_image_url", "ctwa_image_url"),
+        videoUrl: str(pick(ctx, "video_url")) ?? metaKey(cm, "meta_ad_video_url"),
+        postId: str(pick(ctx, "post_id")) ?? str(pick(attObj, "platformPostId")) ?? metaKey(cm, "meta_ad_post_id"),
+        sourceUrl: metaKey(cm, "ctwa_source_url", "meta_ad_source_url"),
+        body: metaKey(cm, "ctwa_body", "meta_ad_body"),
+      },
+    },
   };
+}
+
+/** Історії, пости й рілс у повідомленні (originalType вкладення або storyReply/isStoryMention з історії) */
+export function zernioShareMeta(msg: unknown): Record<string, unknown> | null {
+  const atts = (pick(msg, "attachments") ?? []) as any[];
+  const types = atts.map((a) => String(pick(a, "originalType") ?? "").toLowerCase());
+  const storyReply = pick(msg, "storyReply", "reply_to.story", "replyTo.story");
+  if (types.includes("story_mention") || pick(msg, "isStoryMention") === true) return { story: "mention" };
+  if (storyReply || types.includes("ig_story") || types.includes("story")) return { story: "reply", ...(typeof storyReply === "object" && storyReply ? { storyId: str(pick(storyReply, "id")) } : {}) };
+  if (types.includes("ig_reel") || types.includes("reel")) return { share: "reel" };
+  if (types.includes("ig_post") || types.includes("post")) return { share: "post" };
+  return null;
+}
+
+/**
+ * Вкладення Zernio не завантажуємо (запис 37): зберігаємо адресу «zernio://…» з ID розмови, повідомлення й номера вкладення,
+ * а показ іде через /api/media - CRM щоразу просить у Zernio свіже посилання.
+ */
+export function zernioAttachmentRef(conv: string, platformMessageId: string | null, index: number, accountId: string, snapshot: string | null) {
+  const q = new URLSearchParams({ c: conv, a: accountId, i: String(index) });
+  if (platformMessageId) q.set("m", platformMessageId);
+  if (snapshot) q.set("u", snapshot);
+  return `zernio://att?${q.toString()}`;
+}
+
+export function zernioAttachments(msg: unknown, conv: string, accountId: string) {
+  const atts = (pick(msg, "attachments") ?? []) as any[];
+  const pmid = str(pick(msg, "platformMessageId", "id"));
+  return atts.map((a, i) => {
+    const ot = String(pick(a, "originalType") ?? "").toLowerCase();
+    const kind = ot.includes("story") || ot.includes("reel") || ot.includes("post") ? (String(pick(a, "type")) === "video" ? "video" as const : "image" as const) : attachmentKind(pick(a, "type", "mimeType"));
+    return {
+      kind, url: zernioAttachmentRef(conv, pmid, i, accountId, str(pick(a, "url", "payload.url", "previewUrl"))),
+      mime: str(pick(a, "mimeType", "mime")), fileName: str(pick(a, "name", "fileName", "filename")),
+    };
+  });
 }
 
 export function parseZernio(body: any): ParsedWebhook {
@@ -99,10 +173,11 @@ export function parseZernio(body: any): ParsedWebhook {
       contact: contact && contact.externalUserId ? contact : null,
       message: {
         externalId: messageId, direction: out ? "out" : "in", senderType, text: str(pick(msg, "text", "content", "body")), sentAt: at,
-        attachments: atts.map((a) => ({ kind: attachmentKind(pick(a, "type", "mimeType")), url: str(pick(a, "url", "payload.url")), mime: str(pick(a, "mimeType", "mime")), fileName: str(pick(a, "name", "fileName")) })),
-        replyToExternalId: str(pick(msg, "replyTo", "reply_to.mid", "replyToId")),
+        attachments: zernioAttachments({ ...(msg as object), attachments: atts }, conversationExternalId, accountExternalId),
+        replyToExternalId: str(pick(msg, "replyTo", "reply_to.mid", "replyToId", "metadata.quotedMessageId")),
+        meta: { ...(zernioShareMeta(msg) ?? {}), ...(str(pick(msg, "platformMessageId")) ? { platformMessageId: str(pick(msg, "platformMessageId")) } : {}) },
       },
-      referral: zernioReferral(msg) ?? zernioReferral(d),
+      referral: out ? null : zernioReferral(d) ?? zernioReferral(msg),
     });
   } else if (eventType === "message.edited") {
     if (messageId) events.push({ ...base, kind: "message_edited", conversationExternalId, externalId: messageId, text: str(pick(msg, "text")), at });
@@ -112,12 +187,36 @@ export function parseZernio(body: any): ParsedWebhook {
     const referral = zernioReferral(d);
     if (referral && contact?.externalUserId) events.push({ ...base, kind: "referral", conversationExternalId: conversationExternalId || null, contact, referral, at });
     else events.push({ kind: "ignored", reason: "no referral" });
+  } else if (eventType === "reaction.received") {
+    events.push(parseReaction(d, base, conversationExternalId, externalEventId, at, partId));
   } else if (eventType === "comment.received") {
     events.push(parseComment(d, base, at));
   } else {
     events.push({ kind: "ignored", reason: `event ${eventType}` });
   }
   return { externalEventId, eventType, events };
+}
+
+/**
+ * Реакція (reaction.received): reaction {emoji, action added|removed, ID повідомлення, sender, час}.
+ * Назви полів усередині reaction у документації не розписані - читаємо кілька варіантів [перевірити на живій події].
+ */
+function parseReaction(d: unknown, base: { provider: "zernio"; platform: Platform; accountExternalId: string; accountName: string | null }, conv: string, eventId: string, at: Date, participantId: string | null): NormalizedEvent {
+  const r = pick(d, "reaction") ?? {};
+  if (!conv) return { kind: "ignored", reason: "reaction without conversation" };
+  const sender = pick(r, "sender", "from", "user") ?? pick(d, "sender");
+  const senderId = str(pick(sender, "id")) ?? str(pick(r, "senderId", "userId"));
+  const isOwn = pick(sender, "isOwnAccount") === true || pick(r, "direction") === "outgoing" || pick(r, "isFromMe") === true;
+  const fromClient = !isOwn && (!senderId || !participantId || senderId === participantId);
+  return {
+    ...base, kind: "reaction", conversationExternalId: conv,
+    targetExternalId: str(pick(r, "platformMessageId", "messageId", "message.platformMessageId", "message.id", "mid", "targetMessageId")),
+    emoji: str(pick(r, "emoji", "reaction", "value")),
+    removed: String(pick(r, "action") ?? "").toLowerCase() === "removed",
+    fromClient,
+    contact: fromClient && senderId ? { externalUserId: senderId, username: str(pick(sender, "username")), displayName: str(pick(sender, "name")), avatarUrl: str(pick(sender, "picture")) } : null,
+    externalId: `reaction:${eventId}`, at: toDate(pick(r, "timestamp", "createdAt", "at"), at),
+  };
 }
 
 /**

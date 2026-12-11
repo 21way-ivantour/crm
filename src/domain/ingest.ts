@@ -6,8 +6,10 @@ import { and, desc, eq, gte, isNull, ne, sql } from "drizzle-orm";
 import { db, schema, type Executor } from "../db/client";
 import { extractContacts, normalizeEmail, normalizePhone, normalizeUsername } from "../lib/contacts";
 import type {
-  AccountRef, ContactInfo, DeleteEvent, EditEvent, LeadEvent, MessageEvent, NormalizedEvent, ReferralEvent, SubscriptionEvent,
+  AccountRef, ContactInfo, DeleteEvent, EditEvent, LeadEvent, MessageEvent, NormalizedEvent, ReactionEvent, ReferralEvent, SubscriptionEvent,
 } from "../connectors/types";
+import { cachedUnipileChat } from "../connectors/remote";
+import { telegramAvatarPath } from "../connectors/unipile";
 import { addContact, createClient, findClientsByContact, mergeClients, suggestDuplicate } from "./clients";
 import { SYSTEM } from "./audit";
 import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManagerReply, tagDeal } from "./deals";
@@ -210,13 +212,48 @@ async function pendingAdTouchpoint(ex: Executor, clientId: string, at: Date) {
   });
 }
 
-async function adTouchpoint(ex: Executor, clientId: string, accountId: string, referral: Referral, at: Date, dealId: string | null) {
+async function adTouchpoint(ex: Executor, clientId: string, accountId: string | null, referral: Referral, at: Date, dealId: string | null) {
   const cls = await classifyAd(ex, referral);
   return recordTouchpoint(ex, {
     clientId, dealId, occurredAt: at, channelAccountId: accountId, referral,
     inquiryType: cls.inquiryType, audience: cls.audience, geo: cls.geo, directionId: cls.directionId,
     campaignId: cls.campaignId, campaignName: cls.campaignName, adsetId: cls.adsetId, adsetName: cls.adsetName,
   });
+}
+
+const AD_TYPES = new Set(["ad_cold", "ad_retarget", "ad_lookalike", "ad_other"]);
+export const isAdInquiry = (t: string | null | undefined) => !!t && AD_TYPES.has(t);
+
+/**
+ * Угода отримала рекламне джерело пізніше, ніж була створена (перехід прийшов окремою подією, або реклама стала відома
+ * з картки розмови Zernio, або з догрузки історії). Якщо угода свіжа і не рекламна - перекласифікуємо (запис 39).
+ */
+export async function applyAdToDeal(ex: Executor, dealId: string, clientId: string, accountId: string | null, referral: Referral, at: Date, maxAgeMs = 3 * 86400_000) {
+  const deal = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!deal) return null;
+  const existing = await ex.query.touchpoints.findFirst({
+    where: and(eq(schema.touchpoints.dealId, dealId), sql`${schema.touchpoints.inquiryType} in ('ad_cold','ad_retarget','ad_lookalike','ad_other')`,
+      referral.adId ? eq(schema.touchpoints.adId, referral.adId) : sql`true`),
+  });
+  if (existing && isAdInquiry(deal.inquiryType)) return existing;
+  const tp = existing ?? await adTouchpoint(ex, clientId, accountId, referral, at, dealId);
+  const fresh = Math.abs(deal.createdAt.getTime() - at.getTime()) <= maxAgeMs;
+  if (!isAdInquiry(deal.inquiryType) && fresh && deal.inquiryType !== "subscription" && deal.inquiryType !== "site" && deal.inquiryType !== "lead_form") {
+    const was = deal.inquiryType;
+    await ex.update(schema.deals).set({
+      inquiryType: tp.inquiryType, firstTouchpointId: tp.id, lastTouchpointId: tp.id, directionId: deal.directionId ?? tp.directionId,
+    }).where(eq(schema.deals.id, dealId));
+    for (const code of ["organic", "outbound"]) {
+      if (was !== code) continue;
+      const t = await ex.query.tags.findFirst({ where: eq(schema.tags.code, code) });
+      if (t) await ex.delete(schema.dealTags).where(and(eq(schema.dealTags.dealId, dealId), eq(schema.dealTags.tagId, t.id)));
+    }
+    await ex.delete(schema.touchpoints).where(and(eq(schema.touchpoints.dealId, dealId), sql`${schema.touchpoints.inquiryType} in ('organic','outbound','repeat')`, ne(schema.touchpoints.id, tp.id)));
+  } else {
+    await ex.update(schema.deals).set({ lastTouchpointId: tp.id }).where(eq(schema.deals.id, dealId));
+  }
+  await tagDeal(ex, dealId, tagForInquiry(tp.inquiryType));
+  return tp;
 }
 
 /** Вхідне від клієнта: знайти/підняти угоду або створити нову з правильним джерелом */
@@ -227,11 +264,7 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
   const open = await findOpenDeal(ex, clientId);
   if (open) {
     if (hint === "comment") await tagDeal(ex, open.id, "comment");
-    if (referral && isAdReferral(referral)) {
-      const tp = await adTouchpoint(ex, clientId, accountId, referral, at, open.id);
-      await ex.update(schema.deals).set({ lastTouchpointId: tp.id }).where(eq(schema.deals.id, open.id));
-      await tagDeal(ex, open.id, tagForInquiry(tp.inquiryType));
-    }
+    if (referral && isAdReferral(referral)) await applyAdToDeal(ex, open.id, clientId, accountId, referral, at);
     await bumpDealOnInbound(ex, open.id, at);
     return open.id;
   }
@@ -272,8 +305,40 @@ export async function dealForOutbound(ex: Executor, clientId: string, accountId:
   return deal.id;
 }
 
+/**
+ * Unipile v2 не каже в події, чи це особистий діалог, чи група, і хто співрозмовник, коли пише менеджер.
+ * Для відомої розмови беремо з бази, для нової - питаємо Unipile (з кешем).
+ */
+async function resolveChat(ex: Executor, account: typeof schema.channelAccounts.$inferSelect, ev: MessageEvent | ReactionEvent): Promise<{ kind: "direct" | "group" | "channel"; title: string | null; contact: ContactInfo | null }> {
+  const conv = await ex.query.conversations.findFirst({
+    where: and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ev.conversationExternalId)),
+  });
+  if (conv) {
+    let contact = ev.contact;
+    if (conv.kind === "direct" && conv.identityId && (!contact || ("message" in ev && ev.message.direction === "out"))) {
+      const idn = await ex.query.channelIdentities.findFirst({ where: eq(schema.channelIdentities.id, conv.identityId) });
+      if (idn) contact = { externalUserId: idn.externalUserId };
+    }
+    return { kind: conv.kind, title: conv.title, contact };
+  }
+  const info = await cachedUnipileChat(account.externalId, ev.conversationExternalId);
+  if (info.kind !== "direct") return { kind: info.kind, title: info.title, contact: ev.contact };
+  const cp = info.counterpart;
+  const fromEvent = ev.contact && (!cp || ev.contact.externalUserId === cp.id) ? ev.contact : null;
+  const contact: ContactInfo | null = cp ? {
+    externalUserId: cp.id, username: cp.username ?? fromEvent?.username ?? null, displayName: cp.name ?? fromEvent?.displayName ?? null,
+    phone: cp.phone, avatarUrl: telegramAvatarPath(account.externalId, cp.id),
+  } : fromEvent;
+  return { kind: "direct", title: info.title, contact };
+}
+
 export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<IngestResult> {
   const account = await ensureAccount(ex, ev);
+  if (ev.chatLookup) {
+    const chat = await resolveChat(ex, account, ev);
+    if (chat.kind === "channel") return { status: "ignored" };
+    ev = { ...ev, conversationKind: chat.kind, groupTitle: chat.kind === "group" ? chat.title : null, contact: chat.contact, chatLookup: false };
+  }
   const m = ev.message;
   let identityId: string | null = null;
   let clientId: string | null = null;
@@ -298,6 +363,13 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
     const ob = await ex.query.outboundMessages.findFirst({ where: and(eq(schema.outboundMessages.conversationId, conv.id), eq(schema.outboundMessages.externalId, m.externalId)) });
     if (ob) { senderType = "user"; senderUserId = ob.userId; }
   }
+  // Догрузка історії: те саме повідомлення могло вже прийти вебхуком під іншим ID (Zernio: внутрішній ID проти ID Instagram)
+  if (ev.history) {
+    const dup = await ex.execute(sql`select 1 from messages where conversation_id = ${conv.id} and direction = ${m.direction}
+      and (external_id = ${m.externalId} or meta->>'platformMessageId' = ${m.externalId}
+        or (coalesce(text, '') = ${m.text ?? ""} and abs(extract(epoch from sent_at - ${m.sentAt.toISOString()}::timestamptz)) < 5)) limit 1`);
+    if (dup.length) return { status: "duplicate", clientId };
+  }
   const inserted = await ex.insert(schema.messages).values({
     conversationId: conv.id, clientId, externalId: m.externalId, direction: m.direction, senderType, senderUserId,
     senderExternalId: m.senderExternalId ?? null, senderName: m.senderName ?? null, text: m.text, sentAt: m.sentAt,
@@ -314,11 +386,26 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   if (m.attachments.length) {
     await ex.insert(schema.attachments).values(m.attachments.map((a) => ({
       messageId: msg.id, clientId, kind: a.kind, originalUrl: a.url ?? null, mime: a.mime ?? null, fileName: a.fileName ?? null,
-      sizeBytes: a.sizeBytes ?? null, status: a.url ? "pending" as const : "failed" as const,
+      // Файли з месенджерів не завантажуємо - показуються на льоту у посередника (запис 37)
+      sizeBytes: a.sizeBytes ?? null, status: a.url ? "remote" as const : "failed" as const,
     })));
   }
 
   const inbound = m.direction === "in";
+  if (ev.history) {
+    // Минула переписка: лише час останніх повідомлень, без непрочитаних і без угод
+    const t = m.sentAt.toISOString();
+    await ex.update(schema.conversations).set({
+      lastMessageAt: sql`greatest(coalesce(${schema.conversations.lastMessageAt}, 'epoch'), ${t}::timestamptz)`,
+      ...(inbound ? { lastInboundAt: sql`greatest(coalesce(${schema.conversations.lastInboundAt}, 'epoch'), ${t}::timestamptz)` }
+        : { lastOutboundAt: sql`greatest(coalesce(${schema.conversations.lastOutboundAt}, 'epoch'), ${t}::timestamptz)` }),
+    }).where(eq(schema.conversations.id, conv.id));
+    if (clientId && ev.conversationKind === "direct") {
+      await ex.update(schema.clients).set({ lastActivityAt: sql`greatest(coalesce(${schema.clients.lastActivityAt}, 'epoch'), ${t}::timestamptz)` })
+        .where(eq(schema.clients.id, clientId));
+    }
+    return { status: "done", clientId, messageId: msg.id };
+  }
   await ex.update(schema.conversations).set({
     lastMessageAt: sql`greatest(coalesce(${schema.conversations.lastMessageAt}, 'epoch'), ${m.sentAt.toISOString()}::timestamptz)`,
     ...(inbound
@@ -338,6 +425,43 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
     }
   }
   return { status: "done", clientId, dealId, messageId: msg.id };
+}
+
+/**
+ * Реакція (запис 38): ставиться значком під повідомленням. Якщо повідомлення в CRM немає (реакція на історію,
+ * на старе повідомлення) - окремий рядок «Клієнт поставив реакцію». Реакція клієнта піднімає угоду, як повідомлення.
+ */
+export async function handleReaction(ex: Executor, ev: ReactionEvent): Promise<IngestResult> {
+  const account = await ensureAccount(ex, ev);
+  if (ev.chatLookup) {
+    const chat = await resolveChat(ex, account, ev);
+    if (chat.kind !== "direct") return { status: "ignored" };
+    if (ev.fromClient && !ev.contact) ev = { ...ev, contact: chat.contact };
+  }
+  let conv = await ex.query.conversations.findFirst({
+    where: and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ev.conversationExternalId)),
+  });
+  const target = conv && ev.targetExternalId ? await ex.query.messages.findFirst({
+    where: and(eq(schema.messages.conversationId, conv.id), sql`(${schema.messages.externalId} = ${ev.targetExternalId} or ${schema.messages.meta}->>'platformMessageId' = ${ev.targetExternalId})`),
+  }) : undefined;
+  const side = ev.fromClient ? "client" : "us";
+  if (target) {
+    const meta = (target.meta ?? {}) as Record<string, unknown>;
+    const reactions = { ...((meta.reactions ?? {}) as Record<string, string>) };
+    if (ev.removed || !ev.emoji) delete reactions[side]; else reactions[side] = ev.emoji;
+    await ex.update(schema.messages).set({ meta: { ...meta, reactions } }).where(eq(schema.messages.id, target.id));
+    return { status: "done", clientId: conv!.clientId, messageId: target.id };
+  }
+  if (ev.removed || !ev.fromClient) return { status: "ignored" };
+  // Повідомлення немає - окремий рядок; обробляємо як вхідне від клієнта
+  return handleMessage(ex, {
+    provider: ev.provider, platform: ev.platform, accountExternalId: ev.accountExternalId, accountName: ev.accountName,
+    kind: "message", conversationExternalId: ev.conversationExternalId, conversationKind: "direct", contact: ev.contact,
+    message: {
+      externalId: ev.externalId, direction: "in", senderType: "client", text: null, sentAt: ev.at, attachments: [],
+      meta: { type: "reaction", emoji: ev.emoji, targetExternalId: ev.targetExternalId },
+    },
+  });
 }
 
 async function findConversation(ex: Executor, ev: AccountRef & { conversationExternalId: string }) {
@@ -368,25 +492,8 @@ export async function handleReferral(ex: Executor, ev: ReferralEvent): Promise<I
   const account = await ensureAccount(ex, ev);
   const { clientId } = await resolveIdentity(ex, account, ev.contact, ev.at);
   const open = await findOpenDeal(ex, clientId);
-  // Угода щойно створена без реклами (повідомлення прийшло раніше за перехід) - перекласифікуємо
-  if (open && open.createdAt.getTime() > ev.at.getTime() - RECLASSIFY_WINDOW_MS && (open.inquiryType === "organic" || open.inquiryType === "repeat")) {
-    const tp = await adTouchpoint(ex, clientId, account.id, ev.referral, ev.at, open.id);
-    const wasOrganic = open.inquiryType === "organic";
-    await ex.update(schema.deals).set({
-      inquiryType: tp.inquiryType, firstTouchpointId: tp.id, lastTouchpointId: tp.id, directionId: open.directionId ?? tp.directionId,
-    }).where(eq(schema.deals.id, open.id));
-    if (wasOrganic) {
-      const orgTag = await ex.query.tags.findFirst({ where: eq(schema.tags.code, "organic") });
-      if (orgTag) await ex.delete(schema.dealTags).where(and(eq(schema.dealTags.dealId, open.id), eq(schema.dealTags.tagId, orgTag.id)));
-      await ex.delete(schema.touchpoints).where(and(eq(schema.touchpoints.dealId, open.id), eq(schema.touchpoints.inquiryType, "organic"), ne(schema.touchpoints.id, tp.id)));
-    }
-    await tagDeal(ex, open.id, tagForInquiry(tp.inquiryType));
-    return { status: "done", clientId, dealId: open.id };
-  }
   if (open) {
-    const tp = await adTouchpoint(ex, clientId, account.id, ev.referral, ev.at, open.id);
-    await ex.update(schema.deals).set({ lastTouchpointId: tp.id }).where(eq(schema.deals.id, open.id));
-    await tagDeal(ex, open.id, tagForInquiry(tp.inquiryType));
+    await applyAdToDeal(ex, open.id, clientId, account.id, ev.referral, ev.at, RECLASSIFY_WINDOW_MS);
     return { status: "done", clientId, dealId: open.id };
   }
   // Угоди ще немає - перехід чекає першого повідомлення
@@ -475,6 +582,7 @@ export async function applyEvent(ex: Executor, ev: NormalizedEvent): Promise<Ing
     case "message": return handleMessage(ex, ev);
     case "message_edited": return handleEdit(ex, ev);
     case "message_deleted": return handleDelete(ex, ev);
+    case "reaction": return handleReaction(ex, ev);
     case "referral": return handleReferral(ex, ev);
     case "subscription": return handleSubscription(ex, ev);
     case "lead": return handleLead(ex, ev);

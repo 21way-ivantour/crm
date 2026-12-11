@@ -22,7 +22,7 @@ export async function POST(req: NextRequest, ctx: Ctx<{ provider: string }>) {
   const raw = await req.text();
   const url = new URL(req.url);
   const ok = provider === "zernio" ? verifyZernio(raw, req.headers, await getSecret("ZERNIO_WEBHOOK_SECRET"))
-    : provider === "unipile" ? verifyUnipile(req.headers, url, await getSecret("UNIPILE_WEBHOOK_SECRET"))
+    : provider === "unipile" ? verifyUnipile(raw, req.headers, url, await getSecret("UNIPILE_WEBHOOK_SECRET"))
     : provider === "chatplace" ? verifyChatplace(req.headers, url, await getSecret("CHATPLACE_WEBHOOK_SECRET"))
     : verifyTilda(req.headers, url, await getSecret("TILDA_WEBHOOK_SECRET"));
   if (!ok) return NextResponse.json({ error: "bad signature" }, { status: 401 });

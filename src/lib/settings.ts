@@ -9,10 +9,11 @@ import { db, schema } from "../db/client";
 
 export const SECRET_KEYS = {
   ZERNIO_API_KEY: { label: "Zernio: ключ API", kind: "api" },
-  UNIPILE_DSN: { label: "Unipile: адреса DSN", kind: "api" },
-  UNIPILE_API_KEY: { label: "Unipile: токен доступу", kind: "api" },
+  UNIPILE_DSN: { label: "Unipile: адреса DSN (лише стара версія API)", kind: "api" },
+  UNIPILE_API_KEY: { label: "Unipile: ключ API (версія 2)", kind: "api" },
   ZERNIO_WEBHOOK_SECRET: { label: "Zernio: секрет вебхука", kind: "webhook" },
-  UNIPILE_WEBHOOK_SECRET: { label: "Unipile: секрет вебхука", kind: "webhook" },
+  /** Версія 2: секрет видає сам Unipile при створенні вебхука - CRM записує його кнопкою або його вставляють вручну */
+  UNIPILE_WEBHOOK_SECRET: { label: "Unipile: секрет вебхука (з кабінету Unipile)", kind: "api" },
   CHATPLACE_WEBHOOK_SECRET: { label: "ChatPlace: секрет", kind: "webhook" },
   TILDA_WEBHOOK_SECRET: { label: "Tilda: секрет", kind: "webhook" },
 } as const;

@@ -7,6 +7,7 @@ import { audit } from "../../../../domain/audit";
 import { ensureWebhookSecrets, getSecret, isSecretKey, secretSource, SECRET_KEYS, setSecret, type SecretKey } from "../../../../lib/settings";
 import { AppError } from "../../../../lib/errors";
 import { actorOf, body, handle, requireUser } from "../../../../server/http";
+import { syncStatus } from "../../../../domain/history";
 
 /** Сторінка «Інтеграції»: ключі посередників, готові адреси вебхуків, підключені акаунти */
 export const GET = handle(async (req: NextRequest) => {
@@ -25,7 +26,7 @@ export const GET = handle(async (req: NextRequest) => {
   const s = async (k: SecretKey) => encodeURIComponent((await getSecret(k)) ?? "");
   const webhooks = {
     zernio: `${base}/api/webhooks/zernio`,
-    unipile: `${base}/api/webhooks/unipile?secret=${await s("UNIPILE_WEBHOOK_SECRET")}`,
+    unipile: `${base}/api/webhooks/unipile`,
     chatplace: `${base}/api/webhooks/chatplace?secret=${await s("CHATPLACE_WEBHOOK_SECRET")}`,
     tilda: `${base}/api/webhooks/tilda?secret=${await s("TILDA_WEBHOOK_SECRET")}`,
   };
@@ -34,7 +35,7 @@ export const GET = handle(async (req: NextRequest) => {
     externalId: schema.channelAccounts.externalId, name: schema.channelAccounts.name, isActive: schema.channelAccounts.isActive,
     lastEventAt: schema.channelAccounts.lastEventAt, ownerUserId: schema.channelAccounts.ownerUserId,
   }).from(schema.channelAccounts).orderBy(asc(schema.channelAccounts.platform), asc(schema.channelAccounts.name));
-  return { keys, webhooks, accounts };
+  return { keys, webhooks, accounts, sync: await syncStatus() };
 });
 
 /** Зберегти ключ (value: null - видалити) або створити новий секрет вебхука (regenerate: true) */

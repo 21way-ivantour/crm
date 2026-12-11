@@ -231,6 +231,23 @@ function MovePipelineModal({ deal, pipelines, onClose, onDone }: { deal: Deal; p
   );
 }
 
+/** Превʼю оголошення: картинка за посиланням Meta, яке передав Zernio; файл у CRM не зберігається (запис 37) */
+function AdPreview({ t }: { t: Touchpoint }) {
+  const [broken, setBroken] = useState(false);
+  const p = ((t.raw as Record<string, unknown> | null)?.preview ?? null) as { photoUrl?: string | null; videoUrl?: string | null; postId?: string | null; sourceUrl?: string | null; body?: string | null } | null;
+  if (!p || (!p.photoUrl && !p.sourceUrl && !p.body)) return null;
+  return (
+    <div className="ad-preview">
+      {p.photoUrl && !broken && <img src={p.photoUrl} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setBroken(true)} />}
+      <div className="small" style={{ minWidth: 0 }}>
+        {p.body && <div className="muted" style={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{p.body}</div>}
+        {p.sourceUrl && <a className="link-accent" href={p.sourceUrl} target="_blank" rel="noreferrer">Відкрити оголошення</a>}
+        {p.videoUrl && !p.sourceUrl && <a className="link-accent" href={p.videoUrl} target="_blank" rel="noreferrer">Відео оголошення</a>}
+      </div>
+    </div>
+  );
+}
+
 function TouchpointRow({ t }: { t: Touchpoint }) {
   const details = [t.campaignName && `кампанія: ${t.campaignName}`, t.adsetName && `група: ${t.adsetName}`, t.adTitle ? `оголошення: ${t.adTitle}` : t.adId ? `оголошення ${t.adId}` : null].filter(Boolean);
   const utm = ([["source", t.utmSource], ["medium", t.utmMedium], ["campaign", t.utmCampaign], ["content", t.utmContent], ["term", t.utmTerm]] as const).filter(([, v]) => v);
@@ -243,6 +260,7 @@ function TouchpointRow({ t }: { t: Touchpoint }) {
         <span className="small muted" style={{ marginLeft: "auto" }}>{dateTime(t.occurredAt)}</span>
       </div>
       {details.length > 0 && <div className="small muted" style={{ marginTop: 4 }}>{details.join(" · ")}</div>}
+      <AdPreview t={t} />
       {utm.length > 0 && <div className="small" style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>{utm.map(([k, v]) => <span key={k} className="pill" title={`utm_${k}`}>utm_{k}: {v}</span>)}</div>}
     </div>
   );

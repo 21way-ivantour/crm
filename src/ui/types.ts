@@ -11,7 +11,7 @@ export type Deal = {
 };
 export type Touchpoint = {
   id: string; occurredAt: string; inquiryType: string; audience: string | null; adId: string | null; adTitle: string | null;
-  campaignName: string | null; adsetName: string | null; geo: string | null; utmSource: string | null; utmCampaign: string | null; dealId: string | null;
+  campaignName: string | null; adsetName: string | null; geo: string | null; utmSource: string | null; utmCampaign: string | null; dealId: string | null; raw?: unknown;
   utmMedium?: string | null; utmContent?: string | null; utmTerm?: string | null; adSource?: string | null; ctwaClid?: string | null;
 };
 export type Client = {

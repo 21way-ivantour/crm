@@ -1,0 +1,207 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db, schema } from "../src/db/client";
+import { ingest } from "../src/domain/ingest";
+import { parseZernio, zernioReferral } from "../src/connectors/zernio";
+import { parseUnipile, verifyUnipile } from "../src/connectors/unipile";
+import { clearChatCache, remote, setRemote } from "../src/connectors/remote";
+import { backfillConversation, runHistoryBackfill, runSyncJobs, startAccountSync } from "../src/domain/history";
+import { storeEvent, processEvent } from "../src/domain/events";
+import { isAdReferral } from "../src/domain/touchpoints";
+import { dealsOf, dealTags, igMessage } from "./helpers";
+
+const original = { ...remote };
+afterEach(() => { setRemote(original); clearChatCache(); });
+
+const acc = { accountId: "ig-acc-1", profileId: "pr1" };
+async function zernio(body: Record<string, unknown>) {
+  const id = await storeEvent("zernio", String(body.id), String(body.event), body);
+  return processEvent(id!);
+}
+async function unipile(body: Record<string, unknown>) {
+  const id = await storeEvent("unipile", String(body.id), String(body.type), body);
+  return processEvent(id!);
+}
+const clientOf = async (ext: string) => (await db.query.channelIdentities.findFirst({ where: eq(schema.channelIdentities.externalUserId, ext) }))!.clientId;
+
+describe("реклама з Zernio (запис 39)", () => {
+  it("metadata.ad і ads_context_data дають рекламне джерело з кампанією, групою і превʼю", () => {
+    const r = zernioReferral({
+      message: { id: "m1" },
+      metadata: {
+        referral: { source: "ADS", type: "OPEN_THREAD", ref: null, ads_context_data: { ad_title: "Грузія 2027", photo_url: "https://scontent.example/ad.jpg", post_id: "p77" } },
+        ad: { adId: "120001", name: "Грузія | відео", campaignName: "Грузія весна", adSetName: "COLD | Грузія | UA", synced: true },
+      },
+    });
+    expect(r?.adId).toBe("120001");
+    expect(r?.adTitle).toBe("Грузія 2027");
+    expect(r?.campaignName).toBe("Грузія весна");
+    expect(r?.adsetName).toBe("COLD | Грузія | UA");
+    expect((r?.raw as any).preview.photoUrl).toBe("https://scontent.example/ad.jpg");
+    expect(isAdReferral(r)).toBe(true);
+  });
+
+  it("посилання ig.me (OPEN_THREAD без реклами) - не реклама", () => {
+    const r = zernioReferral({ metadata: { referral: { source: "SHORTLINK", type: "OPEN_THREAD", ref: "bio" } } });
+    expect(isAdReferral(r)).toBe(false);
+  });
+
+  it("картка розмови з adAttribution перекласифікує органіку в рекламу після догрузки", async () => {
+    await zernio({ id: "e1", event: "message.received", account: acc,
+      conversation: { id: "cg1", participantId: "701", participantName: "Ірина" },
+      message: { id: "m1", conversationId: "cg1", platform: "instagram", direction: "incoming", text: "Хочу в Грузію", sentAt: new Date().toISOString(), sender: { id: "701", name: "Ірина" } } });
+    const clientId = await clientOf("701");
+    let [d] = await dealsOf(clientId);
+    expect(d!.d.inquiryType).toBe("organic");
+    setRemote({
+      zernioCard: async () => ({ id: "701", name: "Ірина", username: "iryna", picture: null, platform: "instagram", raw: {},
+        referral: zernioReferral({ adAttribution: { adId: "555", name: "Грузія", campaignName: "Грузія", adSetName: "COLD | Грузія | UA" } }) }),
+      zernioMessages: async () => ({ items: [], next: null }),
+    });
+    const conv = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "cg1") });
+    const account = await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, conv!.channelAccountId) });
+    await backfillConversation(conv!, account!);
+    [d] = await dealsOf(clientId);
+    expect(d!.d.inquiryType).toBe("ad_cold");
+    const tags = await dealTags(d!.d.id);
+    expect(tags).toContain("cold");
+    expect(tags).not.toContain("organic");
+  });
+});
+
+describe("минула переписка (записи 40-41)", () => {
+  it("менеджер відповів у незнайомій розмові, а клієнт писав раніше - угода стає вхідним зверненням", async () => {
+    const t0 = new Date(Date.now() - 3 * 3600_000);
+    await zernio({ id: "e-out", event: "message.sent", account: acc,
+      conversation: { id: "ch1", participantId: "801", participantName: "@oleh", participantUsername: "oleh" },
+      message: { id: "zm-out", platformMessageId: "mid-out", conversationId: "ch1", platform: "instagram", direction: "outgoing", text: "Добрий день! Так, є місця", sentVia: "human", sentAt: new Date().toISOString() } });
+    const clientId = await clientOf("801");
+    let [d] = await dealsOf(clientId);
+    expect(d!.d.inquiryType).toBe("outbound");
+    setRemote({
+      zernioCard: async () => ({ id: "801", name: "Олег", username: "oleh", picture: null, platform: "instagram", raw: {}, referral: null }),
+      zernioMessages: async () => ({
+        items: [
+          { id: "mid-out", direction: "outgoing", message: "Добрий день! Так, є місця", sentAt: new Date().toISOString(), sentVia: "human" },
+          { id: "mid-in", direction: "incoming", message: "Чи є місця на Мадейру?", sentAt: t0.toISOString(), senderId: "801", senderName: "Олег",
+            attachments: [{ type: "image", originalType: "ig_story", url: "https://cdn.example/story.jpg" }], storyReply: { id: "s1" } },
+        ], next: null,
+      }),
+    });
+    await runHistoryBackfill(0); // нічого - розмова ще занадто нова для фонової догрузки
+    const conv = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "ch1") });
+    const account = await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, conv!.channelAccountId) });
+    expect(await backfillConversation(conv!, account!)).toBe(2);
+    [d] = await dealsOf(clientId);
+    expect(d!.d.inquiryType).toBe("organic");
+    expect(await dealTags(d!.d.id)).not.toContain("outbound");
+    const msgs = await db.select().from(schema.messages).where(eq(schema.messages.conversationId, conv!.id));
+    expect(msgs).toHaveLength(2); // відповідь менеджера не задублювалась
+    const story = msgs.find((m) => m.direction === "in")!;
+    expect((story.meta as any).story).toBe("reply");
+    const atts = await db.select().from(schema.attachments).where(eq(schema.attachments.messageId, story.id));
+    expect(atts[0]!.status).toBe("remote");
+    expect(atts[0]!.originalUrl!.startsWith("zernio://")).toBe(true);
+    expect((await db.query.conversations.findFirst({ where: eq(schema.conversations.id, conv!.id) }))!.historySyncedAt).not.toBeNull();
+  });
+
+  it("повне завантаження Telegram: розмови зі списку, свіжа - з угодою, давня - без угоди, канали пропускаються", async () => {
+    const [account] = await db.insert(schema.channelAccounts).values({ provider: "unipile", platform: "telegram", externalId: "acc_tg1", name: "Telegram Іван" }).returning();
+    const now = Date.now();
+    setRemote({
+      unipileChats: async () => ({
+        items: [
+          { id: "chat-new", type: "1to1", is_group: false, name: "Анна", user_id: "u-anna", last_message_timestamp: new Date(now - 86400_000).toISOString() },
+          { id: "chat-old", type: "1to1", is_group: false, name: "Петро", user_id: "u-petro", last_message_timestamp: new Date(now - 200 * 86400_000).toISOString() },
+          { id: "chan", type: "channel", is_channel: true, name: "Новини" },
+        ], next: null,
+      }),
+      unipileMessages: async (_a: string, chat: string) => ({
+        items: chat === "chat-new"
+          ? [{ id: "t2", chat_id: "chat-new", is_sender: true, text: "Так, надішлю програму", timestamp: new Date(now - 86400_000).toISOString(), attachments: [] },
+            { id: "t1", chat_id: "chat-new", is_sender: false, sender_id: "u-anna", sender: { id: "u-anna", display_name: "Анна" }, text: "Добрий день, цікавить Ісландія", timestamp: new Date(now - 2 * 86400_000).toISOString(),
+              attachments: [{ id: "att1", type: "img", mimetype: "image/jpeg" }] }]
+          : [{ id: "p1", chat_id: "chat-old", is_sender: false, sender_id: "u-petro", text: "Дякую за тур!", timestamp: new Date(now - 200 * 86400_000).toISOString(), attachments: [] }],
+        next: null,
+      }),
+    });
+    await startAccountSync(account!.id, null);
+    await runSyncJobs();
+    const job = await db.query.syncJobs.findFirst();
+    expect(job!.status).toBe("done");
+    expect(job!.chatsFound).toBe(2);
+    await db.update(schema.conversations).set({ createdAt: new Date(now - 60_000) });
+    expect(await runHistoryBackfill(10)).toBe(2);
+    const anna = await clientOf("u-anna");
+    const [d] = await dealsOf(anna);
+    expect(d!.d.inquiryType).toBe("organic");
+    expect(d!.stage).toBe("in_work");
+    expect(await dealsOf(await clientOf("u-petro"))).toHaveLength(0);
+    const msgs = await db.select().from(schema.messages).where(eq(schema.messages.clientId, anna));
+    expect(msgs).toHaveLength(2);
+    expect((await db.query.clients.findFirst({ where: eq(schema.clients.id, anna) }))!.avatarUrl).toBe("/api/media/tg-avatar/acc_tg1/u-anna");
+  });
+});
+
+describe("Unipile v2 (запис 40)", () => {
+  it("підпис вебхука v2 перевіряється", () => {
+    const raw = JSON.stringify({ id: "evt_1", type: "message.new" });
+    const t = "1765440000";
+    const sig = createHmac("sha256", "sek").update(`${t}.${raw}`).digest("hex");
+    const h = new Headers({ "unipile-signature": `t=${t},v0=${sig}` });
+    expect(verifyUnipile(raw, h, new URL("https://x/api/webhooks/unipile"), "sek")).toBe(true);
+    expect(verifyUnipile(raw + " ", h, new URL("https://x/api/webhooks/unipile"), "sek")).toBe(false);
+  });
+
+  it("повідомлення менеджера з телефону в новому чаті: співрозмовник береться з Unipile, група не стає угодою", async () => {
+    setRemote({
+      unipileChat: async (_a: string, chat: string) => chat === "grp"
+        ? { kind: "group" as const, title: "Ісландія березень", counterpart: null }
+        : { kind: "direct" as const, title: "Ольга", counterpart: { id: "u-olha", name: "Ольга", username: "olha_t", picture: null, phone: null } },
+    });
+    const ev = (id: string, chat: string, isSender: boolean, text: string) => ({
+      id, type: "message.new", account_id: "acc_tg2", account_provider: "TELEGRAM", account_name: "Марія",
+      payload: { object: "Message", id: `m-${id}`, chat_id: chat, is_sender: isSender, sender_id: isSender ? "me" : "u-x", sender: { id: isSender ? "me" : "u-x", display_name: "Хтось" }, text, timestamp: new Date().toISOString(), attachments: [] },
+    });
+    await unipile(ev("e1", "dm1", true, "Вітаю, Ольго! Ось програма"));
+    const olha = await clientOf("u-olha");
+    const [d] = await dealsOf(olha);
+    expect(d!.d.inquiryType).toBe("outbound");
+    await unipile(ev("e2", "grp", false, "Коли виліт?"));
+    const grp = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "grp") });
+    expect(grp!.kind).toBe("group");
+    expect(grp!.title).toBe("Ісландія березень");
+    expect(await db.select().from(schema.deals)).toHaveLength(1);
+  });
+
+  it("реакції: значок під повідомленням, а на невідоме повідомлення - окремий рядок і угода", async () => {
+    await ingest(igMessage({ user: "901", text: "Скільки коштує?", id: "mid-1", conv: "cr1", account: "ig-acc-1" }));
+    const p = parseZernio({ id: "r1", event: "reaction.received", account: acc, conversation: { id: "cr1", participantId: "901" },
+      reaction: { emoji: "❤️", action: "added", messageId: "mid-1", sender: { id: "901" } } });
+    expect(p.events[0]!.kind).toBe("reaction");
+    // Рахунок акаунта в helpers - ig-acc-1, як і тут
+    await zernio({ id: "r1", event: "reaction.received", account: acc, conversation: { id: "cr1", participantId: "901" },
+      reaction: { emoji: "❤️", action: "added", messageId: "mid-1", sender: { id: "901" } } });
+    const m = await db.query.messages.findFirst({ where: eq(schema.messages.externalId, "mid-1") });
+    expect((m!.meta as any).reactions.client).toBe("❤️");
+    await zernio({ id: "r2", event: "reaction.received", account: acc, conversation: { id: "cr2", participantId: "902" },
+      reaction: { emoji: "🔥", action: "added", messageId: "story-77", sender: { id: "902", username: "nina" } } });
+    const nina = await clientOf("902");
+    const line = await db.query.messages.findFirst({ where: eq(schema.messages.clientId, nina) });
+    expect((line!.meta as any).type).toBe("reaction");
+    expect(await dealsOf(nina)).toHaveLength(1);
+  });
+
+  it("v2 message.new розбирається, канали й службові події пропускаються", () => {
+    const p = parseUnipile({ id: "evt", type: "message.new", account_id: "acc_1", account_provider: "TELEGRAM",
+      payload: { id: "m1", chat_id: "c1", is_sender: false, sender_id: "u1", sender: { id: "u1", display_name: "Ян", public_identifier: "yan" }, text: "Привіт", timestamp: "2026-12-11T10:00:00Z",
+        attachments: [{ id: "a1", type: "img", mimetype: "image/jpeg" }] } });
+    const e = p.events[0] as any;
+    expect(e.kind).toBe("message");
+    expect(e.contact.username).toBe("yan");
+    expect(e.message.attachments[0].url).toBe("unipile2://acc_1/c1/m1/a1");
+    const svc = parseUnipile({ id: "evt2", type: "message.new", account_id: "acc_1", account_provider: "TELEGRAM", payload: { id: "m2", chat_id: "c1", is_event: true, event_type: 3, timestamp: "2026-12-11T10:00:00Z" } });
+    expect(svc.events[0]!.kind).toBe("ignored");
+  });
+});

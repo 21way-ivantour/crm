@@ -72,7 +72,7 @@ export function audienceToType(a: Audience | null): InquiryType {
 
 export function isAdReferral(r: Referral | null | undefined): boolean {
   if (!r) return false;
-  return Boolean(r.adId || r.ctwaClid || r.campaignId || (r.source && /ad/i.test(r.source)) || (r.utmMedium && /cpc|paid|ads?$/i.test(r.utmMedium)));
+  return Boolean(r.adId || r.ctwaClid || r.campaignId || (r.source && /(^|[^a-z])ads?([^a-z]|$)/i.test(r.source)) || (r.utmMedium && /cpc|paid|ads?$/i.test(r.utmMedium)));
 }
 
 let directionCache: { at: number; list: { id: string; name: string; aliases: string[] }[] } | null = null;

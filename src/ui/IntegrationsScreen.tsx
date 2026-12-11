@@ -8,9 +8,16 @@ import { useData, useRef0 } from "./useData";
 
 type Key = { key: string; label: string; kind: "api" | "webhook"; source: "db" | "env" | null; preview: string | null };
 type Account = { id: string; provider: string; platform: string; externalId: string; name: string; isActive: boolean; lastEventAt: string | null; ownerUserId?: string | null };
-type Data = { keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[] };
+type Job = { id: string; channelAccountId: string; status: "queued" | "running" | "done" | "failed"; chatsFound: number; error: string | null; createdAt: string; finishedAt: string | null };
+type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
+type Data = { keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[]; sync: Sync };
 
-const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, referral.received, conversation.started";
+const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
+const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
+
+async function action(b: { action: string; accountId?: string }) {
+  return api<{ ok: boolean; found?: number; added?: number }>("/api/admin/integrations/actions", { body: b });
+}
 
 async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); toast("Скопійовано"); } catch { toast("Не вдалося скопіювати - виділіть і скопіюйте вручну", true); }
@@ -39,11 +46,19 @@ export function IntegrationsScreen() {
       </div>
 
       <div className="card">
-        <h3>Unipile · Telegram</h3>
-        <KeyRow k={k("UNIPILE_DSN")} onSaved={reload} placeholder="Наприклад api1.unipile.com:13111" />
-        <KeyRow k={k("UNIPILE_API_KEY")} onSaved={reload} placeholder="Токен доступу з кабінету Unipile" />
+        <h3>Unipile · Telegram (версія API 2)</h3>
+        <KeyRow k={k("UNIPILE_API_KEY")} onSaved={reload} placeholder="Ключ API з кабінету Unipile (розділ API Keys)" />
+        <div className="int-row">
+          <div className="label" style={{ margin: 0 }}>Вебхук</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", flex: 1 }}>
+            <UnipileButton label="Підключити вебхук автоматично" busyLabel="Підключаю…" run={async () => { await action({ action: "unipile_webhook" }); toast("Вебхук у Unipile створено, секрет збережено"); reload(); }} />
+            <UnipileButton label="Знайти Telegram-акаунти" busyLabel="Шукаю…" run={async () => { const r = await action({ action: "unipile_accounts" }); toast(`Знайдено акаунтів: ${r.found ?? 0}, нових: ${r.added ?? 0}`); reload(); }} />
+          </div>
+        </div>
+        <div className="small muted" style={{ margin: "4px 0 8px" }}>Якщо вебхук створюєте вручну в кабінеті Unipile - адреса і події нижче, а секрет з кабінету вставте в поле «секрет вебхука».</div>
         <CopyRow label="Адреса вебхука" value={data.webhooks.unipile} />
-        <Regenerate k={k("UNIPILE_WEBHOOK_SECRET")} onDone={reload} />
+        <CopyRow label="Події" value={UNIPILE_EVENTS} />
+        <KeyRow k={k("UNIPILE_WEBHOOK_SECRET")} onSaved={reload} placeholder="Секрет вебхука з кабінету Unipile" />
       </div>
 
       <div className="card">
@@ -66,8 +81,8 @@ export function IntegrationsScreen() {
 
       <div className="card">
         <h3 style={{ marginBottom: 8 }}>Підключені акаунти</h3>
-        <div className="small muted" style={{ marginBottom: 8 }}>Зʼявляються самі після першої події з акаунта. Назву можна змінити - її бачать менеджери в чатах.</div>
-        {data.accounts.length === 0 ? <div className="small muted">Поки жодного</div> : data.accounts.map((a) => <AccountRow key={a.id} a={a} onSaved={reload} />)}
+        <div className="small muted" style={{ marginBottom: 8 }}>Зʼявляються самі після першої події з акаунта (Telegram - також кнопкою «Знайти Telegram-акаунти»). Назву можна змінити - її бачать менеджери в чатах.</div>
+        {data.accounts.length === 0 ? <div className="small muted">Поки жодного</div> : data.accounts.map((a) => <AccountRow key={a.id} a={a} sync={data.sync} onSaved={reload} />)}
       </div>
     </div>
   );
@@ -116,7 +131,44 @@ function Regenerate({ k, onDone }: { k: Key; onDone: () => void }) {
   return <button className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={go}>Створити новий секрет</button>;
 }
 
-function AccountRow({ a, onSaved }: { a: Account; onSaved: () => void }) {
+function UnipileButton({ label, busyLabel, run }: { label: string; busyLabel: string; run: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button className="btn btn-sm" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try { await run(); } catch (e) { toast((e as ApiError).message, true); }
+      setBusy(false);
+    }}>{busy ? busyLabel : label}</button>
+  );
+}
+
+/** Завантаження всієї минулої переписки акаунта (запис 40) і прогрес */
+function HistorySync({ a, sync, onDone }: { a: Account; sync: Sync; onDone: () => void }) {
+  if (a.provider !== "unipile" && a.provider !== "zernio") return null;
+  const job = sync.jobs.find((j) => j.channelAccountId === a.id);
+  const c = sync.counts.find((x) => x.id === a.id);
+  const active = job && (job.status === "queued" || job.status === "running");
+  async function start() {
+    const text = a.provider === "unipile"
+      ? "CRM пройде всі чати цього Telegram-акаунта і завантажить переписку (у групах - останні 1000 повідомлень). Угоди створюються лише для свіжих розмов (за 14 днів) і лише для тих, у кого ще не було угод. Файли не зберігаються."
+      : "CRM пройде всі розмови акаунта і завантажить до 500 останніх повідомлень у кожній (більше Instagram не віддає). Угоди створюються лише для свіжих розмов (за 14 днів). Файли не зберігаються.";
+    if (!(await askConfirm({ title: "Завантажити всю історію?", text, ok: "Завантажити" }))) return;
+    try { await action({ action: "sync", accountId: a.id }); toast("Завантаження почалось - прогрес видно тут"); onDone(); }
+    catch (e) { toast((e as ApiError).message, true); }
+  }
+  return (
+    <div className="small" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "2px 0 10px 4px" }}>
+      <span className="muted">
+        {c ? `Розмов: ${c.total}, переписку догружено: ${c.synced}` : "Розмов ще немає"}
+        {job ? ` · ${active ? `іде пошук чатів (знайдено ${job.chatsFound})` : job.status === "failed" ? `помилка: ${job.error ?? ""}` : `список чатів пройдено ${job.finishedAt ? dateTime(job.finishedAt) : ""}`}` : ""}
+      </span>
+      {!active && <button className="btn btn-ghost btn-sm" onClick={start}>Завантажити всю історію</button>}
+      {active && <button className="btn btn-ghost btn-sm" onClick={onDone}>Оновити прогрес</button>}
+    </div>
+  );
+}
+
+function AccountRow({ a, sync, onSaved }: { a: Account; sync: Sync; onSaved: () => void }) {
   const [name, setName] = useState(a.name);
   const users = useRef0<UserLite[]>("/api/users");
   async function save(patch: { name?: string; isActive?: boolean; ownerUserId?: string | null }) {
@@ -124,6 +176,7 @@ function AccountRow({ a, onSaved }: { a: Account; onSaved: () => void }) {
     catch (e) { toast((e as ApiError).message, true); }
   }
   return (
+    <>
     <div className="int-row" style={{ alignItems: "center" }}>
       <PlatformPill platform={a.platform} />
       <input className="input" style={{ flex: 1 }} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== a.name && save({ name: name.trim() })} />
@@ -138,5 +191,7 @@ function AccountRow({ a, onSaved }: { a: Account; onSaved: () => void }) {
         <input type="checkbox" checked={a.isActive} onChange={(e) => save({ isActive: e.target.checked })} /> активний
       </label>
     </div>
+    <HistorySync a={a} sync={sync} onDone={onSaved} />
+    </>
   );
 }

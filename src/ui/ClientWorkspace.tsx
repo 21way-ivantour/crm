@@ -435,17 +435,45 @@ function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; auth
   const who = !out ? (conv?.conversation.kind === "group" ? m.senderName : null)
     : author ? `${author}${m.senderType === "native_app" ? " (з телефону)" : ""}` : m.senderType === "native_app" ? "з телефону" : m.senderType === "automation" ? "бот" : null;
   const ch = showChannel && conv ? `${isComments(conv) ? "Коментарі" : PLATFORM[conv.account.platform]?.name ?? conv.account.platform} · ${conv.account.name}` : null;
-  const replyMode = (m.meta as Record<string, unknown> | null)?.type === "comment_reply" ? (m.meta as Record<string, unknown>).mode : null;
+  const meta = (m.meta ?? {}) as Record<string, unknown>;
+  const replyMode = meta.type === "comment_reply" ? meta.mode : null;
+  if (meta.type === "reaction") {
+    return <div className="msg-system">Клієнт поставив реакцію {String(meta.emoji ?? "")} {ch ? `· ${ch} ` : ""}· {timeOf(m.sentAt)}</div>;
+  }
+  const label = meta.story === "reply" ? "Відповідь на вашу історію" : meta.story === "mention" ? "Згадав вас в історії"
+    : meta.share === "reel" ? "Поділився рілс" : meta.share === "post" ? "Поділився постом" : null;
+  const reactions = (meta.reactions ?? {}) as Record<string, string>;
   return (
     <div className={cls} style={m.senderType === "automation" ? { alignSelf: "flex-end" } : undefined}>
+      {label && <div className="msg-label">{label}</div>}
+      {m.attachments.map((a) => <AttachmentView key={a.id} a={a} story={!!meta.story} />)}
       {m.text}
-      {m.attachments.map((a) => <div key={a.id} className="small" style={{ opacity: .8 }}>📎 {a.fileName ?? (a.kind === "image" ? "Фото" : a.kind === "audio" ? "Голосове" : a.kind === "video" ? "Відео" : "Файл")}</div>)}
+      {(reactions.client || reactions.us) && (
+        <div className="msg-reactions">{reactions.client && <span title="Реакція клієнта">{reactions.client}</span>}{reactions.us && <span title="Наша реакція">{reactions.us}</span>}</div>
+      )}
       <div className="msg-meta">
         {[ch, replyMode ? (replyMode === "public" ? "відповідь під коментарем" : "в особисті з коментаря") : null, who, timeOf(m.sentAt)].filter(Boolean).join(" · ")}
         {m.editedAt ? " · змінено" : ""}{m.deletedAt ? " · видалено клієнтом" : ""}
       </div>
     </div>
   );
+}
+
+/**
+ * Вкладення показується на льоту з Zernio/Unipile і в CRM не зберігається (запис 37).
+ * Якщо посередник файл уже не віддає (історії Instagram живуть добу) - лишається підпис.
+ */
+function AttachmentView({ a, story }: { a: FeedMsg["attachments"][number]; story: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const src = `/api/media/${a.id}`;
+  const name = a.fileName ?? (a.kind === "image" ? "Фото" : a.kind === "audio" ? "Голосове" : a.kind === "video" ? "Відео" : a.kind === "sticker" ? "Стікер" : "Файл");
+  if (a.status === "failed" || failed) return <div className="small" style={{ opacity: .8 }}>📎 {story ? "Історія вже недоступна" : name}</div>;
+  if (a.kind === "image" || a.kind === "sticker") {
+    return <a href={src} target="_blank" rel="noreferrer"><img className={`msg-media ${a.kind === "sticker" ? "sticker" : ""}`} src={src} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>;
+  }
+  if (a.kind === "video") return <video className="msg-media" src={src} controls preload="none" onError={() => setFailed(true)} />;
+  if (a.kind === "audio") return <audio className="msg-audio" src={src} controls preload="none" onError={() => setFailed(true)} />;
+  return <a className="small link-accent" href={src} target="_blank" rel="noreferrer">📎 {name}</a>;
 }
 
 function NoteView({ n, conv, author, onDeleted, pinned, showChannel }: { n: Note; conv?: Conv; author: string; onDeleted: () => void; pinned?: boolean; showChannel?: boolean }) {

@@ -36,6 +36,13 @@
       "when": 1796983920330,
       "tag": "0004_deals_not_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796994646358,
+      "tag": "0005_history_media",
+      "breakpoints": true
     }
   ]
 }

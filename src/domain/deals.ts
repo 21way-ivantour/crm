@@ -25,9 +25,9 @@ export async function findOpenDeal(ex: Executor, clientId: string, pipelineCode?
   return ex.query.deals.findFirst({ where: and(...conds), orderBy: desc(schema.deals.lastActivityAt) });
 }
 
-export async function hasEarlierDeals(ex: Executor, clientId: string) {
+export async function hasEarlierDeals(ex: Executor, clientId: string, exceptDealId?: string) {
   const r = await ex.select({ n: sql<number>`count(*)::int` }).from(schema.deals)
-    .where(and(eq(schema.deals.clientId, clientId), isNull(schema.deals.deletedAt)));
+    .where(and(eq(schema.deals.clientId, clientId), isNull(schema.deals.deletedAt), exceptDealId ? sql`${schema.deals.id} <> ${exceptDealId}` : sql`true`));
   return (r[0]?.n ?? 0) > 0;
 }
 

@@ -192,6 +192,9 @@ export const conversations = pgTable("conversations", {
   lastInboundAt: ts("last_inbound_at"),
   lastOutboundAt: ts("last_outbound_at"),
   unreadCount: integer("unread_count").notNull().default(0),
+  /** Коли догружено прошлу переписку і перевірено рекламне джерело у посередника (записи 39-41) */
+  historySyncedAt: ts("history_synced_at"),
+  historyAttempts: integer("history_attempts").notNull().default(0),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("conversations_ext_uq").on(t.channelAccountId, t.externalId),
@@ -235,7 +238,8 @@ export const attachments = pgTable("attachments", {
   mime: text("mime"),
   sizeBytes: integer("size_bytes"),
   fileName: text("file_name"),
-  status: text("status").$type<"pending" | "stored" | "failed">().notNull().default("pending"),
+  /** remote - файл лишається у посередника, CRM показує його на льоту і не зберігає (запис 37) */
+  status: text("status").$type<"pending" | "stored" | "failed" | "remote">().notNull().default("pending"),
   /** Тип документа клієнта: passport, visa, insurance, ticket, contract, payment_proof ... */
   docType: text("doc_type"),
   isSensitive: boolean("is_sensitive").notNull().default(false),
@@ -537,3 +541,17 @@ export const presence = pgTable("presence", {
   typing: boolean("typing").notNull().default(false),
   at: ts("at").notNull().defaultNow(),
 });
+
+/** Завантаження всієї історії акаунта (Telegram через Unipile, Instagram/Facebook через Zernio) - запис 40 */
+export const syncJobs = pgTable("sync_jobs", {
+  id: id(),
+  channelAccountId: uuid("channel_account_id").notNull().references(() => channelAccounts.id),
+  status: text("status").$type<"queued" | "running" | "done" | "failed">().notNull().default("queued"),
+  /** Курсор сторінок списку чатів */
+  cursor: text("cursor"),
+  chatsFound: integer("chats_found").notNull().default(0),
+  error: text("error"),
+  startedByUserId: uuid("started_by_user_id").references(() => users.id),
+  createdAt: createdAt(),
+  finishedAt: ts("finished_at"),
+}, (t) => [index("sync_jobs_status_idx").on(t.status)]);
