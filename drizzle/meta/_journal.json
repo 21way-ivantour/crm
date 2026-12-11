@@ -64,6 +64,13 @@
       "when": 1797012358554,
       "tag": "0008_telegram_all",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797013757446,
+      "tag": "0009_bookings_payments",
+      "breakpoints": true
     }
   ]
 }

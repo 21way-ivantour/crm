@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { api, ApiError } from "./api";
+import { BookingsBox } from "./BookingsBox";
 import { askText, Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
 import { dateTime, eur } from "./format";
 import { INQUIRY } from "./labels";
@@ -84,6 +85,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
       </>}
 
       {!deal && <div className="muted">Угод ще немає.</div>}
+      {!deal && <BookingsBox clientId={c.id} onChanged={() => { reload(); onChanged?.(); }} />}
       {deal && (
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
@@ -144,6 +146,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
               {tpOf(deal).map((t) => <TouchpointRow key={t.id} t={t} />)}
             </div>
           )}
+          <BookingsBox clientId={c.id} dealId={deal.id} onChanged={() => { reload(); onChanged?.(); }} />
         </div>
       )}
 

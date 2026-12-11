@@ -70,6 +70,7 @@ export function IntegrationsScreen() {
       </div>
 
       <ArchiveImport accounts={data.accounts.filter((a) => a.platform === "instagram")} />
+      <BookingSheetImport />
 
       <div className="card">
         <h3>ChatPlace · підписки</h3>
@@ -248,6 +249,35 @@ function ArchiveImport({ accounts }: { accounts: Account[] }) {
           {name(j.channelAccountId)} · {j.status === "done" ? "готово" : j.status === "failed" ? `помилка: ${j.error ?? ""}` : "імпортується"} · розмов {j.done} з {j.total} · повідомлень {j.messages} · знайдено вже відомих клієнтів {j.matched} · {dateTime(j.createdAt)}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Таблиця «Бронювання та оплати» (записи 53-54): виїзди, клієнти, броні, оплати */
+function BookingSheetImport() {
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ departures: number; clients: number; bookings: number; payments: number; deals: number; skipped: number } | null>(null);
+  async function upload() {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData(); fd.set("file", file);
+      const r = await fetch("/api/admin/import/bookings", { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.message ?? "Помилка завантаження");
+      setRes(j); toast("Таблицю завантажено"); setFile(null);
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  }
+  return (
+    <div className="card">
+      <h3>Таблиця бронювань і оплат</h3>
+      <div className="small muted" style={{ marginBottom: 10 }}>У Google Таблиці: Файл → Завантажити → Microsoft Excel (.xlsx), потім виберіть файл тут. Беруться аркуші «Тури», «Клієнти», «Бронювання», «Платежі». Повторне завантаження оновлює дані, дублів не створює: виїзд - за №, бронь - за № договору, оплата - за ID платежу.</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <button className="btn btn-primary" disabled={!file || busy} onClick={upload}>{busy ? "Завантажую…" : "Завантажити таблицю"}</button>
+      </div>
+      {res && <div className="small" style={{ marginTop: 8 }}>Виїздів {res.departures} · клієнтів {res.clients} · броней {res.bookings} · оплат {res.payments} · нових угод {res.deals}{res.skipped ? ` · пропущено рядків ${res.skipped}` : ""}</div>}
     </div>
   );
 }

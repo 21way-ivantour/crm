@@ -598,3 +598,48 @@ export const importItems = pgTable("import_items", {
   doneAt: ts("done_at"),
   error: text("error"),
 }, (t) => [index("import_items_job_idx").on(t.jobId, t.doneAt)]);
+
+// ---------- Броні й оплати (записи 43, 53, 54): логіка таблиці «Бронювання та оплати» ----------
+/** Бронь = місце туриста у виїзді за договором. Платник може бути іншою людиною (інша бронь). */
+export const bookings = pgTable("bookings", {
+  id: id(),
+  /** № договору з таблиці або CRM */
+  contractNo: text("contract_no").unique(),
+  contractDate: date("contract_date"),
+  departureId: uuid("departure_id").references(() => departures.id),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  dealId: uuid("deal_id").references(() => deals.id),
+  managerName: text("manager_name"),
+  managerUserId: uuid("manager_user_id").references(() => users.id),
+  /** Аванс / 2 оплата / Оплачено / Відміна */
+  status: text("status").notNull().default("Аванс"),
+  priceEur: numeric("price_eur", { precision: 12, scale: 2 }),
+  basePriceEur: numeric("base_price_eur", { precision: 12, scale: 2 }),
+  dueDate: date("due_date"),
+  payerBookingId: uuid("payer_booking_id"),
+  payerName: text("payer_name"),
+  cancelledAt: date("cancelled_at"),
+  cancelReason: text("cancel_reason"),
+  retainedEur: numeric("retained_eur", { precision: 12, scale: 2 }),
+  contractUrl: text("contract_url"),
+  comment: text("comment"),
+  source: text("source").$type<"sheet" | "crm">().notNull().default("crm"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("bookings_client_idx").on(t.clientId), index("bookings_departure_idx").on(t.departureId)]);
+
+export const payments = pgTable("payments", {
+  id: id(),
+  bookingId: uuid("booking_id").notNull().references(() => bookings.id, { onDelete: "cascade" }),
+  /** ID платежу з таблиці - щоб повторний імпорт не дублював */
+  externalId: text("external_id").unique(),
+  paidAt: date("paid_at").notNull(),
+  amountEur: numeric("amount_eur", { precision: 12, scale: 2 }).notNull(),
+  /** Аванс / 2 оплата / Повна оплата / Повернення */
+  type: text("type").notNull(),
+  /** Рахунок: ФОП … / Європейський рахунок / PayPal … */
+  account: text("account"),
+  comment: text("comment"),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [index("payments_booking_idx").on(t.bookingId)]);
