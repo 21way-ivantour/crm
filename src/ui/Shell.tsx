@@ -142,10 +142,12 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
       <TabsCtx.Provider value={tabs}>
         <div className={`app ${collapsed ? "collapsed" : ""}`}>
           <aside className="sidebar">
-            <div className="brand"><img src="/logo.svg" alt="21° WAY" className="brand-logo" style={{ objectFit: "contain" }} /></div>
-            <button className="icon-btn collapse-btn" onClick={toggle} title={collapsed ? "Розгорнути меню" : "Згорнути меню"} aria-label={collapsed ? "Розгорнути меню" : "Згорнути меню"}>
-              <Icon name={collapsed ? "chevronRight" : "back"} size={16} />
-            </button>
+            <div className="brand">
+              <img src="/logo.svg" alt="21° WAY" className="brand-logo" style={{ objectFit: "contain" }} />
+              <button className="icon-btn collapse-btn" onClick={toggle} title={collapsed ? "Розгорнути меню" : "Згорнути меню"} aria-label={collapsed ? "Розгорнути меню" : "Згорнути меню"}>
+                <Icon name={collapsed ? "chevronRight" : "back"} size={16} />
+              </button>
+            </div>
             {NAV.filter((n) => canDo(user, n.section)).map((n) => {
               const count = n.badge ? badges[n.badge] ?? 0 : 0;
               return (
@@ -167,6 +169,18 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
             <TabsBar tabs={tabs} />
             <main className="main">{children}</main>
           </div>
+          {/* Телефон: меню знизу екрана (бокове меню на вузькому екрані сховане) */}
+          <nav className="mobile-nav" aria-label="Меню">
+            {NAV.filter((n) => canDo(user, n.section)).map((n) => {
+              const count = n.badge ? badges[n.badge] ?? 0 : 0;
+              return (
+                <Link key={n.href} href={n.href} className={`mobile-nav-item ${path.startsWith(n.href) ? "active" : ""}`}>
+                  <Icon name={n.icon} size={20} /><span>{n.label}</span>
+                  {count > 0 && <span className="count">{count > 99 ? "99+" : count}</span>}
+                </Link>
+              );
+            })}
+          </nav>
         </div>
         <Toaster />
         <DialogHost />

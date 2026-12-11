@@ -18,7 +18,8 @@ const GROUPS: Record<string, string> = {
   manager: "Менеджер", channel: "Канал (акаунт)", pipeline: "Воронка",
 };
 const AUD: Record<string, string> = { cold: "Холодна", retarget: "Ретаргет", lookalike: "Схожа", other: "Інша" };
-const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+/** Конверсія; якщо продажів більше, ніж нових угод (продали угоди минулих періодів), відсоток не має сенсу */
+const pct = (a: number, b: number) => (b && a <= b ? `${Math.round((a / b) * 100)}%` : "—");
 
 /** Аналітика: звідки приходять заявки і що з них купують, конверсія підписок, воронка зараз */
 export function AnalyticsScreen() {
@@ -86,7 +87,7 @@ export function AnalyticsScreen() {
         {funnel?.map((f) => (
           <div key={f.code} className="fbar">
             <span className="small ellipsis">{f.name}</span>
-            <div className="meter" style={{ height: 10 }}><span style={{ width: `${(f.deals / maxF) * 100}%`, background: "var(--ink)" }} /></div>
+            <div className="meter" style={{ height: 10 }}><span style={{ width: `${(f.deals / maxF) * 100}%`, background: "var(--accent)" }} /></div>
             <b className="small">{f.deals}</b>
           </div>
         ))}

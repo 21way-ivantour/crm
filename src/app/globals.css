@@ -413,3 +413,50 @@ select.inline-input { appearance: auto; }
 .link-muted { background: none; border: 0; color: var(--muted, #888); cursor: pointer; font-size: 15px; padding: 0 4px; }
 .link-muted:hover { color: var(--accent2-active); }
 .money-row { display: flex; gap: 12px; flex-wrap: wrap; }
+
+/* ---------- Порядок в інтерфейсі (12.12) ---------- */
+/* Меню: кнопка згортання в рядку з логотипом, а не окремим «островом» */
+.brand { padding: 0 6px 18px 10px; min-height: 52px; }
+.brand .collapse-btn { margin: 0 0 0 auto; width: 32px; height: 32px; }
+.app.collapsed .brand { flex-direction: column; gap: 10px; padding: 0 0 14px; }
+.app.collapsed .brand .collapse-btn { margin: 0; }
+/* Шапка сторінки однакової висоти - з кнопками і без */
+.page-head { min-height: 44px; }
+.page-head h1 { line-height: 1.2; }
+/* Повідомлення за шириною тексту, а не на всю колонку */
+.msg { align-self: flex-start; }
+.msg.out { align-self: flex-end; }
+/* Таблиці: цифри рівно під цифрами */
+.table td, .table th { font-variant-numeric: tabular-nums; }
+.kpi, .stat-value { font-variant-numeric: tabular-nums; }
+/* Порожні стани по центру області */
+.empty-center { display: grid; place-items: center; height: 100%; min-height: 200px; color: var(--muted); text-align: center; padding: 24px; }
+/* Виїзди: розділ «Минулі» */
+.section-title { font-size: 15px; font-weight: 600; margin: 28px 0 12px; color: var(--muted); }
+.dep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.dep-card.past { opacity: .72; }
+.dep-card.past:hover { opacity: 1; }
+/* Угоди: вкладки воронок прокручуються, пошук завжди праворуч в одному рядку */
+.deals-head { flex-wrap: nowrap; }
+.deals-head .pipe-chips { flex-wrap: nowrap; overflow-x: auto; min-width: 0; flex: 0 1 auto; scrollbar-width: none; padding: 2px 0; }
+.deals-head .pipe-chips::-webkit-scrollbar { display: none; }
+.deals-head .search-trigger { flex: 0 1 260px; min-width: 160px; }
+@media (max-width: 900px) { .deals-head { flex-wrap: wrap; } }
+/* Меню для телефона */
+.mobile-nav { display: none; }
+@media (max-width: 760px) {
+  .mobile-nav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--canvas); border-top: 1px solid var(--hairline); overflow-x: auto; scrollbar-width: none; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .mobile-nav::-webkit-scrollbar { display: none; }
+  .mobile-nav-item { position: relative; flex: 0 0 auto; min-width: 68px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border-radius: var(--r-sm); color: var(--muted); font-size: 11px; font-weight: 500; }
+  .mobile-nav-item.active { color: var(--ink); background: var(--surface-strong); }
+  .mobile-nav-item .count { position: absolute; top: 2px; right: 10px; padding: 0 5px; font-size: 10px; }
+  .main-col { padding-bottom: 64px; }
+}
+/* Чіпи ніколи не переносять текст на два рядки */
+.chip { white-space: nowrap; flex-shrink: 0; }
+@media (max-width: 760px) {
+  .hide-sm { display: none; }
+  .page-head h1 { font-size: 22px; }
+  .deals-head .search-trigger { flex: 1 1 auto; }
+}
+@media (max-width: 760px) { .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; } }

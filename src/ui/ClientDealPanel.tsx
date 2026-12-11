@@ -94,8 +94,8 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
           </div>
           <div className="field">
             <label className="label" style={{ display: "flex", alignItems: "center" }}>
-              <span style={{ flex: 1 }}>Етап{pipe ? ` · воронка «${pipe.name}»` : ""}</span>
-              {canEdit && <button className="btn btn-sm btn-ghost" style={{ height: 22 }} onClick={() => setMoveOpen(true)}>Перенести в іншу воронку</button>}
+              <span style={{ flex: 1, whiteSpace: "nowrap" }}>Етап{pipe ? ` · ${pipe.name}` : ""}</span>
+              {canEdit && <button className="btn btn-sm btn-ghost" style={{ height: 22, padding: "0 4px" }} onClick={() => setMoveOpen(true)}>Інша воронка</button>}
             </label>
             <select className="select" disabled={!canEdit} value={deal.stageId} onChange={(e) => moveStage(deal, e.target.value)}>
               {pipe?.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

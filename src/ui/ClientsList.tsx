@@ -54,15 +54,15 @@ export function ClientsList() {
 
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Нікого не знайдено</Empty> : (
         <table className="table">
-          <thead><tr><th>Клієнт</th><th>Телефон</th><th>Email</th><th>Відповідальний</th><th>Остання активність</th></tr></thead>
+          <thead><tr><th>Клієнт</th><th>Телефон</th><th className="hide-sm">Email</th><th className="hide-sm">Відповідальний</th><th className="hide-sm">Остання активність</th></tr></thead>
           <tbody>
             {data.map((c) => (
               <tr key={c.id} className="clickable" onClick={() => tabs.open(c.id, c.displayName)}>
                 <td><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={c.displayName} src={c.avatarUrl} size="sm" /><b>{c.displayName}</b>{c.excludedAt && <span className="pill">Поза воронкою</span>}</span></td>
                 <td>{c.primaryPhone ?? <span className="muted">—</span>}</td>
-                <td className="ellipsis" style={{ maxWidth: 220 }}>{c.primaryEmail ?? <span className="muted">—</span>}</td>
-                <td>{userName(c.responsibleUserId)}</td>
-                <td className="muted">{c.lastActivityAt ? dateTime(c.lastActivityAt) : "—"}</td>
+                <td className="ellipsis hide-sm" style={{ maxWidth: 220 }}>{c.primaryEmail ?? <span className="muted">—</span>}</td>
+                <td className="hide-sm">{userName(c.responsibleUserId)}</td>
+                <td className="muted hide-sm">{c.lastActivityAt ? dateTime(c.lastActivityAt) : "—"}</td>
               </tr>
             ))}
           </tbody>

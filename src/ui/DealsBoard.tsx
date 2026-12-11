@@ -129,9 +129,9 @@ export function DealsBoard() {
 
   return (
     <div className="page" style={{ paddingBottom: 0, display: "flex", flexDirection: "column" }}>
-      <div className="page-head" style={{ marginBottom: 16 }}>
+      <div className="page-head deals-head" style={{ marginBottom: 16 }}>
         <h1>Угоди</h1>
-        <div className="chips">
+        <div className="chips pipe-chips">
           {pipelines?.map((x) => <button key={x.code} className={`chip ${p?.code === x.code ? "active" : ""}`} onClick={() => { setPipe(x.code); setFilter({ ...filter, stageIds: undefined }); }}>{x.name}</button>)}
           {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>

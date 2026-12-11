@@ -31,7 +31,7 @@ export function GroupsScreen() {
             </button>
           ))}
         </div>
-        <div className="groups-chat card">{sel ? <GroupChat key={sel} id={sel} onRead={reload} /> : <Empty>Виберіть групу</Empty>}</div>
+        <div className="groups-chat card">{sel ? <GroupChat key={sel} id={sel} onRead={reload} /> : <div className="empty-center">Виберіть групу зліва, щоб відкрити переписку</div>}</div>
       </div>
     </div>
   );

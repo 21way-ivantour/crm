@@ -16,7 +16,8 @@ type Dash = {
 };
 type DepDeal = { deal: { id: string; clientId: string; status: string; amountEur: string | null; createdAt: string }; clientName: string; stageName: string; stageColor: string | null };
 
-const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+/** Конверсія; якщо продажів більше, ніж нових угод (продали угоди минулих періодів), відсоток не має сенсу */
+const pct = (a: number, b: number) => (b && a <= b ? `${Math.round((a / b) * 100)}%` : "—");
 
 /** Період за замовчуванням: останні 30 днів, межі - початок і кінець дня в часовому поясі користувача */
 export function usePeriod(days = 30) {
@@ -61,7 +62,7 @@ export function DashboardScreen() {
           <table className="table">
             <thead><tr><th>Напрямок</th><th>Звернень</th><th>Нових угод</th><th>Продажів</th><th>Конверсія</th><th>Виручка</th><th>Відкриті зараз</th></tr></thead>
             <tbody>
-              {data.byDirection.map((r) => (
+              {[...data.byDirection].sort((a, b) => Number(!a.id) - Number(!b.id)).map((r) => (
                 <tr key={r.id ?? "none"} className="clickable" onClick={() => setDir(r.id ?? "none")} title="Показати воронку цього напрямку">
                   <td><b>{r.name}</b></td><td>{r.inquiries}</td><td>{r.deals}</td><td>{r.won}</td><td>{pct(r.won, r.deals)}</td><td>{eur(r.revenue)}</td><td>{r.open_now}</td>
                 </tr>

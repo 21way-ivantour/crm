@@ -33,6 +33,9 @@ export function DeparturesScreen() {
 function DepCard({ r }: { r: Row }) {
   const [open, setOpen] = useState(false);
   const d = r.departure;
+  const today = new Date().toISOString().slice(0, 10);
+  const onTour = !!d.startDate && !!d.endDate && d.startDate <= today && d.endDate >= today;
+  const expected = Number(r.expectedEur);
   const limit = d.seatLimit ?? 0;
   // Місця рахуємо з броней (як «Заброньовано місць» у таблиці); без броней - за успішними угодами
   const sold = r.fromBookings ? r.booked : r.wonDeals;
@@ -40,18 +43,21 @@ function DepCard({ r }: { r: Row }) {
   return (
     <div className="card clickable" style={{ cursor: "pointer" }} onClick={() => setOpen(true)} title="Список угод виїзду">
       {open && <span onClick={(e) => e.stopPropagation()}><DepartureDealsModal id={d.id} title={d.title} onClose={() => setOpen(false)} /></span>}
-      <div className="small muted">{r.direction ?? "Напрямок не вказано"}</div>
+      <div className="small muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <span style={{ flex: 1 }}>{r.direction ?? "Напрямок не вказано"}</span>
+        {onTour && <span className="pill" style={{ background: "var(--accent)", color: "#fff" }}>Зараз у турі</span>}
+      </div>
       <h3 style={{ margin: "4px 0 8px" }}>{d.title}</h3>
-      <div className="small">{fmt(d.startDate)} - {fmt(d.endDate)}</div>
+      {!/\d{4}/.test(d.title) && <div className="small">{fmt(d.startDate)} - {fmt(d.endDate)}</div>}
       <div className="meter" style={{ margin: "14px 0 6px" }}><span style={{ width: `${pct}%` }} /></div>
       <div className="small" style={{ display: "flex", justifyContent: "space-between" }}>
         <span><b>{sold}</b>{limit ? ` з ${limit}` : ""} продано</span>
-        <span className="muted">{r.openDeals} в роботі</span>
+        {r.openDeals > 0 && <span className="muted">{r.openDeals} {r.openDeals === 1 ? "цікавиться" : "цікавляться"}</span>}
       </div>
       <dl className="kv" style={{ marginTop: 14 }}>
         <dt>Ціна</dt><dd>{eur(d.priceEur)}</dd>
         <dt>Аванс</dt><dd>{eur(d.advanceEur)}</dd>
-        {r.fromBookings && <><dt>Сплачено</dt><dd>{eur(r.paidEur)}</dd><dt>Ще очікуємо</dt><dd>{eur(r.expectedEur)}</dd></>}
+        {r.fromBookings && <><dt>Сплачено</dt><dd>{eur(r.paidEur)}</dd>{expected < 0 ? <><dt>Переплата</dt><dd>{eur(-expected)}</dd></> : <><dt>Ще очікуємо</dt><dd>{eur(expected)}</dd></>}</>}
         {d.fullPaymentDaysBefore != null && <><dt>Повна оплата</dt><dd>за {d.fullPaymentDaysBefore} днів до старту</dd></>}
         {d.status && <><dt>Статус</dt><dd>{d.status}</dd></>}
       </dl>
