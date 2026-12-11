@@ -7,7 +7,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { db, schema, type Executor } from "../db/client";
 import { AppError, forbidden, notFound } from "../lib/errors";
 import { canUseChannel, type Permissions } from "../lib/permissions";
-import { sender } from "../connectors/send";
+import { fileKind, sender } from "../connectors/send";
 import type { Provider } from "../connectors/types";
 import { dealForOutbound } from "./ingest";
 import { audit } from "./audit";
@@ -117,5 +117,42 @@ export async function replyToComment(user: { id: string; permissions: Permission
     if (conv.clientId) await dealForOutbound(tx, conv.clientId, acc.id, now, user.id);
     await audit(tx, { userId: user.id }, "comment.reply", "conversation", conv.id, { mode: input.mode });
     return u;
+  });
+}
+
+/**
+ * Файл клієнту (запис 64): PDF, програма туру, фото, візові документи. Відправляється одразу, без черги:
+ * файл проходить через CRM до посередника і ніде в CRM не зберігається (правило «медиа не храним»).
+ */
+export async function sendFileNow(user: { id: string; permissions: Permissions }, conversationId: string, file: { data: Buffer; name: string; type: string }, caption: string | null, idempotencyKey: string) {
+  const conv = await db.query.conversations.findFirst({ where: eq(schema.conversations.id, conversationId) });
+  if (!conv) throw notFound("Діалог");
+  if (!canUseChannel(user.permissions, conv.channelAccountId)) throw forbidden();
+  if (conv.externalId.startsWith("comments:")) throw new AppError("comment_thread", "Файл можна надіслати лише в особисті повідомлення");
+  const acc = (await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, conv.channelAccountId) }))!;
+  const s = sender();
+  if (!s.sendFile) throw new AppError("not_supported", "Відправка файлів не налаштована");
+  let r: { externalId: string; url: string | null };
+  try {
+    r = await s.sendFile({ provider: acc.provider as Provider, accountExternalId: acc.externalId, conversationExternalId: conv.externalId, caption, file, idempotencyKey });
+  } catch (e) {
+    throw new AppError("provider_error", `Файл не відправився: ${String((e as Error).message ?? e).slice(0, 300)}`);
+  }
+  const now = new Date();
+  return db.transaction(async (tx) => {
+    const [m] = await tx.insert(schema.messages).values({
+      conversationId: conv.id, clientId: conv.clientId, externalId: r.externalId, direction: "out", senderType: "user", senderUserId: user.id,
+      text: caption, sentAt: now, source: acc.provider,
+    }).onConflictDoUpdate({ target: [schema.messages.conversationId, schema.messages.externalId], set: { senderType: "user", senderUserId: user.id } }).returning();
+    const has = await tx.select({ id: schema.attachments.id }).from(schema.attachments).where(eq(schema.attachments.messageId, m!.id)).limit(1);
+    if (!has[0]) {
+      await tx.insert(schema.attachments).values({
+        messageId: m!.id, clientId: conv.clientId, kind: fileKind(file.type), originalUrl: r.url, mime: file.type, sizeBytes: file.data.length, fileName: file.name, status: "remote",
+      });
+    }
+    await tx.update(schema.conversations).set({ lastOutboundAt: now, lastMessageAt: now, unreadCount: 0 }).where(eq(schema.conversations.id, conv.id));
+    if (conv.clientId && conv.kind === "direct") await dealForOutbound(tx, conv.clientId, acc.id, now, user.id);
+    await audit(tx, { userId: user.id }, "message.file", "conversation", conv.id, { name: file.name, size: file.data.length });
+    return m!;
   });
 }

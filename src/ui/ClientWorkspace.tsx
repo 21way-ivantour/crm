@@ -536,6 +536,8 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
   const [tpl, setTpl] = useState("");
   const [due, setDue] = useState("");
   const [assignee, setAssignee] = useState(me.id);
+  const [file, setFile] = useState<File | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   // Куди піде повідомлення: вибраний канал або (в «Уся переписка») - вибраний вручну, інакше канал з останнім вхідним
   const directs = convs.filter((c) => (c.conversation.kind === "direct" || c.account.platform === "telegram") && !isComments(c));
@@ -552,7 +554,16 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
     if (busy) return;
     setBusy(true);
     try {
-      if (mode === "msg") {
+      if (mode === "msg" && file) {
+        if (msgOff) return;
+        // Файл іде одразу через посередника і в CRM не зберігається (запис 64)
+        const fd = new FormData();
+        fd.set("file", file); fd.set("caption", t); fd.set("idempotencyKey", crypto.randomUUID());
+        const r = await fetch(`/api/conversations/${convId}/files`, { method: "POST", body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new ApiError(j.error ?? "error", j.message ?? "Файл не відправився", r.status);
+        toast("Файл відправлено"); setFile(null);
+      } else if (mode === "msg") {
         if (!t || msgOff) return;
         const ob = await api<{ status: string }>(`/api/conversations/${convId}/messages`, { body: { text: t, idempotencyKey: crypto.randomUUID() } });
         if (ob.status === "failed") toast("Не вдалося відправити. Повідомлення в розділі «Проблеми»", true);
@@ -579,7 +590,7 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && mode !== "task") { e.preventDefault(); submit(); }
+    if (e.key === "Enter" && !e.shiftKey && mode !== "task") { e.preventDefault(); void submit(); }
   }
 
   const igUser = conv?.account.platform === "instagram" ? conv.username : null;
@@ -623,10 +634,25 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
         </div>
       ) : (
         <div className={`composer ${mode === "note" ? "note-mode" : ""}`}>
+          {mode === "msg" && (
+            <>
+              <input ref={fileRef} type="file" hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.heic,.webp,.mp4,.mov,image/*,video/*,application/pdf"
+                onChange={(e) => { const f = e.target.files?.[0] ?? null; if (f && f.size > 20 * 1024 * 1024) toast("Файл завеликий (до 20 МБ)", true); else setFile(f); e.target.value = ""; }} />
+              <button className="attach" onClick={() => fileRef.current?.click()} aria-label="Прикріпити файл" title={conv?.account.platform === "telegram" ? "Документ, фото або відео" : "Фото або файл (до 4,5 МБ)"}>
+                <Icon name="clip" size={18} />
+              </button>
+            </>
+          )}
+          {mode === "msg" && file && (
+            <span className="file-chip" title={file.name}>
+              <span className="ellipsis">{file.name}</span><span className="muted" style={{ whiteSpace: "nowrap" }}>{file.size < 1048576 ? `${Math.max(1, Math.round(file.size / 1024))} КБ` : `${(file.size / 1048576).toFixed(1)} МБ`}</span>
+              <button className="link-muted" onClick={() => setFile(null)} aria-label="Прибрати файл">×</button>
+            </span>
+          )}
           <textarea rows={mode === "task" ? 2 : 1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
-            placeholder={mode === "msg" ? "Повідомлення…" : mode === "note" ? "Нотатка (бачать лише менеджери)…" : "Що зробити…"}
+            placeholder={mode === "msg" ? (file ? "Підпис до файлу (необовʼязково)…" : "Повідомлення…") : mode === "note" ? "Нотатка (бачать лише менеджери)…" : "Що зробити…"}
             title={mode === "task" ? undefined : "Enter - відправити, Shift+Enter - новий рядок"} />
-          <button className="send" onClick={submit} disabled={!text.trim() || busy} aria-label={mode === "msg" ? "Відправити" : "Зберегти"}>
+          <button className="send" onClick={submit} disabled={(!text.trim() && !(mode === "msg" && file)) || busy} aria-label={mode === "msg" ? "Відправити" : "Зберегти"}>
             <Icon name={mode === "msg" ? "send" : mode === "note" ? "note" : "check"} size={18} />
           </button>
         </div>

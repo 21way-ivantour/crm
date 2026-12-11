@@ -524,7 +524,11 @@ a.dep-card { color: inherit; text-decoration: none; display: block; }
 .member-line > :first-child { flex: 1; min-width: 0; }
 .members-sum { gap: 4px 14px; }
 /* Запис 75: блоки даних клієнта не «бігають» - смуга прокрутки завжди зарезервована, блоки не стискаються, ширина стабільна */
-.ws { grid-template-columns: minmax(380px, 440px) 1fr; }
+@media (min-width: 1001px) { .ws { grid-template-columns: minmax(380px, 440px) 1fr; } }
 .ws-left { scrollbar-gutter: stable; overscroll-behavior: contain; }
 .ws-left > * { flex-shrink: 0; min-width: 0; }
 .ws-left .inline-input[type="date"] { min-height: 32px; }
+/* Файл у повідомленні (запис 64) */
+.composer .attach { flex-shrink: 0; width: 40px; height: 40px; border-radius: var(--r-full); border: 1px solid var(--hairline); background: var(--canvas); color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.composer .attach:hover { color: var(--ink); border-color: var(--ink); }
+.file-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; align-self: center; flex-shrink: 0; border: 1px solid var(--hairline); border-radius: var(--r-full); padding: 4px 10px; font-size: 12px; background: var(--surface-soft); }

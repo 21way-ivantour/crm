@@ -5,7 +5,7 @@
 import type { Provider } from "./types";
 import { getSecret } from "../lib/settings";
 import { zernioReferral } from "./zernio";
-import { unipileSendV2 } from "./unipileApi";
+import { unipileSendFileV2, unipileSendV2 } from "./unipileApi";
 import type { Referral } from "../domain/touchpoints";
 
 export type SendInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; text: string | null; idempotencyKey?: string };
@@ -13,8 +13,11 @@ export type SendResult = { externalId: string };
 export type CommentReplyInput = {
   provider: Provider; accountExternalId: string; mode: "public" | "private"; postId: string; commentId: string; text: string; idempotencyKey?: string;
 };
+export type FileInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; caption: string | null; file: { data: Buffer; name: string; type: string }; idempotencyKey?: string };
+export type FileResult = SendResult & { url: string | null };
 export interface Sender {
   send(input: SendInput): Promise<SendResult>;
+  sendFile?(input: FileInput): Promise<FileResult>;
   replyComment?(input: CommentReplyInput): Promise<SendResult>;
 }
 
@@ -140,6 +143,37 @@ export async function zernioAttachmentUrl(conversationId: string, messageId: str
   return b?.url ?? b?.data?.url ?? null;
 }
 
+export const fileKind = (type: string): "image" | "video" | "audio" | "file" =>
+  type.startsWith("image/") ? "image" : type.startsWith("video/") ? "video" : type.startsWith("audio/") ? "audio" : "file";
+
+/**
+ * Файл через Zernio (запис 64): POST /v1/media/upload-direct (multipart, поле file [перевірити]) → тимчасове посилання на 7 днів,
+ * далі звичайне повідомлення з attachmentUrl і attachmentType. Самі файли CRM не зберігає.
+ */
+async function zernioSendFile(i: FileInput): Promise<FileResult> {
+  const key = await zernioKey();
+  const fd = new FormData();
+  fd.set("file", new Blob([new Uint8Array(i.file.data)], { type: i.file.type }), i.file.name);
+  const up = await fetch(`${ZERNIO_V1}/media/upload-direct`, { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: fd });
+  const ub: any = await up.json().catch(() => ({}));
+  if (!up.ok) throw new Error(up.status === 413 ? "Файл завеликий для Instagram/Facebook (до 4,5 МБ)" : `Zernio ${up.status}: ${JSON.stringify(ub).slice(0, 300)}`);
+  const url = ub?.url ?? ub?.data?.url;
+  if (!url) throw new Error("Zernio не повернув посилання на файл");
+  const res = await fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(i.conversationExternalId)}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(i.idempotencyKey ? { "Idempotency-Key": i.idempotencyKey } : {}) },
+    body: JSON.stringify({ accountId: i.accountExternalId, ...(i.caption ? { message: i.caption } : {}), attachmentUrl: url, attachmentType: fileKind(i.file.type), attachmentName: i.file.name }),
+  });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
+  const id = body?.messageId ?? body?.data?.messageId ?? body?.id ?? body?.message?.id;
+  return { externalId: String(id ?? `file:${Date.now()}`), url };
+}
+
+async function unipileSendFile(i: FileInput): Promise<FileResult> {
+  return { externalId: await unipileSendFileV2(i.accountExternalId, i.conversationExternalId, i.caption, i.file), url: null };
+}
+
 async function unipileSend(i: SendInput): Promise<SendResult> {
   return { externalId: await unipileSendV2(i.accountExternalId, i.conversationExternalId, i.text) };
 }
@@ -149,6 +183,11 @@ export const realSender: Sender = {
     if (i.provider === "zernio") return zernioSend(i);
     if (i.provider === "unipile") return unipileSend(i);
     throw new Error(`Відправка через ${i.provider} не підтримується`);
+  },
+  async sendFile(i) {
+    if (i.provider === "zernio") return zernioSendFile(i);
+    if (i.provider === "unipile") return unipileSendFile(i);
+    throw new Error(`Файли через ${i.provider} не підтримуються`);
   },
   async replyComment(i) {
     if (i.provider === "zernio") return zernioReplyComment(i);

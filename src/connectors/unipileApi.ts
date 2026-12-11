@@ -100,6 +100,19 @@ export async function unipileSendV2(accountId: string, chatId: string, text: str
   return String(id);
 }
 
+/**
+ * Файл у Telegram (запис 64): base64 у JSON. Фото й відео - медіа з прев'ю, решта - документом (send_mode: file).
+ * Документи і фото в одному повідомленні Telegram не приймає - тому один файл на повідомлення.
+ */
+export async function unipileSendFileV2(accountId: string, chatId: string, caption: string | null, file: { data: Buffer; name: string; type: string }) {
+  const media = file.type.startsWith("image/") || file.type.startsWith("video/");
+  const attachment = { content: file.data.toString("base64"), content_type: file.type || "application/octet-stream", filename: file.name, ...(media ? {} : { send_mode: "file" }) };
+  const b = await json(`/${enc(accountId)}/chats/${enc(chatId)}/messages/send`, { method: "POST", body: JSON.stringify({ text: caption ?? "", attachments: [attachment] }) });
+  const id = b?.message_id ?? b?.id ?? b?.data?.id ?? b?.data?.message_id ?? b?.provider_id;
+  if (!id) throw new Error("Unipile не повернув ID повідомлення");
+  return String(id);
+}
+
 export async function unipileListAccounts() {
   const out: any[] = [];
   for (let offset = 0; offset < 500; offset += 50) {

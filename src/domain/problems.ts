@@ -68,6 +68,12 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
     targets: await targetsFor(ex, sql`exists (select 1 from deals d where d.client_id = c.id and d.status = 'open' and d.responsible_user_id is null and d.deleted_at is null
       and d.last_activity_at >= ${new Date(now.getTime() - 30 * 86400_000).toISOString()}::timestamptz) and c.excluded_at is null`) });
 
+  // Переписка, історію якої не вдалося завантажити за 5 спроб (запис 65)
+  const histFailed = await count(ex.select({ n: sql<number>`count(*)::int` }).from(schema.conversations)
+    .where(and(gte(schema.conversations.historyAttempts, 5), eq(schema.conversations.isChannel, false))));
+  if (histFailed) out.push({ code: "history_failed", severity: "medium", title: "Не вдалося завантажити стару переписку частини чатів (групи - кнопка «Завантажити заново» на «Інтеграціях»)", count: histFailed,
+    targets: await targetsFor(ex, sql`exists (select 1 from conversations cv where cv.client_id = c.id and cv.history_attempts >= 5 and cv.is_channel = false)`) });
+
   // Паспорт закінчується: протягом 6 місяців або раніше ніж через 6 місяців після повернення з туру, на який є бронь
   const passWhere = sql`c.passport_valid_until is not null and c.excluded_at is null and (
       c.passport_valid_until < (${now.toISOString().slice(0, 10)}::date + interval '6 months')

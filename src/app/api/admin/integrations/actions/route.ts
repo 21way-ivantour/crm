@@ -22,7 +22,7 @@ import { actorOf, body, handle, requireUser } from "../../../../../server/http";
  */
 export const POST = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "settings", "edit");
-  const b = await body(req, z.object({ action: z.enum(["unipile_webhook", "unipile_accounts", "sync", "ads_sync", "kommo_import", "kommo_check", "autolink"]), accountId: z.string().uuid().optional() }));
+  const b = await body(req, z.object({ action: z.enum(["unipile_webhook", "unipile_accounts", "sync", "ads_sync", "kommo_import", "kommo_check", "autolink", "groups_resync"]), accountId: z.string().uuid().optional() }));
   const actor = actorOf(u, req);
   const wrap = async <T>(f: () => Promise<T>) => {
     try { return await f(); } catch (e) { throw new AppError("provider_error", (e as Error).message.slice(0, 300)); }
@@ -59,6 +59,13 @@ export const POST = handle(async (req: NextRequest) => {
     const job = await startKommoImport(u.id);
     await audit(db, actor, "integration.kommo_import", "integration", undefined, { job: job.id });
     return { ok: true, jobId: job.id };
+  }
+  if (b.action === "groups_resync") {
+    // Запис 65: групи без старої історії - завантажити всю переписку груп заново (дублів не буде, повідомлення звіряються за ID)
+    const r = await db.update(schema.conversations).set({ historySyncedAt: null, historyAttempts: 0 })
+      .where(and(eq(schema.conversations.kind, "group"), eq(schema.conversations.isChannel, false))).returning({ id: schema.conversations.id });
+    await audit(db, actor, "integration.groups_resync", "integration", undefined, { groups: r.length });
+    return { ok: true, found: r.length };
   }
   if (b.action === "autolink") {
     const r = await autoLinkClients(db);

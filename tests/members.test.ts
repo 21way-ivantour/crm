@@ -10,6 +10,10 @@ import { ingest } from "../src/domain/ingest";
 import { runKommoImport, startKommoImport } from "../src/domain/kommo";
 import { setSecret } from "../src/lib/settings";
 import { igMessage } from "./helpers";
+import { setSender, realSender } from "../src/connectors/send";
+import { sendFileNow } from "../src/domain/outbound";
+import { createUser } from "../src/domain/auth";
+import { DEFAULT_ROLES, permissionsSchema } from "../src/lib/permissions";
 
 async function sheet() {
   const wb = new ExcelJS.Workbook();
@@ -96,5 +100,20 @@ describe("учасники поїздки, автозвʼязка, Kommo (зап
     await startKommoImport(null);
     await runKommoImport();
     expect((await db.select().from(schema.deals).where(isNull(schema.deals.deletedAt))).length).toBe(deals.length);
+  });
+
+  it("файл клієнту йде через посередника, у CRM лишається лише запис про нього", async () => {
+    const r = await ingest(igMessage({ user: "u-f", username: "filer" }));
+    const conv = (await db.query.conversations.findFirst({ where: eq(schema.conversations.clientId, r.clientId!) }))!;
+    let got: { name: string; caption: string | null } | null = null;
+    setSender({ send: async () => ({ externalId: "x" }), sendFile: async (i) => { got = { name: i.file.name, caption: i.caption }; return { externalId: "file-1", url: "https://cdn.example/f.pdf" }; } });
+    const u = await createUser(db, { userId: null }, { login: "boss2", fullName: "Адмін", roleCode: "admin", password: "Password123" });
+    const perms = permissionsSchema.parse(DEFAULT_ROLES[0]!.permissions);
+    const m = await sendFileNow({ id: u.id, permissions: perms }, conv.id, { data: Buffer.from("%PDF-1.4"), name: "Програма.pdf", type: "application/pdf" }, "Програма туру", "k-123456789");
+    setSender(realSender);
+    expect(got).toEqual({ name: "Програма.pdf", caption: "Програма туру" });
+    expect(m).toMatchObject({ direction: "out", text: "Програма туру", externalId: "file-1" });
+    const att = await db.select().from(schema.attachments).where(eq(schema.attachments.messageId, m.id));
+    expect(att).toEqual([expect.objectContaining({ kind: "file", status: "remote", fileName: "Програма.pdf", storageKey: null })]);
   });
 });

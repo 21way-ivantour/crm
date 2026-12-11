@@ -64,6 +64,11 @@ export function IntegrationsScreen() {
             <UnipileButton label="Знайти Telegram-акаунти" busyLabel="Шукаю…" run={async () => { const r = await action({ action: "unipile_accounts" }); toast(`Знайдено акаунтів: ${r.found ?? 0}, нових: ${r.added ?? 0}`); reload(); }} />
           </div>
         </div>
+        <div className="int-row">
+          <div className="label" style={{ margin: 0 }}>Історія груп</div>
+          <div style={{ flex: 1 }} className="small muted">Якщо в старих групах немає переписки - завантажити історію всіх груп заново. Дублів не буде.</div>
+          <UnipileButton label="Завантажити заново" busyLabel="Ставлю в чергу…" run={async () => { const r = await action({ action: "groups_resync" }); toast(`Груп у черзі: ${r.found ?? 0}. Завантаження йде у фоні`); reload(); }} />
+        </div>
         <div className="small muted" style={{ margin: "4px 0 8px" }}>Якщо вебхук створюєте вручну в кабінеті Unipile - адреса і події нижче, а секрет з кабінету вставте в поле «секрет вебхука».</div>
         <CopyRow label="Адреса вебхука" value={data.webhooks.unipile} />
         <CopyRow label="Події" value={UNIPILE_EVENTS} />
