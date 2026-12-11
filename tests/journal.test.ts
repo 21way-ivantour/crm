@@ -95,3 +95,32 @@ describe("правки з журналу", () => {
     expect(dash.byDirection.reduce((s, r) => s + r.deals, 0)).toBe(1);
   });
 });
+
+import { parseZernio } from "../src/connectors/zernio";
+import { storeEvent, processEvent } from "../src/domain/events";
+
+describe("вебхуки Zernio за документацією", () => {
+  const acc = { accountId: "ig-acc-1", profileId: "pr1" };
+  it("message.received: клієнт береться з message.sender, нік зберігається", async () => {
+    const body = { id: "e1", event: "message.received", timestamp: new Date().toISOString(), account: acc,
+      conversation: { id: "c1", participantId: "17841", participantName: "Олена К", participantUsername: "olena.k" },
+      message: { id: "m1", conversationId: "c1", platform: "instagram", direction: "incoming", text: "Добрий день", sentAt: new Date().toISOString(),
+        sender: { id: "17841", name: "Олена К", username: "olena.k" } } };
+    const p = parseZernio(body);
+    expect(p.events[0]).toMatchObject({ kind: "message", accountExternalId: "ig-acc-1", contact: { externalUserId: "17841", username: "olena.k", displayName: "Олена К" } });
+    const id = await storeEvent("zernio", "e1", "message.received", body);
+    expect(await processEvent(id!)).toBe("done");
+    const ident = await db.query.channelIdentities.findFirst({ where: eq(schema.channelIdentities.externalUserId, "17841") });
+    expect(ident?.username).toBe("olena.k");
+  });
+  it("message.sent: клієнт - з conversation.participant*, а не наш акаунт; sentVia human = з телефону, api = з CRM", async () => {
+    const mk = (via: string | null) => ({ id: "e2", event: "message.sent", account: acc,
+      conversation: { id: "c2", participantId: "555", participantName: "@ivan_p", participantUsername: "ivan_p" },
+      message: { id: "m2", conversationId: "c2", platform: "instagram", direction: "outgoing", text: "Привіт!", sentVia: via, sender: { id: "ig-acc-1", name: "21 Way", username: "21way" } } });
+    const a = parseZernio(mk("human")).events[0] as { contact: { externalUserId: string; username: string; displayName: string | null }; message: { senderType: string } };
+    expect(a.contact).toMatchObject({ externalUserId: "555", username: "ivan_p", displayName: null });
+    expect(a.message.senderType).toBe("native_app");
+    expect((parseZernio(mk("api")).events[0] as { message: { senderType: string } }).message.senderType).toBe("user");
+    expect((parseZernio(mk("workflow")).events[0] as { message: { senderType: string } }).message.senderType).toBe("automation");
+  });
+});

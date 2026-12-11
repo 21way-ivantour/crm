@@ -44,29 +44,52 @@ export function zernioReferral(src: unknown): Referral | null {
 export function parseZernio(body: any): ParsedWebhook {
   const eventType = String(pick(body, "event", "type") ?? "unknown");
   const d = pick(body, "data") ?? body;
-  const accountExternalId = String(pick(d, "accountId", "account_id", "account.id") ?? "unknown");
-  const platform = platformOf(pick(d, "platform", "account.platform", "conversation.platform"));
+  // Дані з документації Zernio (docs.zernio.com/webhooks/inbox): account.accountId, message.sender, conversation.participant*
+  const accountExternalId = String(pick(d, "account.accountId", "accountId", "account_id", "account.id") ?? "unknown");
+  const platform = platformOf(pick(d, "message.platform", "platform", "account.platform", "conversation.platform"));
   const base = { provider: "zernio" as const, platform, accountExternalId, accountName: str(pick(d, "account.name", "account.username")) };
   const conversationExternalId = String(pick(d, "conversationId", "conversation_id", "conversation.id", "message.conversationId") ?? "");
   const msg = pick(d, "message") ?? d;
   const messageId = str(pick(msg, "id", "messageId", "platformMessageId"));
   const externalEventId = String(pick(body, "id", "eventId", "event_id") ?? `${eventType}:${messageId ?? sha(JSON.stringify(body))}`);
-  const contactSrc = pick(d, "sender", "contact", "participant", "conversation.participant", "from");
-  const contact = contactSrc ? {
-    externalUserId: String(pick(contactSrc, "id", "platformId", "psid", "igsid", "phone", "wa_id") ?? ""),
-    username: str(pick(contactSrc, "username", "handle")),
-    displayName: str(pick(contactSrc, "name", "displayName", "fullName")),
-    phone: str(pick(contactSrc, "phone", "phoneNumber", "wa_id")),
-  } : null;
+  const msgSrc = (pick(d, "message") ?? d) as unknown;
+  const directionRaw = String(pick(msgSrc, "direction") ?? "").toLowerCase();
+  const isOutEvent = eventType === "message.sent" || directionRaw === "outgoing" || directionRaw === "out";
+  // message.received: клієнт - message.sender. message.sent: sender - це НАШ акаунт, клієнт - у conversation.participant*
+  const senderSrc = pick(msgSrc, "sender") ?? pick(d, "sender", "contact", "from");
+  const partId = str(pick(d, "conversation.participantId", "conversation.participant.id", "participant.id", "participantId"));
+  const partName = str(pick(d, "conversation.participantName", "conversation.participant.name", "participant.name", "participantName"));
+  const partUser = str(pick(d, "conversation.participantUsername", "conversation.participant.username", "participant.username", "participantUsername"));
+  const cleanName = (n: string | null) => (n && n.startsWith("@") ? null : n); // до першого повідомлення Zernio кладе @нік в participantName
+  let contact: { externalUserId: string; username: string | null; displayName: string | null; phone: string | null } | null = null;
+  if (!isOutEvent && senderSrc) {
+    contact = {
+      externalUserId: String(pick(senderSrc, "id", "platformId", "psid", "igsid", "phoneNumber", "phone", "wa_id") ?? partId ?? ""),
+      username: str(pick(senderSrc, "username", "handle")) ?? partUser ?? (partName?.startsWith("@") ? partName.slice(1) : null),
+      displayName: cleanName(str(pick(senderSrc, "name", "displayName", "fullName"))) ?? cleanName(partName),
+      phone: str(pick(senderSrc, "phoneNumber", "phone", "wa_id")),
+    };
+  } else if (partId) {
+    contact = {
+      externalUserId: partId,
+      username: partUser ?? (partName?.startsWith("@") ? partName.slice(1) : null),
+      displayName: cleanName(partName),
+      phone: platform === "whatsapp" ? partId : null,
+    };
+  } else if (senderSrc && !isOutEvent) {
+    contact = { externalUserId: String(pick(senderSrc, "id") ?? ""), username: str(pick(senderSrc, "username")), displayName: str(pick(senderSrc, "name")), phone: null };
+  }
   const at = toDate(pick(msg, "createdAt", "timestamp", "sentAt") ?? pick(body, "timestamp"));
   const events: NormalizedEvent[] = [];
 
   if (eventType === "message.received" || eventType === "message.sent") {
     if (!messageId || !conversationExternalId) return { externalEventId, eventType, events: [{ kind: "ignored", reason: "no message id" }] };
-    const out = eventType === "message.sent" || pick(msg, "direction") === "outgoing";
-    // [перевірити] sentVia: "api" - відправлено з CRM; null/"app"/"whatsapp_business_app" - з телефону
+    const out = isOutEvent;
+    if (!out && pick(d, "metadata.standby") === true) return { externalEventId, eventType, events: [{ kind: "ignored", reason: "standby" }] };
+    // sentVia за документацією: human, api, broadcast, sequence, workflow, comment_automation, bulk-api; null = невідомо
+    // api - відправлено з CRM; human або невідомо - з телефону; решта - автоматика (ChatPlace/розсилки)
     const sentVia = str(pick(msg, "sentVia", "sent_via", "source"));
-    const senderType = !out ? "client" : sentVia === "api" ? "user" : sentVia === "automation" ? "automation" : "native_app";
+    const senderType = !out ? "client" : sentVia === "api" ? "user" : sentVia && sentVia !== "human" ? "automation" : "native_app";
     const atts = (pick(msg, "attachments") ?? []) as any[];
     events.push({
       ...base, kind: "message", conversationExternalId, conversationKind: "direct",
