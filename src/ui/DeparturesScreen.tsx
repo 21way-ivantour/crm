@@ -56,7 +56,6 @@ function DepCard({ r }: { r: Row }) {
         <dt>Ціна</dt><dd>{eur(d.priceEur)}</dd>
         <dt>Аванс</dt><dd>{eur(d.advanceEur)}</dd>
         {r.fromBookings && <><dt>Сплачено</dt><dd>{eur(r.paidEur)}</dd>{expected < 0 ? <><dt>Переплата</dt><dd>{eur(-expected)}</dd></> : <><dt>Ще очікуємо</dt><dd>{eur(expected)}</dd></>}</>}
-        {d.fullPaymentDaysBefore != null && <><dt>Повна оплата</dt><dd>за {d.fullPaymentDaysBefore} днів до старту</dd></>}
         {d.status && <><dt>Статус</dt><dd>{d.status}</dd></>}
       </dl>
     </a>

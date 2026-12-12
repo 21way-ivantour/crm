@@ -120,6 +120,13 @@
       "when": 1797032302301,
       "tag": "0016_deals_updated_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797088503016,
+      "tag": "0017_dedupe_board_order",
+      "breakpoints": true
     }
   ]
 }

@@ -13,6 +13,7 @@ import { telegramAvatarPath } from "../connectors/unipile";
 import { addContact, createClient, findClientsByContact, mergeClients, suggestDuplicate } from "./clients";
 import { SYSTEM } from "./audit";
 import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManagerReply, tagDeal } from "./deals";
+import { ctaReferral } from "./cta";
 import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
 import {
@@ -200,6 +201,11 @@ async function upsertConversation(ex: Executor, accountId: string, ev: MessageEv
       title: sql`coalesce(excluded.title, ${schema.conversations.title})`,
     },
   }).returning();
+  // Розмову злито з іншою (дубль того самого чату) - нові повідомлення йдуть туди (записи 80-81)
+  if (c!.mergedIntoId) {
+    const target = await ex.query.conversations.findFirst({ where: eq(schema.conversations.id, c!.mergedIntoId) });
+    if (target) return target;
+  }
   return c!;
 }
 
@@ -333,6 +339,19 @@ async function resolveChat(ex: Executor, account: typeof schema.channelAccounts.
   return { kind: "direct", title: info.title, contact };
 }
 
+/**
+ * Наше повідомлення, відправлене з CRM, для якого прийшло відлуння: той самий текст, відправлене за 10 хв до/після,
+ * і ще не повʼязане з іншим відлунням. Файли без підпису - лише в межах 2 хв.
+ */
+export async function findCrmEcho(ex: Executor, conversationId: string, externalId: string, text: string | null, at: Date): Promise<string | null> {
+  const window = text ? 600 : 120;
+  const r = await ex.execute(sql`select id from messages where conversation_id = ${conversationId} and direction = 'out' and sender_type = 'user'
+      and external_id <> ${externalId} and coalesce(meta->>'platformMessageId', '') = '' and coalesce(text, '') = ${text ?? ""}
+      and abs(extract(epoch from sent_at - ${at.toISOString()}::timestamptz)) < ${window}
+    order by abs(extract(epoch from sent_at - ${at.toISOString()}::timestamptz)) limit 1`) as unknown as { id: string }[];
+  return r[0]?.id ?? null;
+}
+
 export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<IngestResult> {
   const account = await ensureAccount(ex, ev);
   if (ev.chatLookup) {
@@ -364,6 +383,16 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   if (m.direction === "out") {
     const ob = await ex.query.outboundMessages.findFirst({ where: and(eq(schema.outboundMessages.conversationId, conv.id), eq(schema.outboundMessages.externalId, m.externalId)) });
     if (ob) { senderType = "user"; senderUserId = ob.userId; }
+  }
+  // Відлуння повідомлення з CRM під іншим ID (запис 80): посередник повертає його з власним ID платформи, а CRM уже зберегла
+  // його з ID відповіді на відправку. Шукаємо наше повідомлення з тим самим текстом за останні хвилини і лише запамʼятовуємо ID платформи.
+  if (m.direction === "out" && senderType !== "user") {
+    const echo = await findCrmEcho(ex, conv.id, m.externalId, m.text, m.sentAt);
+    if (echo) {
+      await ex.update(schema.messages).set({ meta: sql`coalesce(${schema.messages.meta}, '{}'::jsonb) || ${JSON.stringify({ platformMessageId: m.externalId })}::jsonb` })
+        .where(eq(schema.messages.id, echo));
+      return { status: "duplicate", clientId };
+    }
   }
   // Догрузка історії: те саме повідомлення могло вже прийти вебхуком під іншим ID (Zernio: внутрішній ID проти ID Instagram)
   if (ev.history) {
@@ -422,7 +451,8 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
     if (inbound) {
       await contactsFromText(ex, clientId, m.text);
       // Пересланий рекламний пост: Meta не каже, що це реклама, - звіряємо з каталогом оголошень (запис 44)
-      const referral = ev.referral ?? (m.meta && (m.meta as { share?: string }).share ? await adForShare(ex, m.meta) : null);
+      // Заготовлений текст кнопки реклами «Написати» (записи 83-84) - теж реклама
+      const referral = ev.referral ?? (m.meta && (m.meta as { share?: string }).share ? await adForShare(ex, m.meta) : null) ?? await ctaReferral(ex, clientId, m.text, m.sentAt);
       dealId = await dealForInbound(ex, clientId, account.id, m.sentAt, referral, m.text, ev.inquiryHint);
     } else if (senderType === "user" || senderType === "native_app") {
       dealId = await dealForOutbound(ex, clientId, account.id, m.sentAt, senderUserId ?? conv.assignedUserId ?? null);

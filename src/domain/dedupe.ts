@@ -1,0 +1,80 @@
+/**
+ * Прибирання дублів переписки (записи 80-81). Нічого не видаляється: зайва копія повідомлення позначається meta.dupOf
+ * (і не показується), а розмова-дубль - merged_into_id (її повідомлення переносяться в основну розмову).
+ *
+ * 1) Відлуння повідомлення з CRM: CRM зберегла відправлене з ID відповіді, а посередник повернув його ще раз з ID платформи.
+ * 2) Архів Instagram і Zernio: те саме повідомлення з двох джерел (текст той самий, час у межах 5 с).
+ * 3) Дві розмови одного клієнта в одному акаунті (архів + Zernio) - зливаються в одну.
+ */
+import { sql } from "drizzle-orm";
+import type { Executor } from "../db/client";
+
+type R = { id: string };
+
+/** 1 + 2 у межах розмов (усіх або однієї) */
+async function markMessageDups(ex: Executor, conversationId?: string) {
+  const conv = conversationId ? sql`and a.conversation_id = ${conversationId}` : sql``;
+  // Відлуння: наше повідомлення з CRM (sender_type = user) і така сама вихідна копія від посередника
+  const echoes = await ex.execute(sql`with pairs as (
+      select distinct on (b.id) b.id as dup, a.id as keep, b.external_id as ext
+      from messages a join messages b on b.conversation_id = a.conversation_id and b.id <> a.id
+        and b.direction = 'out' and b.sender_type <> 'user' and coalesce(b.text, '') = coalesce(a.text, '')
+        and b.sent_at between a.sent_at - interval '10 minutes' and a.sent_at + interval '10 minutes'
+        and (coalesce(a.text, '') <> '' or abs(extract(epoch from b.sent_at - a.sent_at)) < 120)
+      where a.direction = 'out' and a.sender_type = 'user' ${conv}
+        and (a.meta->>'dupOf') is null and (b.meta->>'dupOf') is null
+      order by b.id, abs(extract(epoch from b.sent_at - a.sent_at)))
+    update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', p.keep::text)
+    from pairs p where m.id = p.dup returning m.id, p.keep, p.ext`) as unknown as { id: string; keep: string; ext: string }[];
+  for (const e of echoes) {
+    await ex.execute(sql`update messages set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('platformMessageId', ${e.ext}::text)
+      where id = ${e.keep} and coalesce(meta->>'platformMessageId', '') = ''`);
+  }
+  // Архів проти живого джерела: залишаємо живе (у нього справжній ID для реакцій і редагувань)
+  const archive = await ex.execute(sql`with pairs as (
+      select distinct on (b.id) b.id as dup, a.id as keep
+      from messages a join messages b on b.conversation_id = a.conversation_id and b.id <> a.id
+        and b.direction = a.direction and coalesce(b.text, '') = coalesce(a.text, '')
+        and b.sent_at between a.sent_at - interval '5 seconds' and a.sent_at + interval '5 seconds'
+      where coalesce(a.meta->>'archive', '') <> 'true' and b.meta->>'archive' = 'true' ${conv}
+        and (a.meta->>'dupOf') is null and (b.meta->>'dupOf') is null
+      order by b.id, abs(extract(epoch from b.sent_at - a.sent_at)))
+    update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', p.keep::text)
+    from pairs p where m.id = p.dup returning m.id`) as unknown as R[];
+  return echoes.length + archive.length;
+}
+
+/** 3: розмови-дублі одного клієнта в одному акаунті */
+async function mergeDuplicateConversations(ex: Executor, clientId?: string) {
+  const cl = clientId ? sql`and client_id = ${clientId}` : sql``;
+  const groups = await ex.execute(sql`select client_id, channel_account_id,
+      array_agg(id::text order by (external_id like 'archive:%'), (select count(*) from messages m where m.conversation_id = c.id) desc, created_at) as ids
+    from conversations c where kind = 'direct' and client_id is not null and merged_into_id is null and external_id not like 'comments:%' and external_id not like 'lead:%' ${cl}
+    group by client_id, channel_account_id having count(*) > 1`) as unknown as { client_id: string; channel_account_id: string; ids: string[] }[];
+  let merged = 0;
+  for (const g of groups) {
+    const [keep, ...rest] = g.ids;
+    for (const other of rest) {
+      // Повідомлення переносимо; однакові ID (те саме повідомлення в обох) лишаються в дублі
+      await ex.execute(sql`update messages m set conversation_id = ${keep} where m.conversation_id = ${other}
+        and not exists (select 1 from messages k where k.conversation_id = ${keep} and k.external_id = m.external_id)`);
+      await ex.execute(sql`update outbound_messages set conversation_id = ${keep} where conversation_id = ${other}`);
+      await ex.execute(sql`update notes set conversation_id = ${keep} where conversation_id = ${other}`);
+      await ex.execute(sql`update conversations k set
+          last_message_at = greatest(k.last_message_at, o.last_message_at), last_inbound_at = greatest(k.last_inbound_at, o.last_inbound_at),
+          last_outbound_at = greatest(k.last_outbound_at, o.last_outbound_at), unread_count = k.unread_count + o.unread_count
+        from conversations o where k.id = ${keep} and o.id = ${other}`);
+      await ex.execute(sql`update conversations set merged_into_id = ${keep}, unread_count = 0 where id = ${other}`);
+      merged++;
+    }
+    await markMessageDups(ex, keep);
+  }
+  return merged;
+}
+
+/** Повне прибирання: worker раз на ~10 хв і після імпорту архіву / автозвʼязки */
+export async function dedupeConversations(ex: Executor, opts: { clientId?: string; messages?: boolean } = {}) {
+  const conversations = await mergeDuplicateConversations(ex, opts.clientId);
+  const messages = opts.messages ? await markMessageDups(ex) : 0;
+  return { conversations, messages };
+}

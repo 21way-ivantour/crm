@@ -268,7 +268,17 @@ export async function getClientCard(ex: Executor, clientId: string) {
     id: m.id, mergedClientId: m.mergedClientId, reason: m.reason, createdAt: m.createdAt,
     mergedName: mergedNames.find((n) => n.id === m.mergedClientId)?.displayName ?? "—",
   }));
-  return { client: c, contacts, identities, deals, touchpoints: await withAdNames(ex, touchpoints), tags, merges };
+  // Та сама людина в тому самому акаунті двічі (архів Instagram + Zernio) - показуємо один раз (запис 81)
+  const nick = (v: string | null | undefined) => (v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const seen = new Set<string>();
+  const uniq = [...identities].sort((a, b) => Number(a.identity.externalUserId.startsWith("archive:")) - Number(b.identity.externalUserId.startsWith("archive:")))
+    .filter((i) => {
+      const k = `${i.account.id}:${nick(i.identity.username) || i.identity.externalUserId}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  return { client: c, contacts, identities: uniq, deals, touchpoints: await withAdNames(ex, touchpoints), tags, merges };
 }
 
 /** Назви оголошення, кампанії й групи з довідника рекламного кабінету, якщо в дотику лише ID */

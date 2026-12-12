@@ -43,7 +43,14 @@ export async function sendOne(outboundId: string) {
   const now = new Date();
   return db.transaction(async (tx) => {
     const [u] = await tx.update(schema.outboundMessages).set({ status: "sent", externalId, sentAt: now }).where(eq(schema.outboundMessages.id, ob.id)).returning();
-    await tx.insert(schema.messages).values({
+    // Відлуння могло прийти раніше за відповідь на відправку (запис 80): тоді це те саме повідомлення - робимо його нашим
+    const early = await tx.execute(sql`select id, external_id from messages where conversation_id = ${conv.id} and direction = 'out' and sender_type <> 'user'
+        and external_id <> ${externalId} and coalesce(text, '') = ${ob.text ?? ""} and sent_at > ${new Date(now.getTime() - 600_000).toISOString()}::timestamptz
+      order by sent_at desc limit 1`) as unknown as { id: string; external_id: string }[];
+    if (early[0]) {
+      await tx.update(schema.messages).set({ senderType: "user", senderUserId: ob.userId, meta: sql`coalesce(${schema.messages.meta}, '{}'::jsonb) || ${JSON.stringify({ platformMessageId: early[0].external_id, crmId: externalId })}::jsonb` })
+        .where(eq(schema.messages.id, early[0].id));
+    } else await tx.insert(schema.messages).values({
       conversationId: conv.id, clientId: conv.clientId, externalId, direction: "out", senderType: "user", senderUserId: ob.userId,
       text: ob.text, sentAt: now, source: acc.provider,
     }).onConflictDoUpdate({

@@ -9,12 +9,14 @@ import { generateAutoTasks } from "../domain/tasks";
 import { downloadPendingAttachments } from "./attachments";
 import { runProductAutomation } from "../domain/automation";
 import { enrichZernioProfiles } from "../domain/enrich";
-import { runHistoryBackfill, runSyncJobs } from "../domain/history";
+import { runHistoryBackfill, runRecentChats, runSyncJobs } from "../domain/history";
 import { runAdSpendSync, runAdSync } from "../domain/ads";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
 import { runKommoImport } from "../domain/kommo";
 import { autoLinkClients } from "../domain/autolink";
+import { dedupeConversations } from "../domain/dedupe";
+import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
 
 let stopping = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,12 +32,20 @@ async function tick(n: number) {
   let history = 0;
   if (n % 2 === 1) history += await runHistoryBackfill(4).catch((e) => { console.error("Догрузка історії:", e); return 0; });
   if (n % 5 === 2) history += await runSyncJobs().catch((e) => { console.error("Завантаження історії акаунта:", e); return 0; });
+  // Свіжі чати всіх акаунтів - приблизно раз на 3-5 хв (запис 89)
+  if (n % 100 === 60) history += await runRecentChats().catch((e) => { console.error("Свіжі чати:", e); return 0; });
   // Імпорт архіву Instagram (запис 42) - порціями по 15 розмов
   if (n % 2 === 0) history += await runArchiveImport(15).catch((e) => { console.error("Імпорт архіву Instagram:", e); return 0; });
   // Ретро-дані з Kommo (записи 69, 70) - сторінка з 250 угод приблизно раз на 10 секунд
   if (n % 5 === 4) history += await runKommoImport().catch((e) => { console.error("Імпорт Kommo:", e); return 0; });
   // Автозвʼязка карток (запис 62): таблиця / Kommo ↔ переписка - приблизно раз на 10 хвилин
   if (n % 300 === 15) await autoLinkClients(db).then((r) => { if (r.merged) console.log("Автозвʼязка:", r); }).catch((e) => console.error("Автозвʼязка:", e));
+  // Дублі переписки (записи 80-81): розмови-дублі - раз на ~10 хв; повний прохід по повідомленнях - після запуску і раз на ~5 год
+  if (n % 300 === 45 || n === 20) await dedupeConversations(db, { messages: n === 20 || n % 9000 === 45 })
+    .then((r) => { if (r.conversations || r.messages) console.log("Дублі переписки:", r); }).catch((e) => console.error("Дублі переписки:", e));
+  // Реклама за заготовленими текстами і напрямки угод (записи 83-84) - порціями, поки є що перевіряти
+  if (n % 10 === 6) history += await runCtaBackfill(db).then((r) => r.checked).catch((e) => { console.error("Заготовлені тексти реклами:", e); return 0; });
+  if (n % 10 === 9) history += await runDirectionBackfill(db).then((r) => r.checked).catch((e) => { console.error("Напрямки угод:", e); return 0; });
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
   if (n % 10 === 8) history += await runAdSpendSync(10).catch((e) => { console.error("Витрати реклами:", e); return 0; });

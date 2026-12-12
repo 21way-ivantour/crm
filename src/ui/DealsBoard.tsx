@@ -16,6 +16,17 @@ const EDGE = 110; // зона біля краю, де дошка сама про
 const MAX_SPEED = 26;
 
 /** Воронка угод: колонки-етапи, перетягування картки змінює етап, дошку можна тягнути рукою */
+/** Колонка дошки: спершу нові/без місця (за активністю), далі - як менеджер розставив (запис 85) */
+function sortColumn(items: Row[]) {
+  return [...items].sort((a, b) => {
+    const pa = a.deal.boardPosition ?? null, pb = b.deal.boardPosition ?? null;
+    if (pa == null && pb == null) return new Date(b.deal.lastActivityAt).getTime() - new Date(a.deal.lastActivityAt).getTime();
+    if (pa == null) return -1;
+    if (pb == null) return 1;
+    return pa - pb;
+  });
+}
+
 export function DealsBoard() {
   const me = useMe();
   const tabs = useTabs();
@@ -37,6 +48,8 @@ export function DealsBoard() {
   const setData = (rows: Row[] | null) => setPage(rows ? { rows, stamp: "" } : null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  // Куди впаде картка всередині колонки: перед цією угодою (null - в кінець) - запис 85
+  const [dropBefore, setDropBefore] = useState<{ stageId: string; id: string | null } | null>(null);
   const [lost, setLost] = useState<{ row: Row; stageId: string } | null>(null);
   const [settings, setSettings] = useState(false);
   const [newPipe, setNewPipe] = useState(false);
@@ -122,6 +135,24 @@ export function DealsBoard() {
     }
   }
 
+  /** Кинули картку в колонку: зміна етапу (якщо інший) і місце в колонці */
+  async function drop(row: Row, stageId: string, column: Row[], beforeId: string | null) {
+    const ids = column.map((x) => x.deal.id).filter((id) => id !== row.deal.id);
+    const at = beforeId ? ids.indexOf(beforeId) : -1;
+    ids.splice(at < 0 ? ids.length : at, 0, row.deal.id);
+    const sameStage = row.deal.stageId === stageId;
+    if (!sameStage) {
+      const st = p?.stages.find((x) => x.id === stageId);
+      // Етап «Втрачено» потребує причини - там порядок не важливий
+      if (st?.kind === "lost") return move(row, stageId);
+      await move(row, stageId);
+    }
+    const pos = new Map(ids.map((id, i) => [id, i + 1]));
+    setData((data ?? []).map((r) => (pos.has(r.deal.id) ? { ...r, deal: { ...r.deal, stageId, boardPosition: pos.get(r.deal.id)! } } : r)));
+    try { await api("/api/deals/order", { body: { stageId, ids } }); reload(); }
+    catch (e) { toast((e as ApiError).message, true); reload(); }
+  }
+
   function onPipelinesChanged(code?: string) {
     invalidateRef("/api/pipelines");
     reloadPipes();
@@ -153,13 +184,24 @@ export function DealsBoard() {
         <div ref={board} className={`board ${grabbing ? "grabbing" : ""}`} onMouseDown={onMouseDown} onDragOver={onBoardDragOver}
           style={{ flex: 1, height: "auto", minHeight: 0 }}>
           {p.stages.map((s) => {
-            const items = rows.filter((r) => r.deal.stageId === s.id);
-            const sum = items.reduce((a, r) => a + Number(r.deal.amountEur ?? 0), 0);
+            const items = sortColumn(rows.filter((r) => r.deal.stageId === s.id));
+            // Сума - лише для угод з авансом (запис 82)
+            const sum = items.reduce((a, r) => a + (r.deal.advancePaidAt ? Number(r.deal.amountEur ?? 0) : 0), 0);
             return (
               <div key={s.id} className={`col ${over === s.id ? "drop" : ""}`}
-                onDragOver={(e) => { if (canEdit && dragId) { e.preventDefault(); setOver(s.id); } }}
+                onDragOver={(e) => {
+                  if (!canEdit || !dragId) return;
+                  e.preventDefault(); setOver(s.id);
+                  if (!(e.target as HTMLElement).closest(".deal") && (dropBefore?.stageId !== s.id || dropBefore.id !== null)) setDropBefore({ stageId: s.id, id: null });
+                }}
                 onDragLeave={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(null); }}
-                onDrop={(e) => { e.preventDefault(); setOver(null); const r = rows.find((x) => x.deal.id === dragId); if (r) move(r, s.id); setDragId(null); }}>
+                onDrop={(e) => {
+                  e.preventDefault(); setOver(null);
+                  const r = rows.find((x) => x.deal.id === dragId);
+                  const before = dropBefore?.stageId === s.id ? dropBefore.id : null;
+                  setDropBefore(null); setDragId(null);
+                  if (r) drop(r, s.id, items, before);
+                }}>
                 <div className="col-head" style={{ borderTop: `3px solid ${s.color ?? "var(--hairline)"}`, borderRadius: "var(--r-md) var(--r-md) 0 0" }}>
                   <span className="dot" style={{ background: s.color ?? "var(--muted)" }} />
                   <span className="ellipsis" style={{ flex: 1 }}>{s.name}</span>
@@ -168,9 +210,17 @@ export function DealsBoard() {
                 {sum > 0 && <div className="small muted" style={{ padding: "0 14px 8px" }}>{eur(sum)}</div>}
                 <div className="col-body">
                   {items.map((r) => (
-                    <div key={r.deal.id} className={`deal ${dragId === r.deal.id ? "dragging" : ""}`} draggable={canEdit}
+                    <div key={r.deal.id} className={`deal ${dragId === r.deal.id ? "dragging" : ""} ${dropBefore?.stageId === s.id && dropBefore.id === r.deal.id && dragId !== r.deal.id ? "drop-before" : ""}`} draggable={canEdit}
                       onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.deal.id); e.dataTransfer.effectAllowed = "move"; setDragId(r.deal.id); }}
-                      onDragEnd={() => { setDragId(null); setOver(null); }}
+                      onDragEnd={() => { setDragId(null); setOver(null); setDropBefore(null); }}
+                      onDragOver={(e) => {
+                        if (!canEdit || !dragId || dragId === r.deal.id) return;
+                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        const after = e.clientY > rect.top + rect.height / 2;
+                        const idx = items.findIndex((x) => x.deal.id === r.deal.id);
+                        const id = after ? items[idx + 1]?.deal.id ?? null : r.deal.id;
+                        if (dropBefore?.stageId !== s.id || dropBefore.id !== id) setDropBefore({ stageId: s.id, id });
+                      }}
                       onClick={() => tabs.open(r.deal.clientId, r.clientName, { deal: r.deal.id })}>
                       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                         <Avatar name={r.clientName} src={r.clientAvatar} size="sm" />
@@ -183,12 +233,13 @@ export function DealsBoard() {
                       {r.lastText && <div className={`deal-last ${r.lastDir === "in" ? "waiting" : ""}`} title={r.lastDir === "in" ? "Останнє повідомлення від клієнта" : "Останнє повідомлення від нас"}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
                       <div className="deal-foot">
                         <SourcePill type={r.deal.inquiryType} />
-                        {r.deal.amountEur && <span className="small" style={{ fontWeight: 600 }}>{eur(r.deal.amountEur)}</span>}
+                        {r.deal.amountEur && r.deal.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.deal.amountEur)}</span>}
                         <span className="small muted" style={{ marginLeft: "auto" }}>{timeShort(r.deal.lastActivityAt)}</span>
                         {r.deal.responsibleUserId && <Avatar name={users?.find((u) => u.id === r.deal.responsibleUserId)?.fullName} size="sm" />}
                       </div>
                     </div>
                   ))}
+                  {dragId && over === s.id && dropBefore?.stageId === s.id && dropBefore.id === null && items.length > 0 && <div className="drop-end" />}
                 </div>
               </div>
             );

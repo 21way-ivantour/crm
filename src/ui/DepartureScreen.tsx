@@ -5,7 +5,9 @@ import { DepartureDealsModal } from "./DashboardScreen";
 import { Empty } from "./components";
 import { eur } from "./format";
 import { day, passportSoon, type Member } from "./MembersBox";
-import { useTabs } from "./Shell";
+import { canDo, useMe, useTabs } from "./Shell";
+import { api, ApiError } from "./api";
+import { toast } from "./components";
 import { useData } from "./useData";
 import { useStored } from "./useData";
 
@@ -14,7 +16,10 @@ type Dep = {
   direction: string | null; openDeals: number; booked: number; fromBookings: boolean; paidEur: string; expectedEur: string;
 };
 
-type Col = { key: string; label: string; get: (m: Member) => string | number | null; money?: boolean; date?: boolean; wide?: boolean };
+type Col = { key: string; label: string; get: (m: Member) => string | number | null; money?: boolean; date?: boolean; wide?: boolean;
+  /** Редагується прямо в таблиці (запис 87): поле броні і вид поля */
+  edit?: { field: "visaSubmitted" | "visaSubmittedAt" | "visaReceived" | "visaReceivedAt"; kind: "visa" | "date" | "check" }; link?: boolean };
+export const VISA_STATUSES = ["Потрібна віза", "Ми подали", "Подався сам", "Не потрібна"];
 const plan = (m: Member, k: "advance" | "second" | "final", f: "amount" | "due") => m.plan?.[k]?.[f] ?? null;
 const COLS: Col[] = [
   { key: "contractNo", label: "№ договору", get: (m) => m.contractNo },
@@ -43,15 +48,38 @@ const COLS: Col[] = [
   { key: "balance", label: "Залишок, €", get: (m) => m.balanceEur, money: true },
   { key: "status", label: "Статус", get: (m) => m.status },
   { key: "due", label: "Оплатити до", get: (m) => m.dueDate, date: true },
-  { key: "visa", label: "Подали на візу", get: (m) => m.visaSubmitted },
-  { key: "visaAt", label: "Дата подачі", get: (m) => m.visaSubmittedAt, date: true },
-  { key: "visaOk", label: "Візу отримано", get: (m) => (m.visaReceived ? "так" : null) },
-  { key: "visaOkAt", label: "Дата отримання", get: (m) => m.visaReceivedAt, date: true },
+  { key: "visa", label: "Віза", get: (m) => m.visaSubmitted, edit: { field: "visaSubmitted", kind: "visa" } },
+  { key: "visaAt", label: "Дата подачі", get: (m) => m.visaSubmittedAt, date: true, edit: { field: "visaSubmittedAt", kind: "date" } },
+  { key: "visaOk", label: "Візу отримано", get: (m) => (m.visaReceived ? "так" : null), edit: { field: "visaReceived", kind: "check" } },
+  { key: "visaOkAt", label: "Дата отримання", get: (m) => m.visaReceivedAt, date: true, edit: { field: "visaReceivedAt", kind: "date" } },
+  { key: "contractUrl", label: "Договір", get: (m) => m.contractUrl, link: true },
   { key: "extra", label: "Додаткові дні", get: (m) => m.extraDays },
   { key: "room", label: "Проживання (з ким)", get: (m) => m.accommodation, wide: true },
   { key: "payMethod", label: "Як планує оплатити", get: (m) => m.payMethod },
   { key: "comment", label: "Коментар", get: (m) => m.comment, wide: true },
 ];
+
+/** Клітинка, що редагується в таблиці: зберігається одразу, без вікон */
+function EditCell({ c, m, canEdit, onSaved }: { c: Col; m: Member; canEdit: boolean; onSaved: () => void }) {
+  const e = c.edit!;
+  const save = async (v: string | boolean | null) => {
+    try { await api(`/api/bookings/${m.id}/member`, { method: "PUT", body: { booking: { [e.field]: v } } }); onSaved(); }
+    catch (err) { toast((err as ApiError).message, true); }
+  };
+  const stop = (ev: React.SyntheticEvent) => ev.stopPropagation();
+  if (e.kind === "check") return <input type="checkbox" aria-label="Візу отримано" disabled={!canEdit} checked={m.visaReceived} onClick={stop} onChange={(ev) => save(ev.target.checked)} />;
+  if (e.kind === "visa") {
+    const v = m.visaSubmitted ?? "";
+    return (
+      <select className="cell-input" aria-label="Віза" disabled={!canEdit} value={v} onClick={stop} onChange={(ev) => save(ev.target.value || null)}>
+        <option value="">—</option>
+        {[...new Set([...VISA_STATUSES, v].filter(Boolean))].map((x) => <option key={x}>{x}</option>)}
+      </select>
+    );
+  }
+  const v = (c.get(m) as string | null)?.slice(0, 10) ?? "";
+  return <input type="date" className="cell-input" aria-label={c.label} disabled={!canEdit} value={v} onClick={stop} onChange={(ev) => save(ev.target.value || null)} />;
+}
 
 const show = (c: Col, m: Member) => {
   const v = c.get(m);
@@ -76,7 +104,8 @@ function download(title: string, rows: Member[]) {
 export function DepartureScreen({ id }: { id: string }) {
   const tabs = useTabs();
   const { data: deps } = useData<Dep[]>("/api/departures");
-  const { data } = useData<Member[]>(`/api/departures/${id}/travellers`, 60000);
+  const { data, reload } = useData<Member[]>(`/api/departures/${id}/travellers`, 60000);
+  const canEdit = canDo(useMe(), "bookings", "edit");
   const [sort, setSort] = useStored<{ key: string; dir: 1 | -1 }>("crm.dep.sort", { key: "contractNo", dir: 1 });
   const [showCancelled, setShowCancelled] = useState(false);
   const [deals, setDeals] = useState(false);
@@ -142,7 +171,9 @@ export function DepartureScreen({ id }: { id: string }) {
                   <td className="sticky-col muted">{i + 1}</td>
                   {COLS.map((c) => (
                     <td key={c.key} className={[c.money ? "num" : "", c.wide ? "wide" : "", c.key === "passportValid" && passportSoon(m.passportValidUntil) ? "warn" : "", c.key === "balance" && Number(m.balanceEur) > 0 ? "due" : ""].join(" ").trim() || undefined}>
-                      {show(c, m)}
+                      {c.edit ? <EditCell c={c} m={m} canEdit={canEdit} onSaved={reload} />
+                        : c.link && m.contractUrl ? <a href={m.contractUrl} target="_blank" rel="noreferrer" className="link-accent" onClick={(ev) => ev.stopPropagation()}>Відкрити ↗</a>
+                        : show(c, m)}
                     </td>
                   ))}
                 </tr>

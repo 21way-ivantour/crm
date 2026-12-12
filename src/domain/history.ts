@@ -19,6 +19,7 @@ import { createDeal, findOpenDeal, hasEarlierDeals, tagDeal } from "./deals";
 import { SYSTEM } from "./audit";
 import { STAGE } from "./refs";
 import { adForShare } from "./adMatch";
+import { ctaReferral } from "./cta";
 import { classifyAd, isAdReferral, recordTouchpoint, tagForInquiry, type InquiryType, type Referral } from "./touchpoints";
 
 /**
@@ -127,6 +128,12 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
       .orderBy(asc(schema.messages.sentAt)).limit(3);
     for (const r of shares) { ad = await adForShare(ex, r.meta); if (ad) break; }
   }
+  // Перші повідомлення клієнта - заготовлений текст кнопки реклами? (записи 83-84)
+  if (!ad) {
+    const firstIn = await ex.select({ text: schema.messages.text, sentAt: schema.messages.sentAt }).from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "in"))).orderBy(asc(schema.messages.sentAt)).limit(2);
+    for (const r of firstIn) { ad = await ctaReferral(ex, clientId, r.text, r.sentAt); if (ad) break; }
+  }
   const open = await findOpenDeal(ex, clientId);
   if (open) {
     // «Менеджер написав першим», хоча клієнт писав раніше - це вхідне звернення
@@ -148,19 +155,35 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
   const last = conv.lastMessageAt;
   if (!first || !last) return;
   if (account.provider !== "unipile" && Date.now() - last.getTime() > RECENT_MS) return;
-  if (await hasEarlierDeals(ex, clientId)) return;
-  const anyOut = await ex.query.messages.findFirst({ where: and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "out"), sql`${schema.messages.senderType} <> 'automation'`) });
-  let inquiryType: InquiryType = first.direction === "in" ? "organic" : "outbound";
+  // Були угоди (закриті, з Kommo чи таблиці): нова угода, якщо після закриття останньої переписка відновилась - свіжа (запис 89)
+  let since: Date | null = null;
+  let repeat = false;
+  if (await hasEarlierDeals(ex, clientId)) {
+    if (Date.now() - last.getTime() > RECENT_MS) return;
+    const [lastDeal] = await ex.execute(sql`select max(coalesce(closed_at, last_activity_at, created_at)) as at, bool_or(status = 'won' or advance_paid_at is not null) as won
+      from deals where client_id = ${clientId} and deleted_at is null`) as unknown as { at: string | null; won: boolean | null }[];
+    since = lastDeal?.at ? new Date(lastDeal.at) : null;
+    repeat = !!lastDeal?.won;
+    if (since && last.getTime() <= since.getTime() + 60_000) return;
+  }
+  const firstNew = since ? await ex.query.messages.findFirst({
+    where: and(eq(schema.messages.conversationId, convId), sql`${schema.messages.senderType} <> 'automation'`, sql`${schema.messages.sentAt} > ${since.toISOString()}::timestamptz`),
+    orderBy: asc(schema.messages.sentAt),
+  }) : first;
+  if (!firstNew) return;
+  const anyOut = await ex.query.messages.findFirst({ where: and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "out"), sql`${schema.messages.senderType} <> 'automation'`,
+    ...(since ? [sql`${schema.messages.sentAt} > ${since.toISOString()}::timestamptz`] : [])) });
+  let inquiryType: InquiryType = firstNew.direction === "in" ? (repeat ? "repeat" : "organic") : "outbound";
   let tp;
-  if (ad && first.direction === "in") {
+  if (ad && firstNew.direction === "in" && !since) {
     const cls = await classifyAd(ex, ad);
     inquiryType = cls.inquiryType;
-    tp = await recordTouchpoint(ex, { ...cls, clientId, occurredAt: first.sentAt, channelAccountId: account.id, inquiryType, referral: ad });
+    tp = await recordTouchpoint(ex, { ...cls, clientId, occurredAt: firstNew.sentAt, channelAccountId: account.id, inquiryType, referral: ad });
   } else {
-    tp = await recordTouchpoint(ex, { clientId, occurredAt: first.sentAt, channelAccountId: account.id, inquiryType, referral: null });
+    tp = await recordTouchpoint(ex, { clientId, occurredAt: firstNew.sentAt, channelAccountId: account.id, inquiryType, referral: null });
   }
   const { deal } = await createDeal(ex, SYSTEM, {
-    clientId, inquiryType, isRepeat: false, at: first.sentAt, touchpointId: tp.id, directionId: tp.directionId,
+    clientId, inquiryType, isRepeat: repeat, at: firstNew.sentAt, touchpointId: tp.id, directionId: tp.directionId,
     stageCode: anyOut ? STAGE.inWork : STAGE.newInquiry,
     // Відповідальний - менеджер, чий це акаунт (Telegram менеджера), якщо задано на «Інтеграціях»
     responsibleUserId: account.ownerUserId ?? null,
@@ -284,4 +307,23 @@ export async function syncStatus() {
   const counts = await db.execute(sql`select channel_account_id as id, count(*)::int as total,
     count(*) filter (where history_synced_at is not null)::int as synced from conversations group by channel_account_id`);
   return { jobs, counts: counts as unknown as { id: string; total: number; synced: number }[] };
+}
+
+/**
+ * Свіжі чати кожні кілька хвилин (запис 89): перша сторінка списку чатів кожного акаунта. Новий чат, який менеджер почав
+ * з телефону, зʼявляється в CRM, навіть якщо посередник не надіслав подію, - далі догрузка створить угоду.
+ */
+export async function runRecentChats() {
+  const accounts = await db.select().from(schema.channelAccounts)
+    .where(and(eq(schema.channelAccounts.isActive, true), sql`${schema.channelAccounts.provider} in ('zernio','unipile')`));
+  let found = 0;
+  for (const a of accounts) {
+    try {
+      const page = a.provider === "unipile" ? await remote.unipileChats(a.externalId, null) : await remote.zernioConversations(a.externalId, null);
+      for (const item of page.items.slice(0, 50)) if (await conversationFromList(a, item)) found++;
+    } catch (e) {
+      console.error("Свіжі чати:", a.name, (e as Error).message);
+    }
+  }
+  return found;
 }

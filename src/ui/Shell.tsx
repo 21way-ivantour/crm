@@ -34,7 +34,7 @@ const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name
 
 // ---------- Вкладки клієнтів (Журнал правок, запис 3): одна вкладка на клієнта, переживають оновлення сторінки ----------
 type Tab = { id: string; name: string };
-type TabsApi = { tabs: Tab[]; open: (id: string, name?: string, opts?: { deal?: string }) => void; openMany: (items: { id: string; name: string; deal?: string | null }[]) => void; close: (id: string) => void; rename: (id: string, name: string) => void };
+type TabsApi = { tabs: Tab[]; open: (id: string, name?: string, opts?: { deal?: string }) => void; openMany: (items: { id: string; name: string; deal?: string | null }[]) => void; close: (id: string) => void; closeAll: () => void; rename: (id: string, name: string) => void };
 const TabsCtx = createContext<TabsApi | null>(null);
 export const useTabs = () => useContext(TabsCtx)!;
 const TABS_KEY = "crm.clientTabs";
@@ -74,6 +74,11 @@ function useClientTabs(): TabsApi {
       router.push(nb ? `/clients/${nb.id}` : "/clients");
     }
   };
+  /** Закрити всі вкладки (запис 86); якщо відкрита картка клієнта - повертаємось на «Угоди» */
+  const closeAll = () => {
+    save([]);
+    if (path.startsWith("/clients/")) router.push("/deals");
+  };
   const rename = useCallback((id: string, name: string) => {
     setTabs((cur) => {
       if (!cur.some((t) => t.id === id && t.name !== name)) return cur;
@@ -82,7 +87,7 @@ function useClientTabs(): TabsApi {
       return next;
     });
   }, []);
-  return { tabs, open, openMany, close, rename };
+  return { tabs, open, openMany, close, closeAll, rename };
 }
 
 function TabsBar({ tabs }: { tabs: TabsApi }) {
@@ -113,6 +118,9 @@ function TabsBar({ tabs }: { tabs: TabsApi }) {
           </div>
         );
       })}
+      {tabs.tabs.length > 1 && (
+        <button className="ctab-close-all" onClick={tabs.closeAll} title="Закрити всі відкриті вкладки клієнтів">Закрити всі</button>
+      )}
     </div>
   );
 }

@@ -101,7 +101,7 @@ export async function moveDeal(ex: Executor, actor: Actor, dealId: string, toSta
     if (other && other.id !== d.id) throw new AppError("open_deal_exists", "У клієнта вже є відкрита угода в цій воронці");
   }
   const [u] = await ex.update(schema.deals).set({
-    stageId: toStageId, status, stageChangedAt: at, updatedAt: at,
+    stageId: toStageId, status, stageChangedAt: at, updatedAt: at, boardPosition: null,
     closedAt: status === "open" ? null : at, lostReason: status === "lost" ? opts.lostReason ?? null : null,
   }).where(eq(schema.deals.id, dealId)).returning();
   await ex.insert(schema.dealStageHistory).values({ dealId, fromStageId: d.stageId, toStageId, byUserId: actor.userId, reason: opts.reason ?? "manual", at });
@@ -179,6 +179,15 @@ export async function markDealRead(ex: Executor, dealId: string) {
 }
 
 /** Перелік угод для дошки/списку з урахуванням прав (усі / свої / свої воронки) */
+/** Порядок карток у колонці дошки (запис 85): ids - угоди етапу в потрібному порядку зверху вниз */
+export async function setBoardOrder(ex: Executor, actor: Actor, stageId: string, ids: string[]) {
+  if (!ids.length) return { ok: true };
+  await ex.execute(sql`update deals d set board_position = x.pos from unnest(${sql.raw(`ARRAY[${ids.map((i) => `'${i.replace(/[^0-9a-f-]/gi, "")}'`).join(",")}]::uuid[]`)}) with ordinality as x(id, pos)
+    where d.id = x.id and d.stage_id = ${stageId} and d.deleted_at is null`);
+  await audit(ex, actor, "deal.order", "stage", stageId, { count: ids.length });
+  return { ok: true };
+}
+
 type ListFilter = {
   pipelineCode?: string; stageId?: string; responsibleUserId?: string; status?: "open" | "won" | "lost";
   inquiryType?: InquiryType; unreadOnly?: boolean; limit?: number; offset?: number; filter?: Filter;

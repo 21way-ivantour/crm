@@ -24,7 +24,7 @@ export type Member = {
 
 export const ROLES = ["Сам", "Дружина", "Чоловік", "Син", "Донька", "Мама", "Тато", "Друг", "Подруга", "Інше"];
 const CHILD = new Set(["Син", "Донька", "Дитина"]);
-const VISA = ["Ми подали", "Подався сам", "Не потрібна"];
+const VISA = ["Потрібна віза", "Ми подали", "Подався сам", "Не потрібна"];
 const STATUS_COLOR: Record<string, string> = { "Очікує оплати": "var(--accent2)", "Прострочено": "#dc2626", "Оплачено": "var(--accent)", "Дитина": "var(--muted)", "Відміна": "var(--muted)" };
 export const day = (s: string | null | undefined) => (s ? new Date(`${s}T12:00:00Z`).toLocaleDateString("uk-UA") : "—");
 const num = (s: string) => s.replace(",", ".").replace(/[\s€]/g, "");

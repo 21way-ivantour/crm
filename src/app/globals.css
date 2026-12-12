@@ -565,3 +565,11 @@ a.dep-card { color: inherit; text-decoration: none; display: block; }
 .link-btn { display: block; max-width: 100%; text-align: left; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 @media (max-width: 1280px) { .stats-row.kpi6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .stats-row.kpi6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .chart-pair { grid-template-columns: 1fr; } }
+/* Редагування в таблиці виїзду (запис 87) */
+.cell-input { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 3px 4px; font-size: 13px; max-width: 150px; }
+.cell-input:hover:not(:disabled), .cell-input:focus { border-color: var(--hairline); background: var(--canvas); outline: none; }
+.ctab-close-all { margin-left: auto; align-self: center; flex-shrink: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: var(--r-full); white-space: nowrap; position: sticky; right: 0; background: var(--surface-soft); }
+.ctab-close-all:hover { background: var(--surface-strong); color: var(--ink); }
+/* Порядок карток у колонці (запис 85) */
+.deal.drop-before { box-shadow: 0 -3px 0 var(--accent); }
+.drop-end { height: 3px; border-radius: 2px; background: var(--accent); margin: 2px 4px 8px; }

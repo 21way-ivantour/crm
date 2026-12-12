@@ -3,6 +3,7 @@
  * Усі суми - в EUR. Усі дати - timestamptz (UTC), показ у часовому поясі користувача.
  */
 import {
+  doublePrecision,
   pgTable, uuid, text, timestamp, boolean, integer, jsonb, numeric, date,
   bigserial, primaryKey, index, uniqueIndex, pgEnum,
 } from "drizzle-orm/pg-core";
@@ -199,6 +200,8 @@ export const conversations = pgTable("conversations", {
   historyAttempts: integer("history_attempts").notNull().default(0),
   /** Telegram-канал (не група): не завантажуємо і не показуємо - запис 61 */
   isChannel: boolean("is_channel").notNull().default(false),
+  /** Дубль тієї самої переписки (архів Instagram і Zernio, два записи одного чату): повідомлення перенесено в цю розмову (запис 80-81) */
+  mergedIntoId: uuid("merged_into_id"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("conversations_ext_uq").on(t.channelAccountId, t.externalId),
@@ -362,6 +365,8 @@ export const deals = pgTable("deals", {
   /** Аванс отримано: угода переходить у воронку «Продукт», людина стає клієнтом (записи 33-35) */
   advancePaidAt: ts("advance_paid_at"),
   advanceAmountEur: numeric("advance_amount_eur", { precision: 12, scale: 2 }),
+  /** Порядок картки в колонці дошки, який менеджер задав перетягуванням (запис 85); порожньо - зверху за активністю */
+  boardPosition: doublePrecision("board_position"),
 }, (t) => [
   index("deals_client_idx").on(t.clientId),
   index("deals_created_idx").on(t.createdAt),

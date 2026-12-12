@@ -21,7 +21,7 @@ export async function clientConversations(ex: Executor, user: U, clientId: strin
   }).from(schema.conversations)
     .innerJoin(schema.channelAccounts, eq(schema.channelAccounts.id, schema.conversations.channelAccountId))
     .leftJoin(schema.channelIdentities, eq(schema.channelIdentities.id, schema.conversations.identityId))
-    .where(eq(schema.conversations.clientId, clientId))
+    .where(and(eq(schema.conversations.clientId, clientId), isNull(schema.conversations.mergedIntoId)))
     .orderBy(sql`${schema.conversations.lastMessageAt} desc nulls last`);
   return rows.filter((r) => canUseChannel(user.permissions, r.account.id));
 }
@@ -56,7 +56,7 @@ export async function clientFeed(ex: Executor, user: U, rawClientId: string, con
   if (conversationId && !allowed.includes(conversationId)) throw notFound("Діалог");
   const convIds = conversationId ? [conversationId] : allowed;
   const msgs = convIds.length
-    ? (await ex.select().from(schema.messages).where(inArray(schema.messages.conversationId, convIds)).orderBy(desc(schema.messages.sentAt)).limit(conversationId ? 300 : 500)).reverse()
+    ? (await ex.select().from(schema.messages).where(and(inArray(schema.messages.conversationId, convIds), sql`(${schema.messages.meta}->>'dupOf') is null`)).orderBy(desc(schema.messages.sentAt)).limit(conversationId ? 300 : 500)).reverse()
     : [];
   const ids = msgs.map((m) => m.id);
   const atts = ids.length ? await ex.select({ id: schema.attachments.id, messageId: schema.attachments.messageId, kind: schema.attachments.kind, fileName: schema.attachments.fileName, status: schema.attachments.status })

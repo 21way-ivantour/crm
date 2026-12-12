@@ -92,6 +92,9 @@ export async function classifyAd(ex: Executor, r: Referral) {
   const adsetName = r.adsetName ?? cat?.adsetName ?? null;
   const adName = r.adName ?? cat?.adName ?? r.adTitle ?? null;
   const parsed = parseAdNames([adsetName, campaignName, adName, r.utmContent], directions);
+  // Заготовлений текст реклами (записи 83-84): аудиторія й напрямок уже визначені за таблицею кампаній
+  const cta = (r.raw as { cta?: { audience: Audience; directionId: string | null } } | null)?.cta;
+  if (cta) { parsed.audience = cta.audience; parsed.directionId = cta.directionId ?? parsed.directionId; }
   const audience = (cat?.audience as Audience | null) ?? parsed.audience;
   return {
     inquiryType: audienceToType(audience),

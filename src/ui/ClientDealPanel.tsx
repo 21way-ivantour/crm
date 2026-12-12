@@ -122,11 +122,12 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
             </div>
           )}
           <div className="grid-2" style={{ gap: 10 }}>
-            <div className="field">
+            {/* Сума має сенс лише після авансу - у ліда її немає (запис 82) */}
+            {deal.advancePaidAt && <div className="field">
               <label className="label">Сума, €</label>
               <input className="input" disabled={!canEdit} defaultValue={deal.amountEur ?? ""} key={deal.id + (deal.amountEur ?? "")} inputMode="decimal"
                 onBlur={(e) => { const v = e.target.value.replace(",", ".").replace(/\s/g, ""); if (v !== (deal.amountEur ?? "")) patchDeal(deal, "amountEur", v || null); }} />
-            </div>
+            </div>}
             <div className="field">
               <label className="label">Відповідальний</label>
               <select className="select" disabled={!canEdit} value={deal.responsibleUserId ?? ""} onChange={(e) => patchDeal(deal, "responsibleUserId", e.target.value || null)}>
