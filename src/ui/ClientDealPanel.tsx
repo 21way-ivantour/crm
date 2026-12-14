@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { api, ApiError } from "./api";
 import { BookingsBox } from "./BookingsBox";
 import { MembersBox } from "./MembersBox";
-import { askText, Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
+import { askConfirm, askText, Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
 import { dateTime, eur } from "./format";
 import { INQUIRY } from "./labels";
 import { canDo, useMe, useTabs } from "./Shell";
@@ -140,8 +140,10 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
             <dt>Джерело</dt><dd><SourcePill type={deal.inquiryType} /> {deal.isRepeat && deal.inquiryType !== "repeat" && <span className="pill">Повторне</span>}</dd>
             <dt>Створено</dt><dd>{dateTime(deal.createdAt)}</dd>
             <dt>Перша відповідь</dt><dd>{deal.firstResponseAt ? dateTime(deal.firstResponseAt) : <span style={{ color: "var(--accent2-active)" }}>ще немає</span>}</dd>
-            {deal.lostReason && <><dt>Причина відмови</dt><dd>{deal.lostReason}</dd></>}
           </dl>
+          {/* Після авансу відкрита угода - це вже клієнт; причину відмови вказують для лідів і закритих угод */}
+          {!(deal.status === "open" && deal.advancePaidAt) && <LostReasonField deal={deal} canEdit={canEdit} lostStageId={pipe?.stages.find((s) => s.kind === "lost")?.id ?? null}
+            onPatch={(v) => patchDeal(deal, "lostReason", v)} onMoveLost={(stageId, r) => moveStage(deal, stageId, r)} />}
           {tpOf(deal).length > 0 && (
             <div style={{ marginTop: 16 }}>
               <div className="label">Звідки прийшов</div>
@@ -271,7 +273,50 @@ function TouchpointRow({ t }: { t: Touchpoint }) {
   );
 }
 
-const LOST_REASONS = ["Дорого", "Не підійшли дати", "Передумав", "Обрав інший тур/компанію", "Не відповідає", "Віза", "Здоровʼя", "Інше"];
+/** Причини відмови (запис 90) - той самий список, що був у Kommo */
+export const LOST_REASONS = ["Ігнорування після отримання програми", "Неякісно опрацьовані ліди", "Висока ціна", "Не підходять дати",
+  "Не підходить вік дітей", "Не підходить формат подорожі", "Не актуально зараз", "Обрали інший тур", "Інше"];
+
+/**
+ * Поле «Причина відмови» в угоді (запис 90): список причин як у Kommo + «Інше» з власним текстом.
+ * Для відкритої угоди вибір причини переносить її в етап відмови (після підтвердження).
+ */
+function LostReasonField({ deal, canEdit, lostStageId, onPatch, onMoveLost }: { deal: Deal; canEdit: boolean; lostStageId: string | null; onPatch: (v: string | null) => void; onMoveLost: (stageId: string, r: string) => void }) {
+  const cur = deal.lostReason ?? "";
+  const known = !cur || LOST_REASONS.includes(cur);
+  const [custom, setCustom] = useState(false);
+  const showOther = custom || (!known && !!cur);
+  async function pick(v: string) {
+    if (v === "Інше") { setCustom(true); return; }
+    setCustom(false);
+    if (deal.status === "open") {
+      if (!v || !lostStageId) return;
+      if (!(await askConfirm({ title: "Закрити угоду як відмову?", text: `Причина: «${v}». Угода перейде в етап відмови.`, ok: "Закрити" }))) return;
+      return onMoveLost(lostStageId, v);
+    }
+    onPatch(v || null);
+  }
+  async function saveOther(v: string) {
+    const t = v.trim();
+    if (!t || t === cur) return;
+    if (deal.status === "open") {
+      if (!lostStageId || !(await askConfirm({ title: "Закрити угоду як відмову?", text: `Причина: «${t}».`, ok: "Закрити" }))) return;
+      return onMoveLost(lostStageId, t);
+    }
+    onPatch(t);
+  }
+  return (
+    <div className="field" style={{ marginTop: 12 }}>
+      <label className="label">Причина відмови{deal.status === "open" && <span className="muted" style={{ fontWeight: 400 }}> · вибір закриє угоду</span>}</label>
+      <select className="select" disabled={!canEdit || deal.status === "won"} value={showOther ? "Інше" : cur} onChange={(e) => pick(e.target.value)}>
+        <option value="">— не вказано —</option>
+        {LOST_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+      </select>
+      {showOther && <input className="input" style={{ marginTop: 8 }} placeholder="Опишіть причину й натисніть Enter" defaultValue={known ? "" : cur} key={deal.id + cur}
+        disabled={!canEdit} onBlur={(e) => saveOther(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />}
+    </div>
+  );
+}
 
 export function LostReasonModal({ onClose, onSave }: { onClose: () => void; onSave: (r: string) => void }) {
   const [r, setR] = useState("");

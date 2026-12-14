@@ -154,7 +154,7 @@ export async function onManagerReply(ex: Executor, dealId: string, at: Date, use
   return d;
 }
 
-const DEAL_EDITABLE = ["title", "responsibleUserId", "amountEur", "directionId", "departureId", "inquiryType", "customFields"] as const;
+const DEAL_EDITABLE = ["title", "responsibleUserId", "amountEur", "directionId", "departureId", "inquiryType", "customFields", "lostReason"] as const;
 type DealPatch = Partial<Record<(typeof DEAL_EDITABLE)[number], unknown>>;
 
 export async function updateDeal(ex: Executor, actor: Actor, dealId: string, patch: DealPatch, expected?: DealPatch) {

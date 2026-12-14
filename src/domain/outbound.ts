@@ -45,7 +45,7 @@ export async function sendOne(outboundId: string) {
     const [u] = await tx.update(schema.outboundMessages).set({ status: "sent", externalId, sentAt: now }).where(eq(schema.outboundMessages.id, ob.id)).returning();
     // Відлуння могло прийти раніше за відповідь на відправку (запис 80): тоді це те саме повідомлення - робимо його нашим
     const early = await tx.execute(sql`select id, external_id from messages where conversation_id = ${conv.id} and direction = 'out' and sender_type <> 'user'
-        and external_id <> ${externalId} and coalesce(text, '') = ${ob.text ?? ""} and sent_at > ${new Date(now.getTime() - 600_000).toISOString()}::timestamptz
+        and external_id <> ${externalId} and regexp_replace(btrim(coalesce(text, '')), '\\s+', ' ', 'g') = regexp_replace(btrim(${ob.text ?? ""}::text), '\\s+', ' ', 'g') and sent_at > ${new Date(now.getTime() - 600_000).toISOString()}::timestamptz
       order by sent_at desc limit 1`) as unknown as { id: string; external_id: string }[];
     if (early[0]) {
       await tx.update(schema.messages).set({ senderType: "user", senderUserId: ob.userId, meta: sql`coalesce(${schema.messages.meta}, '{}'::jsonb) || ${JSON.stringify({ platformMessageId: early[0].external_id, crmId: externalId })}::jsonb` })

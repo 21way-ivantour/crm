@@ -564,6 +564,28 @@ export const notes = pgTable("notes", {
   deletedAt: ts("deleted_at"),
 }, (t) => [index("notes_client_idx").on(t.clientId, t.createdAt)]);
 
+// ---------- Відгуки клієнтів (запис 91) ----------
+/** Відгук після туру: текст і/або скриншоти (переписка, сторіс). Скриншоти - свідомий виняток із правила «медіа не зберігаємо». */
+export const clientReviews = pgTable("client_reviews", {
+  id: id(),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  dealId: uuid("deal_id").references(() => deals.id),
+  text: text("text"),
+  authorUserId: uuid("author_user_id").references(() => users.id),
+  createdAt: createdAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [index("client_reviews_client_idx").on(t.clientId, t.createdAt)]);
+
+export const clientReviewFiles = pgTable("client_review_files", {
+  id: id(),
+  reviewId: uuid("review_id").notNull().references(() => clientReviews.id),
+  storageKey: text("storage_key").notNull(),
+  mime: text("mime").notNull(),
+  fileName: text("file_name"),
+  sizeBytes: integer("size_bytes").notNull(),
+  createdAt: createdAt(),
+}, (t) => [index("client_review_files_review_idx").on(t.reviewId)]);
+
 // ---------- Шаблони задач ----------
 export const taskTemplates = pgTable("task_templates", {
   id: id(),

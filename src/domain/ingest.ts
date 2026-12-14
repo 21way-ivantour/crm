@@ -272,6 +272,15 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
   if (open) {
     if (hint === "comment") await tagDeal(ex, open.id, "comment");
     if (referral && isAdReferral(referral)) await applyAdToDeal(ex, open.id, clientId, accountId, referral, at);
+    else if (hint !== "comment") {
+      // Шлях клієнта (запис 94): підписався, а потім написав сам - фіксуємо це окремим кроком, без ручних міток
+      const st = await ex.query.stages.findFirst({ where: eq(schema.stages.id, open.stageId) });
+      if (st?.code === STAGE.subscribed) {
+        const tp = await recordTouchpoint(ex, { clientId, occurredAt: at, channelAccountId: accountId, inquiryType: "organic", referral: null });
+        await ex.update(schema.touchpoints).set({ dealId: open.id }).where(eq(schema.touchpoints.id, tp.id));
+        await ex.update(schema.deals).set({ lastTouchpointId: tp.id }).where(eq(schema.deals.id, open.id));
+      }
+    }
     await bumpDealOnInbound(ex, open.id, at);
     return open.id;
   }
@@ -346,7 +355,7 @@ async function resolveChat(ex: Executor, account: typeof schema.channelAccounts.
 export async function findCrmEcho(ex: Executor, conversationId: string, externalId: string, text: string | null, at: Date): Promise<string | null> {
   const window = text ? 600 : 120;
   const r = await ex.execute(sql`select id from messages where conversation_id = ${conversationId} and direction = 'out' and sender_type = 'user'
-      and external_id <> ${externalId} and coalesce(meta->>'platformMessageId', '') = '' and coalesce(text, '') = ${text ?? ""}
+      and external_id <> ${externalId} and coalesce(meta->>'platformMessageId', '') = '' and regexp_replace(btrim(coalesce(text, '')), '\\s+', ' ', 'g') = regexp_replace(btrim(${text ?? ""}::text), '\\s+', ' ', 'g')
       and abs(extract(epoch from sent_at - ${at.toISOString()}::timestamptz)) < ${window}
     order by abs(extract(epoch from sent_at - ${at.toISOString()}::timestamptz)) limit 1`) as unknown as { id: string }[];
   return r[0]?.id ?? null;
@@ -356,10 +365,12 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   const account = await ensureAccount(ex, ev);
   if (ev.chatLookup) {
     const chat = await resolveChat(ex, account, ev);
-    // Telegram-канали не потрібні (запис 61), групи - так
-    if (chat.kind === "channel") return { status: "ignored" };
-    ev = { ...ev, conversationKind: chat.kind, groupTitle: chat.kind === "group" ? chat.title : null, contact: chat.kind === "direct" ? chat.contact : null, chatLookup: false };
+    // Telegram-канали (запис 61) і групи (запис 96) у CRM не потрібні
+    if (chat.kind === "channel" || chat.kind === "group") return { status: "ignored" };
+    ev = { ...ev, conversationKind: chat.kind, groupTitle: null, contact: chat.kind === "direct" ? chat.contact : null, chatLookup: false };
   }
+  // Групові чати прибрано з CRM (запис 96): нічого не зберігаємо
+  if (ev.conversationKind === "group") return { status: "ignored" };
   const m = ev.message;
   let identityId: string | null = null;
   let clientId: string | null = null;
@@ -368,12 +379,6 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
     const r = await resolveIdentity(ex, account, ev.contact, m.sentAt);
     identityId = r.identity.id;
     clientId = r.clientId;
-  } else if (ev.conversationKind === "group" && m.direction === "in" && ev.contact) {
-    // Учасник групи: привʼязуємо повідомлення до клієнта, лише якщо він уже відомий
-    const known = await ex.query.channelIdentities.findFirst({
-      where: and(eq(schema.channelIdentities.channelAccountId, account.id), eq(schema.channelIdentities.externalUserId, ev.contact.externalUserId)),
-    });
-    clientId = known?.clientId ?? null;
   }
 
   const conv = await upsertConversation(ex, account.id, ev, ev.conversationKind === "direct" ? identityId : null, ev.conversationKind === "direct" ? clientId : null);
@@ -394,12 +399,26 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
       return { status: "duplicate", clientId };
     }
   }
-  // Догрузка історії: те саме повідомлення могло вже прийти вебхуком під іншим ID (Zernio: внутрішній ID проти ID Instagram)
-  if (ev.history) {
-    const dup = await ex.execute(sql`select 1 from messages where conversation_id = ${conv.id} and direction = ${m.direction}
+  // Те саме повідомлення з іншого джерела під іншим ID (записи 80, 93): вебхук і догрузка історії/списку чатів у Zernio
+  // дають різні ID (внутрішній проти ID Instagram) і трохи різний час. Порядок приходу будь-який, тому перевіряємо завжди:
+  // збіг ID або ID платформи; той самий непорожній текст у той самий бік у межах 3 хв, якщо ID іншого виду (справжній повтор
+  // з того самого джерела має ID того самого виду і не губиться); файл без тексту - у межах 5 с (лише історія).
+  {
+    const pmid = typeof m.meta?.platformMessageId === "string" ? m.meta.platformMessageId : null;
+    const t = m.sentAt.toISOString();
+    const dup = await ex.execute(sql`select id from messages where conversation_id = ${conv.id} and direction = ${m.direction}
+      and (meta->>'dupOf') is null
       and (external_id = ${m.externalId} or meta->>'platformMessageId' = ${m.externalId}
-        or (coalesce(text, '') = ${m.text ?? ""} and abs(extract(epoch from sent_at - ${m.sentAt.toISOString()}::timestamptz)) < 5)) limit 1`);
-    if (dup.length) return { status: "duplicate", clientId };
+        ${pmid ? sql`or external_id = ${pmid} or meta->>'platformMessageId' = ${pmid}` : sql``}
+        or (coalesce(text, '') <> '' and regexp_replace(btrim(coalesce(text, '')), '\\s+', ' ', 'g') = regexp_replace(btrim(${m.text ?? ""}::text), '\\s+', ' ', 'g') and abs(extract(epoch from sent_at - ${t}::timestamptz)) < 180
+          and (${ev.history ?? false}::boolean or abs(length(external_id) - length(${m.externalId}::text)) > 3 or (external_id ~ '^[0-9a-f]+$') <> (${m.externalId}::text ~ '^[0-9a-f]+$')))
+        ${ev.history ? sql`or (coalesce(text, '') = '' and ${m.text ?? ""}::text = '' and abs(extract(epoch from sent_at - ${t}::timestamptz)) < 5)` : sql``})
+      limit 1`) as unknown as { id: string }[];
+    if (dup[0]) {
+      if (m.externalId) await ex.execute(sql`update messages set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('platformMessageId', ${m.externalId}::text)
+        where id = ${dup[0].id} and coalesce(meta->>'platformMessageId', '') = '' and external_id <> ${m.externalId}`);
+      return { status: "duplicate", clientId };
+    }
   }
   const inserted = await ex.insert(schema.messages).values({
     conversationId: conv.id, clientId, externalId: m.externalId, direction: m.direction, senderType, senderUserId,

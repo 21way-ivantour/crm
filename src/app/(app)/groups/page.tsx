@@ -1,5 +1,6 @@
-import { GroupsScreen } from "../../../ui/GroupsScreen";
+import { redirect } from "next/navigation";
 
+/** Розділ «Групи» прибрано (запис 96) - старі посилання ведуть на угоди */
 export default function Page() {
-  return <GroupsScreen />;
+  redirect("/deals");
 }

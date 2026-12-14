@@ -199,7 +199,7 @@ export async function runHistoryBackfill(limit = 3) {
     .innerJoin(schema.channelAccounts, eq(schema.channelAccounts.id, schema.conversations.channelAccountId))
     .where(and(isNull(schema.conversations.historySyncedAt), lt(schema.conversations.historyAttempts, 5), eq(schema.conversations.isChannel, false),
       sql`${schema.channelAccounts.provider} in ('zernio','unipile')`,
-      sql`${schema.conversations.externalId} not like 'comments:%'`,
+      sql`${schema.conversations.externalId} not like 'comments:%'`, sql`${schema.conversations.kind} <> 'group'`,
       lt(schema.conversations.createdAt, new Date(Date.now() - 15_000))))
     .orderBy(desc(sql`coalesce(${schema.conversations.lastMessageAt}, ${schema.conversations.createdAt})`)).limit(limit);
   let n = 0;
@@ -232,12 +232,14 @@ async function conversationFromList(account: Account, item: any) {
       return false;
     }
     kind = item.is_group || item.type === "group" ? "group" : "direct";
+    // Групи прибрано з CRM (запис 96) - не завантажуємо
+    if (kind === "group") return false;
     title = str(item.name);
     const uid = str(pick(item, "user_id", "attendee_provider_id"));
     if (kind === "direct" && uid) contact = { externalUserId: uid, displayName: title, avatarUrl: telegramAvatarPath(account.externalId, uid) };
   } else {
     kind = item.isGroup ? "group" : "direct";
-    if (kind === "group") title = str(pick(item, "name", "title", "participantName"));
+    if (kind === "group") return false;
     const pid = str(pick(item, "participantId"));
     const name = str(pick(item, "participantName"));
     if (pid && kind === "direct") contact = { externalUserId: pid, displayName: name && !name.startsWith("@") ? name : null, username: name?.startsWith("@") ? name.slice(1) : null, avatarUrl: str(pick(item, "participantPicture")), phone: account.platform === "whatsapp" ? pid : null };
@@ -261,7 +263,7 @@ async function conversationFromList(account: Account, item: any) {
       identityId = r.identity.id; clientId = r.clientId;
     }
     await tx.insert(schema.conversations).values({
-      channelAccountId: account.id, externalId: ext, kind, identityId, clientId, title: kind === "group" ? title : null,
+      channelAccountId: account.id, externalId: ext, kind, identityId, clientId, title: null,
     }).onConflictDoNothing();
   });
   return true;

@@ -10,7 +10,7 @@ import { contactFields, kommoContacts, kommoLeadsPage, kommoPipelineStatuses, ko
 import { normalizeEmail, normalizePhone, normalizeUsername } from "../lib/contacts";
 import { SYSTEM } from "./audit";
 import { clientByUsername } from "./bookings";
-import { addContact, createClient } from "./clients";
+import { addContact, createClient, suggestDuplicate } from "./clients";
 import { createDeal } from "./deals";
 import { pipelineId, PIPELINES, STAGE, stageId } from "./refs";
 
@@ -148,7 +148,7 @@ async function importLead(ex: Executor, lead: KommoLead, contacts: Map<number, K
   };
   const existing = await ex.select().from(schema.deals).where(and(sql`${schema.deals.customFields}->'kommo'->>'leadId' = ${String(lead.id)}`, isNull(schema.deals.deletedAt))).limit(1);
   const closedAt = lead.closed_at ? new Date(lead.closed_at * 1000) : stale ? updated : null;
-  const lostReason = m.status === "lost" ? (stale ? "Kommo: давно без руху" : kommo.lossReason ? `Kommo: ${kommo.lossReason}` : "Kommo: закрито") : null;
+  const lostReason = m.status === "lost" ? (stale ? "Kommo: давно без руху" : kommo.lossReason ? kommo.lossReason : "Kommo: закрито") : null;
   if (existing[0]) {
     await ex.update(schema.deals).set({ customFields: { ...(existing[0].customFields as object), kommo } }).where(eq(schema.deals.id, existing[0].id));
     return { client, deal: false };
@@ -171,4 +171,36 @@ async function importLead(ex: Executor, lead: KommoLead, contacts: Map<number, K
     status: m.status, closedAt, lostReason, customFields: { kommo }, createdAt: created, lastActivityAt: updated, stageChangedAt: closedAt ?? updated,
   });
   return { client, deal: true };
+}
+
+/**
+ * Запис 95: клієнт з Kommo без жодної переписки в CRM, а поруч - картка з перепискою в Instagram/Telegram з тим самим імʼям.
+ * Kommo не дає ніків Instagram для таких контактів, тому склеїти автоматично за сильним ключем не можна - пропонуємо
+ * менеджеру обʼєднати («Схоже, це та сама людина»). Кожного клієнта перевіряємо один раз (customFields.kommoNameChecked).
+ */
+export async function runKommoNameMatch(limit = 300) {
+  const norm = (col: string) => sql.raw(`lower(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`);
+  const batch = await db.execute(sql`select k.id from clients k
+    where k.custom_fields ? 'kommoContactId' and coalesce(k.custom_fields->>'kommoNameChecked', '') = ''
+      and k.deleted_at is null and k.merged_into_id is null
+      and not exists (select 1 from conversations c where c.client_id = k.id)
+    limit ${limit}`) as unknown as { id: string }[];
+  if (!batch.length) return 0;
+  const ids = batch.map((b) => b.id);
+  const pairs = await db.execute(sql`select k.id as kid, array_agg(o.id::text) as others from clients k
+    join clients o on o.id <> k.id and ${norm("o.display_name")} = ${norm("k.display_name")}
+      and o.deleted_at is null and o.merged_into_id is null
+      and exists (select 1 from conversations c where c.client_id = o.id and c.kind = 'direct')
+    where k.id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) and length(btrim(k.display_name)) >= 4
+      and k.display_name not in ('Клієнт з Kommo', 'Новий клієнт')
+    group by k.id`) as unknown as { kid: string; others: string[] }[];
+  let n = 0;
+  for (const p of pairs) {
+    if (p.others.length !== 1) continue; // однакове імʼя в кількох людей - не пропонуємо навмання
+    await suggestDuplicate(db, p.kid, p.others[0]!, "Те саме імʼя: угода з Kommo без переписки і переписка в месенджері");
+    n++;
+  }
+  await db.execute(sql`update clients set custom_fields = coalesce(custom_fields, '{}'::jsonb) || '{"kommoNameChecked":"1"}'::jsonb
+    where id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+  return n;
 }

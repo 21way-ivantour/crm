@@ -92,6 +92,7 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
   const attachments = await ids(ex.select({ id: schema.attachments.id }).from(schema.attachments).where(eq(schema.attachments.clientId, mergedId)));
   const notes = await ids(ex.select({ id: schema.notes.id }).from(schema.notes).where(eq(schema.notes.clientId, mergedId)));
   const bookings = await ids(ex.select({ id: schema.bookings.id }).from(schema.bookings).where(eq(schema.bookings.clientId, mergedId)));
+  const reviews = await ids(ex.select({ id: schema.clientReviews.id }).from(schema.clientReviews).where(eq(schema.clientReviews.clientId, mergedId)));
 
   // Контакти: переносимо ті, яких немає в головній картці
   const pContacts = await ex.select().from(schema.clientContacts).where(eq(schema.clientContacts.clientId, primaryId));
@@ -133,6 +134,7 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
   if (tasks.length) await ex.update(schema.tasks).set({ clientId: primaryId }).where(inArray(schema.tasks.id, tasks));
   if (attachments.length) await ex.update(schema.attachments).set({ clientId: primaryId }).where(inArray(schema.attachments.id, attachments));
   if (notes.length) await ex.update(schema.notes).set({ clientId: primaryId }).where(inArray(schema.notes.id, notes));
+  if (reviews.length) await ex.update(schema.clientReviews).set({ clientId: primaryId }).where(inArray(schema.clientReviews.id, reviews));
   if (bookings.length) await ex.update(schema.bookings).set({ clientId: primaryId }).where(inArray(schema.bookings.id, bookings));
   if (movedContacts.length) await ex.update(schema.clientContacts).set({ clientId: primaryId }).where(inArray(schema.clientContacts.id, movedContacts));
   if (movedDealsFinal.length) await ex.update(schema.deals).set({ clientId: primaryId }).where(inArray(schema.deals.id, movedDealsFinal));
@@ -156,14 +158,14 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
     .where(or(and(eq(schema.duplicateSuggestions.clientA, primaryId), eq(schema.duplicateSuggestions.clientB, mergedId)),
       and(eq(schema.duplicateSuggestions.clientA, mergedId), eq(schema.duplicateSuggestions.clientB, primaryId))));
 
-  const snapshot = { identities, conversations, touchpoints, tasks, attachments, notes, bookings, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, filled: Object.keys(fill), before: p };
+  const snapshot = { identities, conversations, touchpoints, tasks, attachments, notes, bookings, reviews, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, filled: Object.keys(fill), before: p };
   const [rec] = await ex.insert(schema.clientMerges).values({ primaryClientId: primaryId, mergedClientId: mergedId, reason, byUserId: actor.userId, snapshot }).returning();
   await audit(ex, actor, "client.merge", "client", primaryId, { mergedId, reason, mergeId: rec!.id });
   return rec!;
 }
 
 type MergeSnapshot = {
-  identities: string[]; conversations: string[]; touchpoints: string[]; tasks: string[]; attachments: string[]; notes?: string[]; bookings?: string[];
+  identities: string[]; conversations: string[]; touchpoints: string[]; tasks: string[]; attachments: string[]; notes?: string[]; bookings?: string[]; reviews?: string[];
   movedContacts: string[]; movedDeals: string[]; hiddenDeals: string[]; relinkedTouchpoints: { id: string; dealId: string }[]; addedTags: string[]; filled: string[];
   before: Record<string, unknown>;
 };
@@ -184,6 +186,7 @@ export async function undoMerge(ex: Executor, actor: Actor, mergeId: string) {
   if (s.tasks.length) await ex.update(schema.tasks).set({ clientId: back }).where(inArray(schema.tasks.id, s.tasks));
   if (s.attachments.length) await ex.update(schema.attachments).set({ clientId: back }).where(inArray(schema.attachments.id, s.attachments));
   if (s.notes?.length) await ex.update(schema.notes).set({ clientId: back }).where(inArray(schema.notes.id, s.notes));
+  if (s.reviews?.length) await ex.update(schema.clientReviews).set({ clientId: back }).where(inArray(schema.clientReviews.id, s.reviews));
   if (s.bookings?.length) await ex.update(schema.bookings).set({ clientId: back }).where(inArray(schema.bookings.id, s.bookings));
   if (s.movedContacts.length) await ex.update(schema.clientContacts).set({ clientId: back }).where(inArray(schema.clientContacts.id, s.movedContacts));
   if (s.movedDeals.length) await ex.update(schema.deals).set({ clientId: back }).where(inArray(schema.deals.id, s.movedDeals));

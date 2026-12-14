@@ -21,7 +21,7 @@ export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
 const fields = z.object({
   title: z.string().min(1).optional(), responsibleUserId: z.string().uuid().nullish(),
   amountEur: z.string().regex(/^\d+(\.\d{1,2})?$/).nullish(), directionId: z.string().uuid().nullish(), departureId: z.string().uuid().nullish(),
-  customFields: z.record(z.string(), z.unknown()).optional(),
+  customFields: z.record(z.string(), z.unknown()).optional(), lostReason: z.string().max(300).nullish(),
 });
 
 export const PATCH = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {

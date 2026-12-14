@@ -13,7 +13,7 @@ import { runHistoryBackfill, runRecentChats, runSyncJobs } from "../domain/histo
 import { runAdSpendSync, runAdSync } from "../domain/ads";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
-import { runKommoImport } from "../domain/kommo";
+import { runKommoImport, runKommoNameMatch } from "../domain/kommo";
 import { autoLinkClients } from "../domain/autolink";
 import { dedupeConversations } from "../domain/dedupe";
 import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
@@ -46,6 +46,7 @@ async function tick(n: number) {
   // Реклама за заготовленими текстами і напрямки угод (записи 83-84) - порціями, поки є що перевіряти
   if (n % 10 === 6) history += await runCtaBackfill(db).then((r) => r.checked).catch((e) => { console.error("Заготовлені тексти реклами:", e); return 0; });
   if (n % 10 === 9) history += await runDirectionBackfill(db).then((r) => r.checked).catch((e) => { console.error("Напрямки угод:", e); return 0; });
+  if (n % 30 === 17) await runKommoNameMatch().catch((e) => console.error("Kommo: збіг імен", e));
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
   if (n % 10 === 8) history += await runAdSpendSync(10).catch((e) => { console.error("Витрати реклами:", e); return 0; });

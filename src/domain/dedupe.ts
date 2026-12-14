@@ -5,6 +5,7 @@
  * 1) Відлуння повідомлення з CRM: CRM зберегла відправлене з ID відповіді, а посередник повернув його ще раз з ID платформи.
  * 2) Архів Instagram і Zernio: те саме повідомлення з двох джерел (текст той самий, час у межах 5 с).
  * 3) Дві розмови одного клієнта в одному акаунті (архів + Zernio) - зливаються в одну.
+ * 4) Вебхук і список чатів/історія посередника: те саме повідомлення під ID різного виду (запис 93).
  */
 import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
@@ -18,7 +19,7 @@ async function markMessageDups(ex: Executor, conversationId?: string) {
   const echoes = await ex.execute(sql`with pairs as (
       select distinct on (b.id) b.id as dup, a.id as keep, b.external_id as ext
       from messages a join messages b on b.conversation_id = a.conversation_id and b.id <> a.id
-        and b.direction = 'out' and b.sender_type <> 'user' and coalesce(b.text, '') = coalesce(a.text, '')
+        and b.direction = 'out' and b.sender_type <> 'user' and regexp_replace(btrim(coalesce(b.text, '')), '\\s+', ' ', 'g') = regexp_replace(btrim(coalesce(a.text, '')), '\\s+', ' ', 'g')
         and b.sent_at between a.sent_at - interval '10 minutes' and a.sent_at + interval '10 minutes'
         and (coalesce(a.text, '') <> '' or abs(extract(epoch from b.sent_at - a.sent_at)) < 120)
       where a.direction = 'out' and a.sender_type = 'user' ${conv}
@@ -41,7 +42,19 @@ async function markMessageDups(ex: Executor, conversationId?: string) {
       order by b.id, abs(extract(epoch from b.sent_at - a.sent_at)))
     update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', p.keep::text)
     from pairs p where m.id = p.dup returning m.id`) as unknown as R[];
-  return echoes.length + archive.length;
+  // Запис 93: те саме повідомлення з двох шляхів посередника (вебхук і список/історія) під ID різного виду
+  const twins = await ex.execute(sql`with pairs as (
+      select distinct on (b.id) b.id as dup, a.id as keep
+      from messages a join messages b on b.conversation_id = a.conversation_id and b.id <> a.id
+        and b.direction = a.direction and coalesce(a.text, '') <> '' and regexp_replace(btrim(coalesce(b.text, '')), '\\s+', ' ', 'g') = regexp_replace(btrim(coalesce(a.text, '')), '\\s+', ' ', 'g')
+        and b.sent_at between a.sent_at - interval '3 minutes' and a.sent_at + interval '3 minutes'
+        and (a.created_at, a.id) < (b.created_at, b.id)
+        and (abs(length(a.external_id) - length(b.external_id)) > 3 or (a.external_id ~ '^[0-9a-f]+$') <> (b.external_id ~ '^[0-9a-f]+$'))
+      where b.sender_type <> 'user' and (a.meta->>'dupOf') is null and (b.meta->>'dupOf') is null ${conv}
+      order by b.id, abs(extract(epoch from b.sent_at - a.sent_at)))
+    update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', p.keep::text)
+    from pairs p where m.id = p.dup returning m.id`) as unknown as R[];
+  return echoes.length + archive.length + twins.length;
 }
 
 /** 3: розмови-дублі одного клієнта в одному акаунті */

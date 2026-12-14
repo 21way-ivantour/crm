@@ -10,12 +10,11 @@ import { MergeModal } from "./ClientPage";
 import { DupRow } from "./ClientsList";
 import { DeleteDealModal } from "./DealsBoard";
 import { dateTime, dayLabel, eur } from "./format";
-import { PLATFORM } from "./labels";
+import { INQUIRY, PLATFORM } from "./labels";
 import { canDo, canExtra, useMe, useTabs } from "./Shell";
 import type { ClientCard, Deal, Duplicate, Message, Passport, UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
 
-type Tag = { id: string; code: string; name: string; color: string | null; group: string | null };
 type Conv = {
   conversation: { id: string; externalId: string; kind: "direct" | "group"; title: string | null; unreadCount: number; lastInboundAt: string | null; lastMessageAt: string | null };
   account: { id: string; name: string; platform: string; ownerUserId: string | null };
@@ -24,7 +23,7 @@ type Conv = {
 type FeedMsg = Message & { conversationId: string };
 type Note = { id: string; conversationId: string | null; dealId: string | null; text: string; authorUserId: string | null; createdAt: string };
 type FeedEvent = { id: string; at: string; kind: string; text: string; userId: string | null };
-type Feed = { clientId: string; conversations: Conv[]; messages: FeedMsg[]; notes: Note[]; events: FeedEvent[] };
+type Feed = { clientId: string; kommoLeads?: { leadId: string; url: string }[]; conversations: Conv[]; messages: FeedMsg[]; notes: Note[]; events: FeedEvent[] };
 type TaskTemplate = { id: string; title: string; dueInMinutes: number | null };
 
 const DAY = 24 * 3600 * 1000;
@@ -44,7 +43,6 @@ export function ClientWorkspace({ id }: { id: string }) {
   const { data: card, reload, error } = useData<ClientCard>(`/api/clients/${id}`, 10000);
   const canEdit = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canEdit ? `/api/duplicates?clientId=${id}` : null);
-  const tags = useRef0<Tag[]>("/api/tags");
   const users = useRef0<UserLite[]>("/api/users");
   const [mergeOpen, setMergeOpen] = useState(false);
   const [del, setDel] = useState<Deal | null>(null);
@@ -56,7 +54,6 @@ export function ClientWorkspace({ id }: { id: string }) {
   if (error) return <div className="page"><Empty>{error}</Empty></div>;
   if (!card) return <div className="page muted">Завантаження…</div>;
   const c = card.client;
-  const tagOn = new Set(card.tags.map((t) => t.code));
   const sold = card.deals.filter((d) => d.advancePaidAt || d.status === "won");
   const totalSold = sold.reduce((s, d) => s + Number(d.amountEur ?? 0), 0);
   const igs = card.identities.filter((i) => i.account.platform === "instagram" && i.identity.username);
@@ -64,10 +61,6 @@ export function ClientWorkspace({ id }: { id: string }) {
   const avatar = c.avatarUrl ?? card.identities.find((i) => i.identity.avatarUrl)?.identity.avatarUrl ?? null;
   const currentDeal = card.deals.find((d) => d.id === focusDeal) ?? card.deals.find((d) => d.status === "open") ?? card.deals[0];
 
-  async function toggleTag(code: string) {
-    try { await api(`/api/clients/${c.id}/tags`, { body: { tag: code, on: !tagOn.has(code) } }); reload(); }
-    catch (e) { toast((e as ApiError).message, true); }
-  }
   async function addContact() {
     const v = await askText({ title: "Додати контакт", label: "Телефон або email", placeholder: "+380… або name@mail.com", ok: "Додати" });
     if (!v) return;
@@ -191,14 +184,9 @@ export function ClientWorkspace({ id }: { id: string }) {
           )}
         </div>
 
-        <div className="card">
-          <h3 style={{ marginBottom: 10 }}>Мітки</h3>
-          <div className="chips">
-            {(tags ?? []).map((t) => (
-              <button key={t.code} className={`chip ${tagOn.has(t.code) ? "active" : ""}`} disabled={!canEdit} onClick={() => toggleTag(t.code)}>{t.name}</button>
-            ))}
-          </div>
-        </div>
+        <ReviewsCard clientId={c.id} dealId={currentDeal?.id ?? null} canEdit={canEdit} />
+
+        <JourneyCard card={card} onOpenDeal={setFocusDeal} />
 
         {canDo(me, "analytics") && <AcquisitionCard clientId={c.id} onOpenDeal={setFocusDeal} />}
 
@@ -349,7 +337,16 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
       )}
       <div className="messages">
         {feed === null && <Empty>Завантаження…</Empty>}
-        {feed && items.length === 0 && <Empty>Повідомлень ще немає</Empty>}
+        {feed && convs.length === 0 && (feed.kommoLeads?.length ?? 0) > 0 && (
+          <div className="kommo-hint">
+            <b>Ця угода прийшла з Kommo.</b> Її переписка лишилась у Kommo: тексти чатів Kommo іншим системам не віддає.
+            Якщо людина вже писала в Instagram чи Telegram, підказка «Схоже, це та сама людина» зліва обʼєднає картки, і переписка зʼявиться тут.
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              {feed.kommoLeads!.map((k) => <a key={k.leadId} className="btn btn-sm" href={k.url} target="_blank" rel="noreferrer"><Icon name="external" size={14} /> Угода {k.leadId} у Kommo</a>)}
+            </div>
+          </div>
+        )}
+        {feed && items.length === 0 && !(convs.length === 0 && (feed.kommoLeads?.length ?? 0) > 0) && <Empty>Повідомлень ще немає</Empty>}
         {items.map((it) => {
           const day = dayLabel(new Date(it.at));
           const sep = day !== lastDay ? <div className="day-sep">{day}</div> : null;
@@ -700,5 +697,131 @@ function ExcludeModal({ clientId, name, onClose, onDone }: { clientId: string; n
         <input className="input" autoFocus placeholder="Наприклад: партнер, особистий контакт" value={reason} onChange={(e) => setReason(e.target.value)} />
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Шлях клієнта (запис 94): мітки джерела більше не ставляться вручну - система сама фіксує кожен крок
+ * (підписка, перехід з реклами, написав сам, менеджер написав першим, коментар, сайт) з датою і кампанією.
+ */
+function JourneyCard({ card, onOpenDeal }: { card: ClientCard; onOpenDeal: (id: string) => void }) {
+  const steps = [...card.touchpoints].sort((a, b) => +new Date(a.occurredAt) - +new Date(b.occurredAt));
+  const dealTitle = (id: string | null) => card.deals.find((d) => d.id === id)?.title ?? null;
+  return (
+    <div className="card">
+      <h3 style={{ marginBottom: 4 }}>Шлях клієнта</h3>
+      <div className="small muted" style={{ marginBottom: 8 }}>Заповнюється автоматично з переписки, підписок і реклами</div>
+      {steps.length === 0 && <div className="small muted">Кроків ще немає</div>}
+      <ol className="journey">
+        {steps.map((t) => {
+          const extra = [t.audience && t.audience !== "other" ? AUDIENCE_UA[t.audience] : null, t.campaignName, t.adTitle].filter(Boolean).join(" · ");
+          return (
+            <li key={t.id}>
+              <span className="journey-dot" />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <b className="small">{INQUIRY[t.inquiryType] ?? t.inquiryType}</b>
+                  <span className="small muted">{new Date(t.occurredAt).toLocaleDateString("uk-UA")}</span>
+                </div>
+                {extra && <div className="small muted ellipsis" title={extra}>{extra}</div>}
+                {t.dealId && dealTitle(t.dealId) && <button className="link-accent small journey-deal" onClick={() => onOpenDeal(t.dealId!)}>{dealTitle(t.dealId)}</button>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+const AUDIENCE_UA: Record<string, string> = { cold: "холодна аудиторія", retarget: "ретаргет", lookalike: "схожа аудиторія" };
+
+type Review = { id: string; text: string | null; dealId: string | null; createdAt: string; author: string | null; files: { id: string; fileName: string | null; url: string }[] };
+
+/**
+ * Відгуки (запис 91): текст і скриншоти переписки чи сторіс. Скриншот можна вставити з буфера (Ctrl/Cmd+V у полі тексту)
+ * або обрати файлом. Зберігаються в CRM.
+ */
+function ReviewsCard({ clientId, dealId, canEdit }: { clientId: string; dealId: string | null; canEdit: boolean }) {
+  const { data: reviews, reload } = useData<Review[]>(`/api/clients/${clientId}/reviews`);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const previews = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
+  useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews]);
+
+  const addFiles = (list: FileList | File[]) => {
+    const imgs = [...list].filter((f) => f.type.startsWith("image/"));
+    if (imgs.length < [...list].length) toast("Додаються лише картинки (скриншоти)", true);
+    setFiles((cur) => [...cur, ...imgs].slice(0, 10));
+  };
+  async function save() {
+    if (!text.trim() && !files.length) return toast("Додайте текст відгуку або скриншот", true);
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("text", text);
+      if (dealId) fd.set("dealId", dealId);
+      files.forEach((f, i) => fd.append("files", f, f.name || `скриншот-${i + 1}.png`));
+      const r = await fetch(`/api/clients/${clientId}/reviews`, { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.message ?? "Не вдалося зберегти відгук");
+      setText(""); setFiles([]); setOpen(false); toast("Відгук збережено"); reload();
+    } catch (e) { toast((e as Error).message, true); }
+    finally { setBusy(false); }
+  }
+  async function remove(id: string) {
+    if (!(await askConfirm({ title: "Видалити відгук?", text: "Відгук і його скриншоти зникнуть з картки клієнта.", ok: "Видалити", danger: true }))) return;
+    try { await api(`/api/reviews/${id}`, { method: "DELETE" }); reload(); } catch (e) { toast((e as ApiError).message, true); }
+  }
+
+  return (
+    <div className="card">
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
+        <h3 style={{ flex: 1 }}>Відгуки{reviews && reviews.length > 0 ? ` · ${reviews.length}` : ""}</h3>
+        {canEdit && !open && <button className="btn btn-sm" onClick={() => setOpen(true)}><Icon name="plus" size={16} /> Відгук</button>}
+      </div>
+      {open && (
+        <div className="review-form">
+          <textarea className="textarea" rows={3} placeholder="Текст відгуку. Скриншот можна вставити сюди з буфера (Ctrl+V / Cmd+V)" value={text} autoFocus
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => { const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); addFiles(imgs); } }} />
+          {files.length > 0 && (
+            <div className="review-thumbs">
+              {previews.map((u, i) => (
+                <div key={u} className="review-thumb">
+                  <img src={u} alt="" />
+                  <button className="icon-btn" aria-label="Прибрати скриншот" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}><Icon name="x" size={12} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button className="btn btn-sm" onClick={() => fileRef.current?.click()}><Icon name="clip" size={14} /> Скриншот</button>
+            <span style={{ flex: 1 }} />
+            <button className="btn btn-sm btn-ghost" onClick={() => { setOpen(false); setText(""); setFiles([]); }}>Скасувати</button>
+            <button className="btn btn-sm btn-primary" disabled={busy} onClick={save}>{busy ? "Зберігаю…" : "Зберегти"}</button>
+          </div>
+        </div>
+      )}
+      {reviews && reviews.length === 0 && !open && <div className="small muted">Відгуків ще немає. Після туру додайте текст або скриншот переписки.</div>}
+      {reviews?.map((r) => (
+        <div key={r.id} className="review">
+          {r.text && <div className="review-text">{r.text}</div>}
+          {r.files.length > 0 && (
+            <div className="review-thumbs">
+              {r.files.map((f) => <a key={f.id} className="review-thumb" href={f.url} target="_blank" rel="noreferrer" title="Відкрити повністю"><img src={f.url} alt={f.fileName ?? "скриншот"} loading="lazy" /></a>)}
+            </div>
+          )}
+          <div className="small muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span style={{ flex: 1 }}>{new Date(r.createdAt).toLocaleDateString("uk-UA")}{r.author ? ` · ${r.author}` : ""}</span>
+            {canEdit && <button className="btn btn-sm btn-ghost" style={{ height: 24, padding: "0 6px" }} onClick={() => remove(r.id)}>Видалити</button>}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

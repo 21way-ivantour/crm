@@ -183,8 +183,7 @@ describe("Unipile v2 (запис 40)", () => {
     expect(d!.d.inquiryType).toBe("outbound");
     await unipile(ev("e2", "grp", false, "Коли виліт?"));
     const grp = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "grp") });
-    expect(grp!.kind).toBe("group");
-    expect(grp!.title).toBe("Ісландія березень");
+    expect(grp).toBeUndefined(); // групи прибрано з CRM (запис 96)
     expect(await db.select().from(schema.deals)).toHaveLength(1);
   });
 
@@ -296,7 +295,6 @@ describe("архів Instagram (запис 42)", () => {
     expect(olena).toBeTruthy();
     expect(await dealsOf(olena!)).toHaveLength(0);
     const grp = await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, "archive:333") });
-    expect(grp!.kind).toBe("group");
-    expect(grp!.historySyncedAt).not.toBeNull();
+    expect(grp).toBeUndefined(); // групи прибрано з CRM (запис 96)
   });
 });

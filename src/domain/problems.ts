@@ -71,7 +71,7 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
   // Переписка, історію якої не вдалося завантажити за 5 спроб (запис 65)
   const histFailed = await count(ex.select({ n: sql<number>`count(*)::int` }).from(schema.conversations)
     .where(and(gte(schema.conversations.historyAttempts, 5), eq(schema.conversations.isChannel, false))));
-  if (histFailed) out.push({ code: "history_failed", severity: "medium", title: "Не вдалося завантажити стару переписку частини чатів (групи - кнопка «Завантажити заново» на «Інтеграціях»)", count: histFailed,
+  if (histFailed) out.push({ code: "history_failed", severity: "medium", title: "Не вдалося завантажити стару переписку частини чатів", count: histFailed,
     targets: await targetsFor(ex, sql`exists (select 1 from conversations cv where cv.client_id = c.id and cv.history_attempts >= 5 and cv.is_channel = false)`) });
 
   // Паспорт закінчується: протягом 6 місяців або раніше ніж через 6 місяців після повернення з туру, на який є бронь

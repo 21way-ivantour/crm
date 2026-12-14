@@ -6,7 +6,7 @@ import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { AppError, notFound } from "../lib/errors";
 import { canUseChannel, type Permissions } from "../lib/permissions";
-import { openValue, sealValue } from "../lib/settings";
+import { getSecret, openValue, sealValue } from "../lib/settings";
 import { audit, recordFieldChanges, type Actor } from "./audit";
 import { resolveClientId } from "./clients";
 import { AUTO_REASONS } from "./automation";
@@ -65,11 +65,26 @@ export async function clientFeed(ex: Executor, user: U, rawClientId: string, con
   const events = conversationId ? [] : await clientEvents(ex, clientId);
   return {
     clientId,
+    kommoLeads: convs.length ? [] : await kommoLeadLinks(ex, clientId),
     conversations: convs,
     messages: msgs.map((m) => ({ ...m, attachments: atts.filter((a) => a.messageId === m.id) })),
     notes,
     events,
   };
+}
+
+/**
+ * Угоди з Kommo без переписки в CRM (запис 95): тексти чатів Kommo іншим системам не віддає, тому даємо посилання
+ * на угоду в Kommo, де ця переписка лишилась.
+ */
+async function kommoLeadLinks(ex: Executor, clientId: string) {
+  const rows = await ex.execute(sql`select custom_fields->'kommo'->>'leadId' as id from deals
+    where client_id = ${clientId} and deleted_at is null and custom_fields->'kommo'->>'leadId' is not null order by created_at desc limit 5`) as unknown as { id: string }[];
+  if (!rows.length) return [];
+  const raw = (await getSecret("KOMMO_DOMAIN")) || "ivantour.kommo.com";
+  const host = raw.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim();
+  if (!/^[a-z0-9-]+\.(kommo|amocrm)\.(com|ru)$/i.test(host)) return [];
+  return rows.map((r) => ({ leadId: r.id, url: `https://${host}/leads/detail/${encodeURIComponent(r.id)}` }));
 }
 
 /** «Бронь → В турі»; якщо змінилась воронка - з назвами воронок */
