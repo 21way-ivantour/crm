@@ -72,14 +72,14 @@ describe("автоматичні етапи", () => {
     expect(d!.d.unreadCount).toBe(0);
   });
 
-  it("клієнт написав по угоді у «Не відповідає» - угода повертається «В роботу», нова не створюється", async () => {
+  it("клієнт з «Бази клієнтів» написав знову - угода проходить воронку заново з «Нове звернення», нова не створюється (запис 100)", async () => {
     const r = await ingest(igMessage({ user: "u1" }));
     const [d] = await dealsOf(r.clientId!);
     await moveDeal(db, { userId: null }, d!.d.id, await stageId(db, "main", "no_answer"));
     await ingest(igMessage({ user: "u1", text: "Я повернулась" }));
     const ds = await dealsOf(r.clientId!);
     expect(ds).toHaveLength(1);
-    expect(ds[0]!.stage).toBe("in_work");
+    expect(ds[0]!.stage).toBe("new_inquiry");
     expect(ds[0]!.d.unreadCount).toBe(2);
   });
 

@@ -11,54 +11,54 @@ import { clearRefCache } from "./refs";
 import { clearDirectionCache } from "./touchpoints";
 import { seedTaskTemplates } from "./tasks";
 
-export const PIPELINE_DEFS: { code: string; name: string; stages: { code: string; name: string; kind?: "open" | "won" | "lost"; color?: string }[] }[] = [
+/**
+ * Воронки (запис 100, 15.12): «Продажі» - до кваліфікації й консультації, «База клієнтів» - ті, хто перестав відповідати.
+ * Аванс → «Продукт» (Оплата → В турі → Відгук) → через тиждень «Повторні продажі / База клієнтів».
+ * active: false - етап лише для історії (закриті угоди, автоматика Kommo), на дошці не показується.
+ */
+export const PIPELINE_DEFS: { code: string; name: string; active?: boolean; stages: { code: string; name: string; kind?: "open" | "won" | "lost"; color?: string; active?: boolean }[] }[] = [
   {
     code: "main", name: "Продажі", stages: [
       { code: "subscribed", name: "Підписався", color: "#9CA3AF" },
       { code: "new_inquiry", name: "Нове звернення", color: "#3B82F6" },
       { code: "in_work", name: "В роботі", color: "#6366F1" },
       { code: "qualification", name: "Кваліфікація", color: "#8B5CF6" },
-      { code: "followup", name: "Фоллоуап", color: "#F59E0B" },
-      { code: "no_answer", name: "Не відповідає", color: "#F97316" },
-      { code: "booking", name: "Бронь", color: "#14B8A6" },
-      { code: "won", name: "Успішно", kind: "won", color: "#22C55E" },
+      { code: "followup", name: "Переписка / консультація", color: "#F59E0B" },
+      { code: "no_answer", name: "База клієнтів", color: "#94A3B8" },
+      { code: "booking", name: "Бронь", color: "#14B8A6", active: false },
+      { code: "won", name: "Успішно", kind: "won", color: "#22C55E", active: false },
       { code: "lost", name: "Відмова", kind: "lost", color: "#EF4444" },
     ],
   },
   {
     code: "product", name: "Продукт", stages: [
-      { code: "booking", name: "Бронь / оплата", color: "#00625B" },
-      { code: "paid_full", name: "Повна оплата", color: "#14B8A6" },
-      { code: "in_group", name: "В групі", color: "#3B82F6" },
+      { code: "booking", name: "Оплата", color: "#00625B" },
+      { code: "paid_full", name: "Повна оплата", color: "#14B8A6", active: false },
+      { code: "in_group", name: "В групі", color: "#3B82F6", active: false },
       { code: "on_tour", name: "В турі", color: "#FF8336" },
       { code: "review", name: "Відгук", color: "#8B5CF6" },
-      { code: "won", name: "Завершено", kind: "won", color: "#22C55E" },
+      { code: "won", name: "Завершено", kind: "won", color: "#22C55E", active: false },
       { code: "lost", name: "Скасовано", kind: "lost", color: "#EF4444" },
     ],
   },
   {
     code: "retention", name: "Повторні продажі", stages: [
-      { code: "after_trip", name: "Після туру" },
-      { code: "offer_sent", name: "Надіслано пропозицію" },
-      { code: "interested", name: "Зацікавлений" },
-      { code: "won", name: "Успішно", kind: "won" },
+      { code: "after_trip", name: "База клієнтів", color: "#00625B" },
+      { code: "won", name: "Успішно", kind: "won", active: false },
       { code: "lost", name: "Відмова", kind: "lost" },
     ],
   },
   {
-    code: "individual", name: "Індивідуальні тури", stages: [
+    code: "individual", name: "Індивідуальні тури", active: false, stages: [
       { code: "new_inquiry", name: "Нове звернення" },
       { code: "in_work", name: "В роботі" },
-      { code: "proposal", name: "Пропозиція" },
       { code: "won", name: "Успішно", kind: "won" },
       { code: "lost", name: "Відмова", kind: "lost" },
     ],
   },
   {
-    code: "b2b", name: "B2B-партнери", stages: [
+    code: "b2b", name: "B2B-партнери", active: false, stages: [
       { code: "new_inquiry", name: "Нове звернення" },
-      { code: "negotiation", name: "Переговори" },
-      { code: "agreement", name: "Домовленість" },
       { code: "won", name: "Успішно", kind: "won" },
       { code: "lost", name: "Відмова", kind: "lost" },
     ],
@@ -84,11 +84,11 @@ export async function seedReference(ex: Executor) {
     await ex.insert(schema.roles).values({ code: r.code, name: r.name, permissions: r.permissions, isSystem: true }).onConflictDoNothing();
   }
   for (const [i, p] of PIPELINE_DEFS.entries()) {
-    await ex.insert(schema.pipelines).values({ code: p.code, name: p.name, sort: i }).onConflictDoNothing();
+    await ex.insert(schema.pipelines).values({ code: p.code, name: p.name, sort: i, isActive: p.active ?? true }).onConflictDoNothing();
     await ex.update(schema.pipelines).set({ sort: i }).where(eq(schema.pipelines.code, p.code));
     const pid = (await ex.query.pipelines.findFirst({ where: eq(schema.pipelines.code, p.code) }))!.id;
     for (const [j, s] of p.stages.entries()) {
-      await ex.insert(schema.stages).values({ pipelineId: pid, code: s.code, name: s.name, sort: j * 10, kind: s.kind ?? "open", color: s.color ?? null }).onConflictDoNothing();
+      await ex.insert(schema.stages).values({ pipelineId: pid, code: s.code, name: s.name, sort: j * 10, kind: s.kind ?? "open", color: s.color ?? null, isActive: s.active ?? true }).onConflictDoNothing();
     }
   }
   for (const t of TAG_DEFS) await ex.insert(schema.tags).values({ ...t, isSystem: true }).onConflictDoNothing();

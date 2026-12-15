@@ -580,3 +580,57 @@ a.dep-card { color: inherit; text-decoration: none; display: block; }
 .review-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .review-thumb .icon-btn { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; background: rgba(0,0,0,.6); color: #fff; }
 .kommo-hint { margin: 16px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--surface-soft); border: 1px solid var(--hairline); font-size: 13px; line-height: 1.5; }
+
+/* Записи 97, 98, 101: легка картка ліда, форма даних клієнта, блоки, що згортаються, документи */
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.enroll-btn { width: 100%; justify-content: center; margin-top: 4px; }
+.enroll { border: 1px solid var(--hairline); border-radius: 12px; padding: 14px; margin-top: 6px; background: var(--surface-soft); display: flex; flex-direction: column; gap: 2px; }
+.enroll-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.enroll-sec { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 10px 0 6px; }
+.enroll .field { margin-bottom: 8px; }
+.enroll-check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 10px 0 6px; cursor: pointer; }
+.enroll .input, .enroll .select { padding: 8px 10px; }
+.plan-grid { display: grid; grid-template-columns: 64px minmax(0, .8fr) minmax(0, 1.4fr); gap: 6px 8px; align-items: center; margin-bottom: 4px; }
+.fold { border-top: 1px solid var(--hairline-soft); margin-top: 14px; }
+.fold-head { width: 100%; display: flex; align-items: center; justify-content: space-between; background: none; border: 0; padding: 12px 0 8px; font: inherit; font-weight: 600; font-size: 15px; color: var(--ink); cursor: pointer; text-align: left; }
+.fold-head:hover .fold-chev { background: var(--hairline-soft); }
+.fold-chev { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--surface-strong); font-size: 16px; line-height: 1; color: var(--muted); }
+.fold-body { display: flex; flex-direction: column; gap: 14px; }
+.card > .fold:first-child { border-top: 0; margin-top: 0; }
+.card > .fold:first-child > .fold-head { padding-top: 0; }
+.fold-sub { font-size: 13px; font-weight: 600; margin: 4px 0 6px; }
+.docs .doc-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--hairline-soft); min-width: 0; }
+.docs .doc-row .icon-btn { width: 24px; height: 24px; font-size: 16px; flex: none; }
+.doc-add { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.doc-add .select { width: auto; flex: 1; height: 32px; padding: 0 10px; font-size: 14px; }
+.btn.disabled { opacity: .6; pointer-events: none; }
+
+/* Записи 102-103: виїзди списком з кольором заповнення (як колонка «Зона» в таблиці), рядки броней за статусом оплати */
+.zone-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin: 0 0 12px; color: var(--muted); }
+.zone-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.zone-dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,.08); }
+.zone-red, .pay-overdue { --row: #f8cbc6; }
+.zone-yellow, .pay-waiting { --row: #fff2cc; }
+.zone-green, .pay-paid { --row: #d4efdc; }
+.zone-grey, .pay-cancelled { --row: #e9e9e9; }
+.pay-child, .pay-none { --row: transparent; }
+.zone-dot { background: var(--row); }
+.dep-list td, .dep-list th { padding: 10px 12px; }
+.table tr.zone-row > td, .table tr.pay-row > td { background: var(--row); }
+.table tr.zone-row:hover > td, .table tr.pay-row:hover > td { background: color-mix(in srgb, var(--row) 80%, #000 6%); }
+.table tr.zone-grey > td { color: var(--muted); }
+.table tr.pay-cancelled > td { color: var(--muted); text-decoration: line-through; }
+.table tr.pay-row > td.sticky-col { background: var(--row); }
+.table tr.pay-child > td.sticky-col, .table tr.pay-none > td.sticky-col { background: var(--canvas); }
+.dep-title { color: var(--ink); font-weight: 600; text-decoration: none; }
+.dep-title:hover { text-decoration: underline; }
+.activity-select { width: auto; height: 40px; padding: 0 30px 0 12px; border-radius: var(--r-full); font-size: 14px; }
+/* Запис 106: дублі списком з галочками */
+.dups-bar { display: flex; align-items: center; gap: 10px; padding: 12px 0 8px; border-bottom: 1px solid var(--hairline-soft); margin-top: 10px; flex-wrap: wrap; }
+.dups-bar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.dups-list { max-height: 420px; overflow: auto; }
+.dup-item { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-bottom: 1px solid var(--hairline-soft); cursor: pointer; border-radius: 6px; min-width: 0; }
+.dup-item:hover { background: var(--surface-soft); }
+.dup-item.on { background: var(--accent-soft); }
+.dup-item .link-btn { display: inline; width: auto; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.dup-item .link-btn:hover { text-decoration: underline; }

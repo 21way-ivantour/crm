@@ -19,7 +19,7 @@ export type Client = {
   primaryPhone: string | null; primaryEmail: string | null; notes: string | null; responsibleUserId: string | null;
   firstTouchAt: string | null; lastActivityAt: string | null; createdAt: string;
   customFields?: Record<string, unknown>; excludedAt?: string | null; excludedReason?: string | null;
-  avatarUrl?: string | null; customerSince?: string | null;
+  avatarUrl?: string | null; customerSince?: string | null; country?: string | null;
 };
 export type ClientCard = {
   client: Client;

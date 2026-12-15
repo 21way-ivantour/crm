@@ -44,8 +44,10 @@ describe("правки з журналу", () => {
     const admin = await makeAdmin();
     const main = await db.query.pipelines.findFirst({ where: eq(schema.pipelines.code, "main") });
     const st = await db.select().from(schema.stages).where(and(eq(schema.stages.pipelineId, main!.id), eq(schema.stages.isActive, true))).orderBy(schema.stages.sort);
-    const withoutWon = st.filter((s) => s.code !== "won").map((s) => ({ id: s.id, name: s.name, color: s.color, kind: s.kind }));
-    await expect(saveStages(db, { userId: admin.id }, main!.id, withoutWon)).rejects.toThrow();
+    const withoutLost = st.filter((s) => s.code !== "lost").map((s) => ({ id: s.id, name: s.name, color: s.color, kind: s.kind }));
+    await expect(saveStages(db, { userId: admin.id }, main!.id, withoutLost)).rejects.toThrow();
+    const withoutBase = st.filter((s) => s.code !== "no_answer").map((s) => ({ id: s.id, name: s.name, color: s.color, kind: s.kind }));
+    await expect(saveStages(db, { userId: admin.id }, main!.id, withoutBase)).rejects.toThrow();
     const renamed = st.map((s) => ({ id: s.id, name: s.code === "in_work" ? "Працюємо" : s.name, color: s.color, kind: s.kind }));
     await saveStages(db, { userId: admin.id }, main!.id, [...renamed, { name: "Новий етап", kind: "open" as const }]);
     const after = await db.select().from(schema.stages).where(and(eq(schema.stages.pipelineId, main!.id), eq(schema.stages.isActive, true)));

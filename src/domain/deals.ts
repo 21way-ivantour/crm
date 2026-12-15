@@ -127,7 +127,8 @@ export async function bumpDealOnInbound(ex: Executor, dealId: string, at: Date) 
   const pipe = await ex.query.pipelines.findFirst({ where: eq(schema.pipelines.id, d.pipelineId) });
   if (pipe?.code !== PIPELINES.main) return d;
   if (REVIVE_STAGES.includes(st.code)) {
-    return moveDeal(ex, SYSTEM, dealId, await stageId(ex, PIPELINES.main, STAGE.inWork), { reason: "client_replied", at });
+    // Людина з «Бази клієнтів» написала знову - проходить воронку заново (запис 100)
+    return moveDeal(ex, SYSTEM, dealId, await stageId(ex, PIPELINES.main, STAGE.newInquiry), { reason: "client_replied", at });
   }
   if (st.code === STAGE.subscribed) {
     return moveDeal(ex, SYSTEM, dealId, await stageId(ex, PIPELINES.main, STAGE.newInquiry), { reason: "client_wrote_after_subscription", at });

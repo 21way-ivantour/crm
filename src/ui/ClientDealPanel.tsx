@@ -1,13 +1,14 @@
 "use client";
 import { useMemo, useState } from "react";
 import { api, ApiError } from "./api";
-import { BookingsBox } from "./BookingsBox";
+import { ACCOUNTS, BookingsBox } from "./BookingsBox";
 import { MembersBox } from "./MembersBox";
-import { askConfirm, askText, Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
+import { askConfirm, Avatar, Modal, PlatformPill, SourcePill, toast } from "./components";
 import { dateTime, eur } from "./format";
 import { INQUIRY } from "./labels";
 import { canDo, useMe, useTabs } from "./Shell";
-import type { ClientCard, Deal, Direction, Pipeline, Touchpoint, UserLite } from "./types";
+import type { Client, ClientCard, Deal, Direction, Passport, Pipeline, Touchpoint, UserLite } from "./types";
+import { COUNTRIES, countryByPhone } from "../lib/country";
 import { useData, useRef0 } from "./useData";
 
 const AUDIENCE: Record<string, string> = { cold: "холодна", retarget: "ретаргет", lookalike: "схожа", other: "інша" };
@@ -23,6 +24,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
   const departures = useRef0<DepartureRow[]>(canDo(me, "departures", "view") ? "/api/departures" : null);
   const [lost, setLost] = useState<{ deal: Deal; stageId: string } | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [enrollOpen, setEnrollOpen] = useState(false);
 
   const deals = card?.deals ?? [];
   const deal = useMemo(() => deals.find((d) => d.id === focusDealId) ?? deals.find((d) => d.status === "open") ?? deals[0], [deals, focusDealId]);
@@ -30,6 +32,8 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
   const c = card.client;
   const pipe = pipelines?.find((p) => p.id === deal?.pipelineId);
   const canEdit = canDo(me, "deals", "edit");
+  /** Лід - угода до авансу у воронці продажів (запис 97): легка картка без паспорта, учасників і оплат */
+  const isLead = !!deal && !deal.advancePaidAt && (!pipe || pipe.code === "main" || !["product", "retention"].includes(pipe.code));
 
   async function moveStage(d: Deal, stageId: string, lostReason?: string) {
     const st = pipe?.stages.find((s) => s.id === stageId);
@@ -51,8 +55,6 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
       toast((e as ApiError).message, true); reload();
     }
   }
-
-  const tpOf = (d: Deal) => card.touchpoints.filter((t) => t.dealId === d.id);
 
   return (
     <>
@@ -92,6 +94,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
             <h3 style={{ flex: 1 }} className="ellipsis">{deal.title}</h3>
             {deal.status !== "open" && <span className="pill">{deal.status === "won" ? "Успішно" : "Відмова"}</span>}
+            {isLead && deal.status === "open" && <span className="pill">Лід</span>}
           </div>
           <div className="field">
             <label className="label" style={{ display: "flex", alignItems: "center" }}>
@@ -99,58 +102,56 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
               {canEdit && <button className="btn btn-sm btn-ghost" style={{ height: 22, padding: "0 4px" }} onClick={() => setMoveOpen(true)}>Інша воронка</button>}
             </label>
             <select className="select" disabled={!canEdit} value={deal.stageId} onChange={(e) => moveStage(deal, e.target.value)}>
+              {!pipe?.stages.some((s) => s.id === deal.stageId) && <option value={deal.stageId}>{deal.status === "won" ? "Завершено" : "—"}</option>}
               {pipe?.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </div>
-          <AdvanceBox deal={deal} canEdit={canEdit} onDone={() => { reload(); onChanged?.(); }} />
-          <div className="field">
-            <label className="label">Напрямок</label>
-            <select className="select" disabled={!canEdit} value={deal.directionId ?? ""} onChange={(e) => patchDeal(deal, "directionId", e.target.value || null)}>
-              <option value="">— не визначено —</option>
-              {directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </div>
-          {departures && (
+          {!isLead && <AdvanceBox deal={deal} />}
+          <div className="grid-2" style={{ gap: 10 }}>
             <div className="field">
-              <label className="label">Виїзд (заїзд)</label>
-              <select className="select" disabled={!canEdit} value={deal.departureId ?? ""} onChange={(e) => patchDeal(deal, "departureId", e.target.value || null)}>
-                <option value="">— не обрано —</option>
-                {departuresFor(departures, deal).map((d) => (
-                  <option key={d.departure.id} value={d.departure.id}>{d.departure.title}{d.departure.status ? ` · ${d.departure.status}` : ""}</option>
-                ))}
+              <label className="label">Напрямок</label>
+              <select className="select" disabled={!canEdit} value={deal.directionId ?? ""} onChange={(e) => patchDeal(deal, "directionId", e.target.value || null)}>
+                <option value="">— не визначено —</option>
+                {directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
             </div>
-          )}
-          <div className="grid-2" style={{ gap: 10 }}>
-            {/* Сума має сенс лише після авансу - у ліда її немає (запис 82) */}
-            {deal.advancePaidAt && <div className="field">
-              <label className="label">Сума, €</label>
-              <input className="input" disabled={!canEdit} defaultValue={deal.amountEur ?? ""} key={deal.id + (deal.amountEur ?? "")} inputMode="decimal"
-                onBlur={(e) => { const v = e.target.value.replace(",", ".").replace(/\s/g, ""); if (v !== (deal.amountEur ?? "")) patchDeal(deal, "amountEur", v || null); }} />
-            </div>}
             <div className="field">
-              <label className="label">Відповідальний</label>
+              <label className="label">Менеджер</label>
               <select className="select" disabled={!canEdit} value={deal.responsibleUserId ?? ""} onChange={(e) => patchDeal(deal, "responsibleUserId", e.target.value || null)}>
                 <option value="">—</option>
                 {users?.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
               </select>
             </div>
           </div>
-          <dl className="kv">
-            <dt>Джерело</dt><dd><SourcePill type={deal.inquiryType} /> {deal.isRepeat && deal.inquiryType !== "repeat" && <span className="pill">Повторне</span>}</dd>
-            <dt>Створено</dt><dd>{dateTime(deal.createdAt)}</dd>
-            <dt>Перша відповідь</dt><dd>{deal.firstResponseAt ? dateTime(deal.firstResponseAt) : <span style={{ color: "var(--accent2-active)" }}>ще немає</span>}</dd>
-          </dl>
-          {/* Після авансу відкрита угода - це вже клієнт; причину відмови вказують для лідів і закритих угод */}
-          {!(deal.status === "open" && deal.advancePaidAt) && <LostReasonField deal={deal} canEdit={canEdit} lostStageId={pipe?.stages.find((s) => s.kind === "lost")?.id ?? null}
-            onPatch={(v) => patchDeal(deal, "lostReason", v)} onMoveLost={(stageId, r) => moveStage(deal, stageId, r)} />}
-          {tpOf(deal).length > 0 && (
-            <div style={{ marginTop: 16 }}>
-              <div className="label">Звідки прийшов</div>
-              {tpOf(deal).map((t) => <TouchpointRow key={t.id} t={t} />)}
+          <CountryField client={c} canEdit={canDo(me, "clients", "edit")} onSaved={reload} />
+          {!isLead && departures && (
+            <div className="grid-2" style={{ gap: 10 }}>
+              <div className="field">
+                <label className="label">Виїзд (заїзд)</label>
+                <select className="select" disabled={!canEdit} value={deal.departureId ?? ""} onChange={(e) => patchDeal(deal, "departureId", e.target.value || null)}>
+                  <option value="">— не обрано —</option>
+                  {departuresFor(departures, deal).map((d) => (
+                    <option key={d.departure.id} value={d.departure.id}>{d.departure.title}{d.departure.status ? ` · ${d.departure.status}` : ""}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label className="label">Сума, €</label>
+                <input className="input" disabled={!canEdit} defaultValue={deal.amountEur ?? ""} key={deal.id + (deal.amountEur ?? "")} inputMode="decimal"
+                  onBlur={(e) => { const v = e.target.value.replace(",", ".").replace(/\s/g, ""); if (v !== (deal.amountEur ?? "")) patchDeal(deal, "amountEur", v || null); }} />
+              </div>
             </div>
           )}
-          <MembersBox dealId={deal.id} hasDeparture={!!deal.departureId} onChanged={() => { reload(); onChanged?.(); }} />
+          {/* Причину відмови вказують для лідів і закритих угод; у клієнта після авансу її немає */}
+          {(isLead || deal.status === "lost") && <LostReasonField deal={deal} canEdit={canEdit} lostStageId={pipe?.stages.find((s) => s.kind === "lost")?.id ?? null}
+            onPatch={(v) => patchDeal(deal, "lostReason", v)} onMoveLost={(stageId, r) => moveStage(deal, stageId, r)} />}
+          {isLead && deal.status === "open" && canDo(me, "bookings", "create") && (
+            enrollOpen
+              ? <EnrollForm deal={deal} client={c} passport={card.passport ?? null} departures={departures ?? []} canPassport={!!me.permissions.sensitive.passport}
+                  onClose={() => setEnrollOpen(false)} onDone={() => { setEnrollOpen(false); reload(); onChanged?.(); }} />
+              : <button className="btn btn-primary enroll-btn" onClick={() => setEnrollOpen(true)}>Внести дані клієнта й оплату</button>
+          )}
+          {!isLead && <ClientDataBox deal={deal} clientId={c.id} onChanged={() => { reload(); onChanged?.(); }} />}
         </div>
       )}
 
@@ -178,7 +179,7 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
   );
 }
 
-type DepartureRow = { departure: { id: string; title: string; startDate: string | null; endDate: string | null; status: string | null; directionId: string | null } };
+type DepartureRow = { departure: { id: string; title: string; startDate: string | null; endDate: string | null; status: string | null; directionId: string | null; priceEur?: string | null; advanceEur?: string | null; fullPaymentDaysBefore?: number | null; seatLimit?: number | null }; booked?: number };
 
 /** Виїзди для вибору: того самого напрямку (якщо він визначений), майбутні, плюс уже обраний */
 function departuresFor(list: DepartureRow[], deal: Deal) {
@@ -187,28 +188,14 @@ function departuresFor(list: DepartureRow[], deal: Deal) {
     || ((!deal.directionId || d.departure.directionId === deal.directionId) && (!d.departure.endDate || d.departure.endDate >= today)));
 }
 
-/** «Аванс отримано» (записи 33, 35): угода сама переходить у воронку «Продукт», людина стає клієнтом */
-function AdvanceBox({ deal, canEdit, onDone }: { deal: Deal; canEdit: boolean; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
-  async function mark() {
-    const v = await askText({ title: "Аванс отримано", text: "Угода перейде у воронку «Продукт» на етап «Бронь / оплата», людина зʼявиться в розділі «Клієнти».", label: "Сума авансу, €", placeholder: "Наприклад 500", ok: "Зберегти", required: false });
-    if (v === null) return;
-    const amount = v.replace(",", ".").replace(/\s/g, "");
-    if (amount && !/^\d+(\.\d{1,2})?$/.test(amount)) return toast("Сума - лише число, наприклад 500", true);
-    setBusy(true);
-    try { await api(`/api/deals/${deal.id}/advance`, { body: { amountEur: amount || null } }); toast("Аванс відмічено"); onDone(); }
-    catch (e) { toast((e as ApiError).message, true); }
-    finally { setBusy(false); }
-  }
-  if (deal.advancePaidAt) {
-    return (
-      <div className="small" style={{ background: "var(--accent-soft)", color: "var(--accent-active)", borderRadius: 8, padding: "8px 10px", marginBottom: 14 }}>
-        Аванс отримано {new Date(deal.advancePaidAt).toLocaleDateString("uk-UA")}{deal.advanceAmountEur ? ` · ${eur(deal.advanceAmountEur)}` : ""}
-      </div>
-    );
-  }
-  if (!canEdit || deal.status !== "open") return null;
-  return <button className="btn btn-sm btn-primary" style={{ marginBottom: 14 }} disabled={busy} onClick={mark}>Аванс отримано</button>;
+/** Аванс отримано: дата і сума (сам аванс вносять у формі «Внести дані клієнта й оплату» або оплатою учасника) */
+function AdvanceBox({ deal }: { deal: Deal }) {
+  if (!deal.advancePaidAt) return null;
+  return (
+    <div className="small" style={{ background: "var(--accent-soft)", color: "var(--accent-active)", borderRadius: 8, padding: "8px 10px", marginBottom: 14 }}>
+      Аванс отримано {new Date(deal.advancePaidAt).toLocaleDateString("uk-UA")}{deal.advanceAmountEur ? ` · ${eur(deal.advanceAmountEur)}` : ""}
+    </div>
+  );
 }
 
 /** Ручний перенос угоди в іншу воронку (запис 34) */
@@ -255,7 +242,7 @@ function AdPreview({ t }: { t: Touchpoint }) {
   );
 }
 
-function TouchpointRow({ t }: { t: Touchpoint }) {
+export function TouchpointRow({ t }: { t: Touchpoint }) {
   const details = [t.campaignName && `кампанія: ${t.campaignName}`, t.adsetName && `група: ${t.adsetName}`, t.adTitle ? `оголошення: ${t.adTitle}` : t.adId ? `оголошення ${t.adId}` : null].filter(Boolean);
   const utm = ([["source", t.utmSource], ["medium", t.utmMedium], ["campaign", t.utmCampaign], ["content", t.utmContent], ["term", t.utmTerm]] as const).filter(([, v]) => v);
   return (
@@ -333,3 +320,232 @@ export function LostReasonModal({ onClose, onSave }: { onClose: () => void; onSa
   );
 }
 
+
+/** Країна проживання (запис 97): якщо не вказана - підказка за кодом телефону; зберігається при виборі */
+function CountryField({ client, canEdit, onSaved }: { client: Client; canEdit: boolean; onSaved: () => void }) {
+  const guess = countryByPhone(client.primaryPhone);
+  const value = client.country ?? "";
+  async function save(v: string) {
+    try { await api(`/api/clients/${client.id}`, { method: "PATCH", body: { patch: { country: v || null }, expected: { country: client.country ?? null } } }); onSaved(); }
+    catch (e) { toast((e as ApiError).message, true); onSaved(); }
+  }
+  return (
+    <div className="field">
+      <label className="label">Країна проживання</label>
+      <select className="select" disabled={!canEdit} value={value} onChange={(e) => save(e.target.value)}>
+        <option value="">{guess ? `${guess} (за номером телефону)` : "— не вказано —"}</option>
+        {[...new Set([...(value ? [value] : []), ...COUNTRIES])].map((n) => <option key={n} value={n}>{n}</option>)}
+      </select>
+    </div>
+  );
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+const minusDays = (d: string | null | undefined, n: number) => (d ? new Date(new Date(`${d}T12:00:00Z`).getTime() - n * 86400_000).toISOString().slice(0, 10) : "");
+const money = (v: string) => v.replace(",", ".").replace(/[\s€]/g, "");
+const isMoney = (v: string) => !v || /^\d+(\.\d{1,2})?$/.test(money(v));
+
+/**
+ * Форма «Внести дані клієнта й оплату» (запис 97) - розгортається прямо в угоді, без спливаючих вікон.
+ * Після збереження угода переходить у «Продукт / Оплата», бронь рахується у виїзді.
+ */
+function EnrollForm({ deal, client, passport, departures, canPassport, onClose, onDone }: {
+  deal: Deal; client: Client; passport: Passport | null; departures: DepartureRow[]; canPassport: boolean; onClose: () => void; onDone: () => void;
+}) {
+  const list = departuresFor(departures, deal);
+  const pick = (id: string) => departures.find((d) => d.departure.id === id)?.departure;
+  const initDep = deal.departureId ?? (list.length === 1 ? list[0]!.departure.id : "");
+  const plan0 = (id: string) => {
+    const d = pick(id);
+    const price = d?.priceEur ? String(Number(d.priceEur)) : "";
+    const adv = d?.advanceEur ? String(Number(d.advanceEur)) : "600";
+    const fin = price ? String(Math.max(0, Number(price) - Number(adv))) : "";
+    return { price, advAmount: adv, advDue: today(), secAmount: "", secDue: "", finAmount: fin, finDue: minusDays(d?.startDate, d?.fullPaymentDaysBefore ?? 30) };
+  };
+  const [f, setF] = useState({
+    departureId: initDep, lastName: client.lastName ?? "", firstName: client.firstName ?? "", birthDate: client.birthDate?.slice(0, 10) ?? "", phone: client.primaryPhone ?? "",
+    series: passport?.series ?? "", number: passport?.number ?? "", validUntil: passport?.validUntil ?? "", latin: passport?.fullNameLatin ?? "",
+    ...plan0(initDep), paidNow: true, paidAmount: "", paidAt: today(), account: ACCOUNTS[0]!,
+  });
+  const [busy, setBusy] = useState(false);
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  const dep = pick(f.departureId);
+  const planSum = [f.advAmount, f.secAmount, f.finAmount].reduce((s, v) => s + (Number(money(v)) || 0), 0);
+  const mismatch = f.price && planSum > 0 && Math.abs(planSum - Number(money(f.price))) > 0.5;
+
+  async function save() {
+    if (!f.departureId) return toast("Оберіть виїзд", true);
+    for (const v of [f.price, f.advAmount, f.secAmount, f.finAmount, f.paidAmount]) if (!isMoney(v)) return toast("Суми - лише числа, наприклад 1590 або 1590.50", true);
+    const part = (amount: string, due: string) => (amount || due ? { amount: amount ? Number(money(amount)) : null, due: due || null } : null);
+    const paid = f.paidNow ? money(f.paidAmount || f.advAmount) : "";
+    setBusy(true);
+    try {
+      await api(`/api/deals/${deal.id}/enroll`, { body: {
+        departureId: f.departureId, firstName: f.firstName || null, lastName: f.lastName || null, birthDate: f.birthDate || null, phone: f.phone || null,
+        passport: canPassport ? { series: f.series.toUpperCase(), number: f.number, validUntil: f.validUntil, fullNameLatin: f.latin.toUpperCase() } : null,
+        priceEur: f.price ? money(f.price) : null,
+        plan: { advance: part(money(f.advAmount), f.advDue), second: part(money(f.secAmount), f.secDue), final: part(money(f.finAmount), f.finDue) },
+        advance: paid && Number(paid) > 0 ? { amountEur: paid, paidAt: f.paidAt || today(), account: f.account } : null,
+      } });
+      toast("Дані внесено - угода в «Продукт / Оплата»");
+      onDone();
+    } catch (e) { toast((e as ApiError).message, true); setBusy(false); }
+  }
+
+  const input = (k: keyof typeof f, label: string, extra: Record<string, unknown> = {}) => (
+    <div className="field"><label className="label">{label}</label>
+      <input className="input" value={String(f[k] ?? "")} onChange={(e) => set({ [k]: e.target.value } as Partial<typeof f>)} {...extra} /></div>
+  );
+  return (
+    <div className="enroll">
+      <div className="enroll-head"><b>Дані клієнта й оплата</b><span className="small muted">після збереження угода перейде в «Продукт / Оплата»</span></div>
+      <div className="field"><label className="label">Виїзд</label>
+        <select className="select" value={f.departureId} onChange={(e) => set({ departureId: e.target.value, ...plan0(e.target.value) })}>
+          <option value="">— оберіть виїзд —</option>
+          {list.map((d) => <option key={d.departure.id} value={d.departure.id}>{d.departure.title}{d.departure.seatLimit ? ` · вільно ${Math.max(0, d.departure.seatLimit - (d.booked ?? 0))}` : ""}</option>)}
+        </select>
+        {!deal.directionId && <div className="small muted">Показано всі майбутні виїзди. Оберіть напрямок угоди вище, щоб звузити список.</div>}
+      </div>
+      <div className="enroll-sec">Турист</div>
+      <div className="grid-2" style={{ gap: 8 }}>
+        {input("lastName", "Прізвище")}
+        {input("firstName", "Імʼя")}
+        {input("birthDate", "Дата народження", { type: "date" })}
+        {input("phone", "Телефон", { inputMode: "tel", placeholder: "+380…" })}
+      </div>
+      {canPassport && <>
+        <div className="enroll-sec">Паспорт <span className="muted" style={{ fontWeight: 400 }}>· зберігається зашифровано</span></div>
+        <div className="grid-2" style={{ gap: 8 }}>
+          {input("series", "Серія", { style: { textTransform: "uppercase" } })}
+          {input("number", "Номер")}
+          {input("validUntil", "Дійсний до", { type: "date" })}
+          {input("latin", "ПІБ латиницею", { placeholder: "SURNAME NAME", style: { textTransform: "uppercase" } })}
+        </div>
+      </>}
+      <div className="enroll-sec">Вартість і план оплат</div>
+      {input("price", "Вартість туру, €", { inputMode: "decimal", placeholder: dep?.priceEur ? String(Number(dep.priceEur)) : "" })}
+      <div className="plan-grid">
+        <span className="small muted" />
+        <span className="small muted">Сума, €</span>
+        <span className="small muted">До дати</span>
+        <span className="small">Аванс</span>
+        <input className="input" inputMode="decimal" value={f.advAmount} onChange={(e) => set({ advAmount: e.target.value })} aria-label="Аванс, сума" />
+        <input className="input" type="date" value={f.advDue} onChange={(e) => set({ advDue: e.target.value })} aria-label="Аванс, дата" />
+        <span className="small">2-й платіж</span>
+        <input className="input" inputMode="decimal" value={f.secAmount} onChange={(e) => set({ secAmount: e.target.value })} aria-label="2-й платіж, сума" placeholder="за потреби" />
+        <input className="input" type="date" value={f.secDue} onChange={(e) => set({ secDue: e.target.value })} aria-label="2-й платіж, дата" />
+        <span className="small">Фінал</span>
+        <input className="input" inputMode="decimal" value={f.finAmount} onChange={(e) => set({ finAmount: e.target.value })} aria-label="Фінальний платіж, сума" />
+        <input className="input" type="date" value={f.finDue} onChange={(e) => set({ finDue: e.target.value })} aria-label="Фінальний платіж, дата" />
+      </div>
+      {mismatch && <div className="small" style={{ color: "var(--accent2-active)" }}>Сума платежів {eur(planSum)} не дорівнює вартості туру</div>}
+      <label className="enroll-check">
+        <input type="checkbox" checked={f.paidNow} onChange={(e) => set({ paidNow: e.target.checked })} /> Аванс уже отримано
+      </label>
+      {f.paidNow && (
+        <>
+          <div className="grid-2" style={{ gap: 8 }}>
+            {input("paidAmount", "Сума, €", { inputMode: "decimal", placeholder: f.advAmount })}
+            {input("paidAt", "Дата", { type: "date" })}
+          </div>
+          <div className="field"><label className="label">Рахунок</label>
+            <select className="select" value={f.account} onChange={(e) => set({ account: e.target.value })}>{ACCOUNTS.map((a) => <option key={a}>{a}</option>)}</select></div>
+        </>
+      )}
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+        <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Скасувати</button>
+        <button className="btn btn-primary" onClick={save} disabled={busy || !f.departureId}>{busy ? "Зберігаю…" : "Зберегти"}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Угода клієнта (після авансу): учасники, оплати, паспорт і документи - в одному блоці, що згортається */
+function ClientDataBox({ deal, clientId, onChanged }: { deal: Deal; clientId: string; onChanged: () => void }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="fold">
+      <button className="fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span>Дані клієнта й оплата</span><span className="fold-chev" aria-hidden>{open ? "−" : "+"}</span>
+      </button>
+      {open && <div className="fold-body">
+        <MembersBox dealId={deal.id} hasDeparture={!!deal.departureId} onChanged={onChanged} />
+        <DocumentsBox clientId={clientId} dealId={deal.id} />
+      </div>}
+    </div>
+  );
+}
+
+type Doc = { id: string; category: string; fileName: string | null; mime: string; sizeBytes: number; dealId: string | null; createdAt: string; author: string | null; url: string | null };
+const DOC_CATEGORIES = ["Паспорт", "Договір", "Квитки", "Віза", "Страховка", "Інше"];
+
+/** Документи й фото паспорта (запис 101): зберігаються в CRM у картці людини */
+export function DocumentsBox({ clientId, dealId }: { clientId: string; dealId: string | null }) {
+  const me = useMe();
+  const canEdit = canDo(me, "clients", "edit");
+  const { data, reload } = useData<Doc[]>(`/api/clients/${clientId}/documents`);
+  const [category, setCategory] = useState("Паспорт");
+  const [busy, setBusy] = useState(false);
+  const cats = me.permissions.sensitive.passport ? DOC_CATEGORIES : DOC_CATEGORIES.filter((c) => c !== "Паспорт");
+  async function upload(files: FileList | null) {
+    if (!files?.length) return;
+    const fd = new FormData();
+    fd.set("category", cats.includes(category) ? category : cats[0]!);
+    if (dealId) fd.set("dealId", dealId);
+    for (const f of Array.from(files)) fd.append("files", f);
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/clients/${clientId}/documents`, { method: "POST", body: fd });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: { message?: string } }).error?.message ?? "Не вдалося завантажити");
+      toast("Документ збережено"); reload();
+    } catch (e) { toast((e as Error).message, true); }
+    finally { setBusy(false); }
+  }
+  async function remove(d: Doc) {
+    if (!(await askConfirm({ title: "Видалити документ?", text: `«${d.fileName ?? d.category}» зникне з картки клієнта.`, ok: "Видалити" }))) return;
+    try { await api(`/api/documents/${d.id}`, { method: "DELETE" }); reload(); } catch (e) { toast((e as ApiError).message, true); }
+  }
+  return (
+    <div className="docs">
+      <div className="label" style={{ marginBottom: 6 }}>Документи{data?.length ? ` · ${data.length}` : ""}</div>
+      {data?.map((d) => (
+        <div key={d.id} className="doc-row">
+          <span className="pill">{d.category}</span>
+          {d.url ? <a className="ellipsis link-accent small" href={d.url} target="_blank" rel="noreferrer">{d.fileName ?? "файл"}</a> : <span className="ellipsis small muted">{d.fileName}</span>}
+          <span className="small muted" style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>{new Date(d.createdAt).toLocaleDateString("uk-UA")}</span>
+          {canEdit && <button className="icon-btn" aria-label="Видалити документ" title="Видалити" onClick={() => remove(d)}>×</button>}
+        </div>
+      ))}
+      {data && !data.length && <div className="small muted">Фото паспорта, договір, квитки - додайте файлом.</div>}
+      {canEdit && (
+        <div className="doc-add">
+          <select className="select" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Тип документа">{cats.map((c) => <option key={c}>{c}</option>)}</select>
+          <label className={`btn btn-sm${busy ? " disabled" : ""}`}>
+            {busy ? "Завантаження…" : "+ Файл"}
+            <input type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" disabled={busy} onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Маркетинг угоди (запис 98): джерело, створено, перша відповідь, звідки прийшов (реклама з превʼю) */
+export function DealMarketing({ deal, touchpoints }: { deal: Deal; touchpoints: Touchpoint[] }) {
+  const tps = touchpoints.filter((t) => t.dealId === deal.id);
+  return (
+    <div>
+      <dl className="kv">
+        <dt>Джерело</dt><dd><SourcePill type={deal.inquiryType} /> {deal.isRepeat && deal.inquiryType !== "repeat" && <span className="pill">Повторне</span>}</dd>
+        <dt>Створено</dt><dd>{dateTime(deal.createdAt)}</dd>
+        <dt>Перша відповідь</dt><dd>{deal.firstResponseAt ? dateTime(deal.firstResponseAt) : <span style={{ color: "var(--accent2-active)" }}>ще немає</span>}</dd>
+      </dl>
+      {tps.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <div className="label">Звідки прийшов</div>
+          {tps.map((t) => <TouchpointRow key={t.id} t={t} />)}
+        </div>
+      )}
+    </div>
+  );
+}

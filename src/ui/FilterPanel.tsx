@@ -12,7 +12,26 @@ export type Filter = {
   createdFrom?: string; createdTo?: string; msgFrom?: string; msgTo?: string; msgClientOnly?: boolean;
   utmSource?: string; utmMedium?: string; utmCampaign?: string; campaign?: string; geo?: string;
   platforms?: string[]; unreadOnly?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
+  activity?: Activity;
 };
+export type Activity = "today" | "yesterday" | "5d" | "7d" | "14d" | "30d";
+/** Швидкі фільтри переписки (запис 105) */
+export const ACTIVITY: { v: Activity; label: string }[] = [
+  { v: "today", label: "Клієнт писав сьогодні" }, { v: "yesterday", label: "Клієнт писав учора" },
+  { v: "5d", label: "Переписка за 5 днів" }, { v: "7d", label: "Переписка за 7 днів" },
+  { v: "14d", label: "Переписка за 14 днів" }, { v: "30d", label: "Переписка за місяць" },
+];
+
+/** Один випадний список швидких фільтрів переписки - на дошці угод і у вікні фільтрів */
+export function ActivitySelect({ value, onChange, compact }: { value?: Activity; onChange: (v?: Activity) => void; compact?: boolean }) {
+  return (
+    <select className={compact ? "select activity-select" : "select"} aria-label="Швидкий фільтр переписки" value={value ?? ""}
+      onChange={(e) => onChange((e.target.value || undefined) as Activity | undefined)}>
+      <option value="">{compact ? "Будь-коли писали" : "— без обмеження —"}</option>
+      {ACTIVITY.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}
+    </select>
+  );
+}
 type Tag = { code: string; name: string; group: string | null };
 export type FilterField = "stages" | "responsible" | "source" | "direction" | "tags" | "status" | "created" | "messages" | "utm" | "platforms" | "unread" | "excluded";
 
@@ -132,6 +151,8 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
           <Multi options={[{ v: "open", label: "Відкрита" }, { v: "won", label: "Успішна" }, { v: "lost", label: "Відмова" }]} value={f.status} onChange={(v) => set({ status: v as Filter["status"] })} /></div>}
         {has("created") && <div className="field"><label className="label">Дата створення угоди</label>
           <DateRange from={f.createdFrom} to={f.createdTo} onChange={(a, b) => set({ createdFrom: a, createdTo: b })} /></div>}
+        {has("messages") && <div className="field"><label className="label">Швидко: коли була переписка</label>
+          <ActivitySelect value={f.activity} onChange={(v) => set({ activity: v })} /></div>}
         {has("messages") && <div className="field"><label className="label">Дата переписки (було хоча б одне повідомлення)</label>
           <DateRange from={f.msgFrom} to={f.msgTo} onChange={(a, b) => set({ msgFrom: a, msgTo: b })} />
           <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>

@@ -7,7 +7,7 @@ import { processPending } from "../domain/events";
 import { sendQueued } from "../domain/outbound";
 import { generateAutoTasks } from "../domain/tasks";
 import { downloadPendingAttachments } from "./attachments";
-import { runProductAutomation } from "../domain/automation";
+import { runPaymentReminders, runProductAutomation } from "../domain/automation";
 import { enrichZernioProfiles } from "../domain/enrich";
 import { runHistoryBackfill, runRecentChats, runSyncJobs } from "../domain/history";
 import { runAdSpendSync, runAdSync } from "../domain/ads";
@@ -53,6 +53,7 @@ async function tick(n: number) {
   if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));
   // Переходи воронки «Продукт» за датами виїзду - приблизно щогодини
   if (n % 1200 === 10) await runProductAutomation(db).catch((e) => console.error("Автоматика «Продукт»:", e));
+  if (n % 1200 === 610 || n === 30) await runPaymentReminders(db).catch((e) => console.error("Нагадування про оплати:", e));
   return events + sent + files + history;
 }
 

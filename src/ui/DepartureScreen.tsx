@@ -100,6 +100,9 @@ function download(title: string, rows: Member[]) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Колір рядка за статусом оплати (запис 103): прострочено - червоний, очікує - жовтий, сплачено - зелений, відміна - сіра й закреслена */
+const PAY_CLASS: Record<string, string> = { "Прострочено": "overdue", "Очікує оплати": "waiting", "Оплачено": "paid", "Відміна": "cancelled", "Дитина": "child" };
+
 /** Картка виїзду (запис 73): усі туристи з усіма полями, як аркуш «Бронювання»; сортування і вивантаження в Excel */
 export function DepartureScreen({ id }: { id: string }) {
   const tabs = useTabs();
@@ -144,6 +147,11 @@ export function DepartureScreen({ id }: { id: string }) {
           <div><span className="small muted">Цікавляться</span><b>{dep.openDeals}</b></div>
         </div>
       )}
+      <div className="zone-legend small">
+        <span><i className="zone-dot pay-overdue" />прострочено</span><span><i className="zone-dot pay-waiting" />очікує оплати</span>
+        <span><i className="zone-dot pay-paid" />сплачено</span><span><i className="zone-dot pay-cancelled" />відміна</span>
+        <span className="muted">Клік по рядку відкриває угоду: там змінюються дані, оплати й дати</span>
+      </div>
       {cancelled > 0 && (
         <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center", margin: "0 0 10px" }}>
           <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} /> Показати відмінені ({cancelled})
@@ -166,7 +174,7 @@ export function DepartureScreen({ id }: { id: string }) {
             </thead>
             <tbody>
               {rows.map((m, i) => (
-                <tr key={m.id} className={`clickable${m.status === "Відміна" ? " row-muted" : ""}`} title="Відкрити угоду"
+                <tr key={m.id} className={`clickable pay-row pay-${PAY_CLASS[m.status] ?? "none"}`} title={`${m.status}. Відкрити угоду`}
                   onClick={() => m.dealId && m.dealClientId ? tabs.open(m.dealClientId, m.dealClientName ?? m.name, { deal: m.dealId }) : tabs.open(m.clientId, m.name)}>
                   <td className="sticky-col muted">{i + 1}</td>
                   {COLS.map((c) => (

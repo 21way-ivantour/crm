@@ -38,6 +38,11 @@ export const filterSchema = z.object({
   customersOnly: z.boolean().optional(),
   /** Клієнт написав останнім і чекає відповіді */
   waitingOnly: z.boolean().optional(),
+  /**
+   * Швидкий фільтр переписки (запис 105): today / yesterday - клієнт писав сьогодні / вчора (за київським часом);
+   * 5d / 7d / 14d / 30d - була переписка (будь-хто писав) за останні N днів
+   */
+  activity: z.enum(["today", "yesterday", "5d", "7d", "14d", "30d"]).optional(),
 });
 export type Filter = z.infer<typeof filterSchema>;
 
@@ -47,6 +52,8 @@ export function parseFilter(raw: string | undefined | null): Filter {
   try { return filterSchema.parse(JSON.parse(raw)); } catch { return {}; }
 }
 
+/** Часовий пояс для «сьогодні» і «вчора» - як у менеджерів (Київ / Кишинів - однаковий зсув) */
+const ACTIVITY_TZ = "Europe/Kyiv";
 const ts = (v: string) => sql`${new Date(v).toISOString()}::timestamptz`;
 const nonEmpty = (a?: string[]) => (a && a.length ? a : null);
 const inList = (vals: string[]) => sql.join(vals.map((v) => sql`${v}`), sql`, `);
@@ -109,6 +116,15 @@ export function clientLevel(f: Filter, opts: { responsibleOnClient?: boolean } =
     if (f.msgTo) m.push(sql`m.sent_at <= ${ts(f.msgTo)}`);
     if (f.msgClientOnly) m.push(sql`m.direction = 'in'`);
     out.push(sql`exists (select 1 from messages m where ${sql.join(m, sql` and `)})`);
+  }
+  if (f.activity === "today" || f.activity === "yesterday") {
+    const back = f.activity === "today" ? 0 : 1;
+    out.push(sql`exists (select 1 from messages m where m.client_id = ${C.id} and m.direction = 'in'
+      and m.sent_at >= (date_trunc('day', now() at time zone ${ACTIVITY_TZ}::text) - ${back}::int * interval '1 day') at time zone ${ACTIVITY_TZ}::text
+      and m.sent_at < (date_trunc('day', now() at time zone ${ACTIVITY_TZ}::text) - ${back - 1}::int * interval '1 day') at time zone ${ACTIVITY_TZ}::text)`);
+  } else if (f.activity) {
+    const days = Number(f.activity.replace("d", ""));
+    out.push(sql`exists (select 1 from messages m where m.client_id = ${C.id} and m.sent_at >= now() - ${days}::int * interval '1 day')`);
   }
   if (nonEmpty(f.platforms)) {
     out.push(sql`exists (select 1 from conversations cv join channel_accounts ca on ca.id = cv.channel_account_id where cv.client_id = ${C.id} and ca.platform::text in (${inList(f.platforms!)}))`);

@@ -133,7 +133,7 @@ describe("воронки Продажі → Продукт → Повторні 
     await runProductAutomation(db, new Date("2027-01-25T08:00:00Z"));
     expect((await pipelineOf(d!.d.id)).stage).toBe("review");
     const tasks = await db.select().from(schema.tasks).where(eq(schema.tasks.dealId, d!.d.id));
-    expect(tasks.map((t) => t.kind).sort()).toEqual(["auto_concierge", "auto_review"]);
+    expect(tasks.map((t) => t.kind).sort()).toEqual(["auto_concierge", "auto_concierge", "auto_review"]);
     await db.update(schema.deals).set({ stageChangedAt: new Date("2027-01-25T08:00:00Z") }).where(eq(schema.deals.id, d!.d.id));
     await runProductAutomation(db, new Date("2027-02-02T08:00:00Z"));
     expect(await pipelineOf(d!.d.id)).toMatchObject({ pipeline: "retention", stage: "after_trip" });

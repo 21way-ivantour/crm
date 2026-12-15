@@ -26,9 +26,8 @@ export function mapStatus(s: KommoStatus | undefined, id: number): Mapped {
   const n = (s?.name ?? "").toLowerCase();
   if (/видален|удален|спам/.test(n)) return { status: "lost", stage: STAGE.lost, qualified: false };
   if (/аванс|супровод|оплат|тур заверш|відгук|отзыв|база клієнт/.test(n)) return { status: "won", stage: STAGE.won, qualified: true };
-  if (/договор|підписан/.test(n)) return { status: "open", stage: STAGE.booking, qualified: true };
-  if (/думає|думает/.test(n)) return { status: "open", stage: STAGE.followup, qualified: true };
-  if (/кваліф|квалиф|переписк|консульт/.test(n)) return { status: "open", stage: STAGE.qualification, qualified: true };
+  if (/договор|підписан|думає|думает|переписк|консульт/.test(n)) return { status: "open", stage: STAGE.conversation, qualified: true };
+  if (/кваліф|квалиф/.test(n)) return { status: "open", stage: STAGE.qualification, qualified: true };
   if (/в робот|в работ/.test(n)) return { status: "open", stage: STAGE.inWork, qualified: false };
   return { status: "open", stage: STAGE.newInquiry, qualified: false };
 }

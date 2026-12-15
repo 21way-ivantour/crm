@@ -23,7 +23,7 @@ export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
 const fields = z.object({
   displayName: z.string().min(1).optional(), firstName: z.string().nullish(), lastName: z.string().nullish(),
   birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(), notes: z.string().nullish(),
-  responsibleUserId: z.string().uuid().nullish(), customFields: z.record(z.string(), z.unknown()).optional(),
+  responsibleUserId: z.string().uuid().nullish(), country: z.string().max(80).nullish(), customFields: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** expected - значення полів до редагування; якщо їх змінив хтось інший - 409 і нічого не зберігається */

@@ -232,16 +232,16 @@ type Acq = {
 };
 
 /** Картка «Залучення» у робочому місці клієнта: кожен дотик з вартістю, повторне залучення, CAC броней (запис 78) */
-export function AcquisitionCard({ clientId, onOpenDeal }: { clientId: string; onOpenDeal?: (dealId: string) => void }) {
+export function AcquisitionCard({ clientId, onOpenDeal, bare }: { clientId: string; onOpenDeal?: (dealId: string) => void; bare?: boolean }) {
   const { data } = useData<Acq>(`/api/clients/${clientId}/acquisition`);
   const [all, setAll] = useState(false);
   if (!data || data.touches.length === 0) return null;
   const list = all ? data.touches : data.touches.slice(-4);
   const day = (s: string) => new Date(s).toLocaleDateString("uk-UA");
   return (
-    <div className="card">
+    <div className={bare ? undefined : "card"}>
       <div style={{ display: "flex", alignItems: "baseline", marginBottom: 6 }}>
-        <h3 style={{ flex: 1 }}>Залучення</h3>
+        {bare ? <div className="fold-sub" style={{ flex: 1 }}>Залучення</div> : <h3 style={{ flex: 1 }}>Залучення</h3>}
         {data.totalCost > 0 && <span className="small muted">усього {eur(data.totalCost)}</span>}
       </div>
       {data.firstSeen && <div className="small muted" style={{ marginBottom: 6 }}>У CRM з {day(data.firstSeen)}</div>}

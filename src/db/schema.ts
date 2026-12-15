@@ -115,6 +115,8 @@ export const clients = pgTable("clients", {
   avatarUrl: text("avatar_url"),
   /** Дата закінчення паспорта у відкритому вигляді - тільки для нагадувань (сам паспорт зашифрований) */
   passportValidUntil: date("passport_valid_until"),
+  /** Країна проживання (запис 97): за кодом телефону автоматично, менеджер може змінити */
+  country: text("country"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
@@ -585,6 +587,22 @@ export const clientReviewFiles = pgTable("client_review_files", {
   sizeBytes: integer("size_bytes").notNull(),
   createdAt: createdAt(),
 }, (t) => [index("client_review_files_review_idx").on(t.reviewId)]);
+
+/** Документи клієнта (запис 101): фото паспорта, договір, квитки тощо. Файли - у сховищі CRM, шифруються, як паспорти */
+export const clientDocuments = pgTable("client_documents", {
+  id: id(),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  dealId: uuid("deal_id").references(() => deals.id),
+  /** Паспорт / Договір / Квитки / Віза / Інше */
+  category: text("category").notNull().default("Інше"),
+  storageKey: text("storage_key").notNull(),
+  mime: text("mime").notNull(),
+  fileName: text("file_name"),
+  sizeBytes: integer("size_bytes").notNull(),
+  uploadedByUserId: uuid("uploaded_by_user_id").references(() => users.id),
+  createdAt: createdAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [index("client_documents_client_idx").on(t.clientId)]);
 
 // ---------- Шаблони задач ----------
 export const taskTemplates = pgTable("task_templates", {

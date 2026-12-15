@@ -10,17 +10,19 @@ export const PIPELINES = {
 export const STAGE = {
   subscribed: "subscribed", newInquiry: "new_inquiry", inWork: "in_work", qualification: "qualification",
   followup: "followup", noAnswer: "no_answer", booking: "booking", won: "won", lost: "lost",
+  /** Запис 100: «Переписка / консультація» (код лишився від «Фоллоуап») і «База клієнтів» (код від «Не відповідає») */
+  conversation: "followup", clientBase: "no_answer",
 } as const;
 
-/** Етапи воронки «Продукт» (запис 34): від авансу до відгуку після туру */
+/** Етапи воронки «Продукт» (записи 34, 100): Оплата (код booking) → В турі → Відгук. paidFull, inGroup, won - лише історія */
 export const PRODUCT_STAGE = {
   booking: "booking", paidFull: "paid_full", inGroup: "in_group", onTour: "on_tour", review: "review", won: "won", lost: "lost",
 } as const;
-/** Перший етап воронки «Повторні продажі» */
+/** Єдиний етап воронки «Повторні продажі» - «База клієнтів» (запис 100) */
 export const RETENTION_FIRST_STAGE = "after_trip";
 
-/** Етапи, з яких нове повідомлення клієнта повертає угоду «В роботу» */
-export const REVIVE_STAGES: string[] = [STAGE.followup, STAGE.noAnswer];
+/** Етапи, з яких нове повідомлення клієнта повертає угоду «В роботу»: «База клієнтів» (перестав відповідати, а тепер написав) */
+export const REVIVE_STAGES: string[] = [STAGE.clientBase];
 
 export const SYSTEM_TAGS = {
   cold: "cold", retarget: "retarget", lookalike: "lookalike", repeat: "repeat",

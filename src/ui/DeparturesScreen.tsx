@@ -1,63 +1,98 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { Empty } from "./components";
 import { eur } from "./format";
 import { useData } from "./useData";
+import { ZONE_LABEL, zoneOf, type Zone } from "../lib/zones";
 
 type Row = {
   departure: { id: string; code: string; title: string; startDate: string | null; endDate: string | null; seatLimit: number | null; priceEur: string | null; advanceEur: string | null; fullPaymentDaysBefore: number | null; status: string | null };
   direction: string | null; openDeals: number; wonDeals: number; booked: number; fromBookings: boolean; paidEur: string; expectedEur: string;
 };
-const fmt = (d: string | null) => (d ? new Date(d).toLocaleDateString("uk-UA", { day: "numeric", month: "short", year: "numeric" }) : "—");
 
-/** Виїзди: дати, місця, ціна, скільки заявок і продажів. Броні й оплати - наступний модуль. */
+const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+const range = (a: string | null, b: string | null) => (a ? `${dm(a)} - ${b ? `${dm(b)}.${b.slice(0, 4)}` : "?"}` : "дати не вказано");
+
+/** Виїзди хронологічним списком з кольором заповнення (запис 102). Рядок відкриває таблицю бронювань виїзду */
 export function DeparturesScreen() {
   const { data } = useData<Row[]>("/api/departures", 60000);
+  const [showPast, setShowPast] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
-  const upcoming = (data ?? []).filter((r) => !r.departure.endDate || r.departure.endDate >= today);
-  const past = (data ?? []).filter((r) => r.departure.endDate && r.departure.endDate < today);
+  const all = data ?? [];
+  const upcoming = all.filter((r) => !r.departure.endDate || r.departure.endDate >= today)
+    .sort((a, b) => (a.departure.startDate ?? "9999").localeCompare(b.departure.startDate ?? "9999"));
+  const past = all.filter((r) => r.departure.endDate && r.departure.endDate < today)
+    .sort((a, b) => (b.departure.startDate ?? "").localeCompare(a.departure.startDate ?? ""));
+  const counts = upcoming.reduce((m, r) => { const z = zoneOf(r.departure, sold(r), today); m[z] = (m[z] ?? 0) + 1; return m; }, {} as Partial<Record<Zone, number>>);
   return (
-    <div className="page">
+    <div className="page page-wide">
       <div className="page-head"><h1>Виїзди</h1></div>
-      {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Виїздів ще немає. Вони підтягнуться з таблиці бронювань під час перенесення даних.</Empty> : (
+      {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Виїздів ще немає. Вони підтягнуться з таблиці бронювань на сторінці «Інтеграції».</Empty> : (
         <>
-          <div className="dep-grid">{upcoming.map((r) => <DepCard key={r.departure.id} r={r} />)}</div>
-          {past.length > 0 && <><h3 style={{ margin: "32px 0 12px" }} className="muted">Минулі</h3><div className="dep-grid">{past.map((r) => <DepCard key={r.departure.id} r={r} />)}</div></>}
+          <div className="zone-legend small">
+            {(["red", "yellow", "green", "grey"] as Zone[]).map((z) => (
+              <span key={z}><i className={`zone-dot zone-${z}`} />{ZONE_LABEL[z]}{z !== "grey" && counts[z] ? ` · ${counts[z]}` : ""}</span>
+            ))}
+          </div>
+          <DepTable rows={upcoming} today={today} />
+          {past.length > 0 && (
+            <div style={{ marginTop: 24 }}>
+              <button className="btn btn-sm btn-ghost" onClick={() => setShowPast(!showPast)} aria-expanded={showPast}>
+                {showPast ? "Сховати минулі" : `Минулі виїзди · ${past.length}`}
+              </button>
+              {showPast && <div style={{ marginTop: 10 }}><DepTable rows={past} today={today} /></div>}
+            </div>
+          )}
         </>
       )}
     </div>
   );
 }
 
-function DepCard({ r }: { r: Row }) {
+// Місця рахуємо з броней (як «Заброньовано місць» у таблиці); без броней - за успішними угодами
+const sold = (r: Row) => (r.fromBookings ? r.booked : r.wonDeals);
+
+function DepTable({ rows, today }: { rows: Row[]; today: string }) {
   const router = useRouter();
-  const d = r.departure;
-  const today = new Date().toISOString().slice(0, 10);
-  const onTour = !!d.startDate && !!d.endDate && d.startDate <= today && d.endDate >= today;
-  const expected = Number(r.expectedEur);
-  const limit = d.seatLimit ?? 0;
-  // Місця рахуємо з броней (як «Заброньовано місць» у таблиці); без броней - за успішними угодами
-  const sold = r.fromBookings ? r.booked : r.wonDeals;
-  const pct = limit ? Math.min(100, Math.round((sold / limit) * 100)) : 0;
+  if (!rows.length) return <Empty>Майбутніх виїздів немає.</Empty>;
   return (
-    <a className="card clickable dep-card" href={`/departures/${d.id}`} onClick={(e) => { e.preventDefault(); router.push(`/departures/${d.id}`); }} title="Туристи виїзду">
-      <div className="small muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <span style={{ flex: 1 }}>{r.direction ?? "Напрямок не вказано"}</span>
-        {onTour && <span className="pill" style={{ background: "var(--accent)", color: "#fff" }}>Зараз у турі</span>}
-      </div>
-      <h3 style={{ margin: "4px 0 8px" }}>{d.title}</h3>
-      {!/\d{4}/.test(d.title) && <div className="small">{fmt(d.startDate)} - {fmt(d.endDate)}</div>}
-      <div className="meter" style={{ margin: "14px 0 6px" }}><span style={{ width: `${pct}%` }} /></div>
-      <div className="small" style={{ display: "flex", justifyContent: "space-between" }}>
-        <span><b>{sold}</b>{limit ? ` з ${limit}` : ""} продано</span>
-        {r.openDeals > 0 && <span className="muted">{r.openDeals} {r.openDeals === 1 ? "цікавиться" : "цікавляться"}</span>}
-      </div>
-      <dl className="kv" style={{ marginTop: 14 }}>
-        <dt>Ціна</dt><dd>{eur(d.priceEur)}</dd>
-        <dt>Аванс</dt><dd>{eur(d.advanceEur)}</dd>
-        {r.fromBookings && <><dt>Сплачено</dt><dd>{eur(r.paidEur)}</dd>{expected < 0 ? <><dt>Переплата</dt><dd>{eur(-expected)}</dd></> : <><dt>Ще очікуємо</dt><dd>{eur(expected)}</dd></>}</>}
-        {d.status && <><dt>Статус</dt><dd>{d.status}</dd></>}
-      </dl>
-    </a>
+    <div className="sheet-wrap">
+      <table className="table dep-list">
+        <thead>
+          <tr>
+            <th>Дати</th><th>Виїзд</th><th className="num">Місця</th><th className="num">Вільно</th><th className="num">Цікавляться</th>
+            <th className="num">Ціна</th><th className="num">Сплачено</th><th className="num">Ще очікуємо</th><th>Статус</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const d = r.departure;
+            const n = sold(r);
+            const limit = d.seatLimit ?? 0;
+            const zone = zoneOf(d, n, today);
+            const onTour = !!d.startDate && !!d.endDate && d.startDate <= today && d.endDate >= today;
+            const expected = Number(r.expectedEur);
+            const open = () => router.push(`/departures/${d.id}`);
+            return (
+              <tr key={d.id} className={`clickable zone-row zone-${zone}`} onClick={open} title={`Зона: ${ZONE_LABEL[zone]}. Відкрити бронювання`}>
+                <td style={{ whiteSpace: "nowrap" }}>{range(d.startDate, d.endDate)}</td>
+                <td className="wide">
+                  <a href={`/departures/${d.id}`} onClick={(e) => { e.preventDefault(); open(); }} className="dep-title">{r.direction ?? d.title}</a>
+                  {r.direction && d.title !== r.direction && <div className="small muted ellipsis">{d.title}</div>}
+                </td>
+                <td className="num" style={{ whiteSpace: "nowrap" }}><b>{n}</b>{limit ? <span className="muted"> з {limit}</span> : null}</td>
+                <td className="num">{limit ? Math.max(0, limit - n) : "—"}</td>
+                <td className="num">{r.openDeals || <span className="muted">—</span>}</td>
+                <td className="num">{eur(d.priceEur)}</td>
+                <td className="num">{r.fromBookings ? eur(r.paidEur) : "—"}</td>
+                <td className="num">{r.fromBookings ? (expected < 0 ? <span title="Переплата">−{eur(-expected)}</span> : eur(expected)) : "—"}</td>
+                <td>{onTour ? <span className="pill pill-accent">Зараз у турі</span> : d.status ?? ""}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

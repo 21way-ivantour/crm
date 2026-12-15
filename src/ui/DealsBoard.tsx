@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent a
 import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, Modal, SourcePill, toast } from "./components";
 import { LostReasonModal } from "./ClientDealPanel";
-import { FilterButton, fq, type Filter } from "./FilterPanel";
+import { ActivitySelect, FilterButton, fq, type Filter } from "./FilterPanel";
 import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
 import { dateTime, eur, timeShort } from "./format";
 import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
@@ -169,6 +169,7 @@ export function DealsBoard() {
           {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>
         <span className="spacer" />
+        <ActivitySelect compact value={filter.activity} onChange={(v) => setFilter({ ...filter, activity: v })} />
         <FilterButton value={filter} onChange={setFilter} pipelineCode={p?.code}
           search={{ value: q, onChange: setQ, placeholder: "Пошук: імʼя, телефон, @нік" }}
           quick={<>

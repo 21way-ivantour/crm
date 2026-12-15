@@ -27,7 +27,7 @@ export function ClientsList() {
   // Лише ті, хто вніс аванс (запис 33); усі звернення - на дошці «Угоди»
   const { data } = useData<Client[]>(`/api/clients?limit=${hasF || all ? 500 : 200}&f=${fq({ ...filter, q: term.trim() || undefined, ...(all || term.trim() ? { customersOnly: false } : {}) })}`);
   const canMerge = canDo(me, "clients", "edit");
-  const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canMerge ? "/api/duplicates" : null);
+  const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canMerge ? "/api/duplicates?limit=2000" : null);
   const userName = (id: string | null) => users?.find((u) => u.id === id)?.fullName ?? "—";
 
   return (
@@ -44,13 +44,7 @@ export function ClientsList() {
         {canDo(me, "clients", "create") && <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Новий клієнт</button>}
       </div>
 
-      {canMerge && dups && dups.length > 0 && (
-        <div className="card" style={{ marginBottom: 20 }}>
-          <h3 style={{ marginBottom: 8 }}>Можливі дублі · {dups.length}</h3>
-          <div className="small muted" style={{ marginBottom: 12 }}>Одна людина могла написати з різних месенджерів. Перевірте й обʼєднайте картки або приберіть підказку.</div>
-          {dups.slice(0, 5).map((d) => <DupRow key={d.id} d={d} onDone={reloadDups} />)}
-        </div>
-      )}
+      {canMerge && dups && dups.length > 0 && <DuplicatesCard dups={dups} onDone={reloadDups} />}
 
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Нікого не знайдено</Empty> : (
         <table className="table">
@@ -71,6 +65,67 @@ export function ClientsList() {
       {hasF && data && <div className="small muted" style={{ marginTop: 8 }}>Знайдено: {data.length}{data.length >= 500 ? " (показано перші 500)" : ""}</div>}
       {saving && <SaveClusterModal filter={cleanFilter({ ...filter, q: undefined })} onClose={() => setSaving(false)} onSaved={() => { setSaving(false); router.push("/clusters"); }} />}
       {adding && <NewClientModal onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); tabs.open(id); }} />}
+    </div>
+  );
+}
+
+/**
+ * Можливі дублі списком (запис 106): галочка на кожній парі, дії для вибраних або для всіх одразу.
+ * Обʼєднання можна скасувати на сторінці клієнта («Обʼєднані картки» → «Розʼєднати»).
+ */
+function DuplicatesCard({ dups, onDone }: { dups: Duplicate[]; onDone: () => void }) {
+  const tabs = useTabs();
+  const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const ids = dups.map((d) => d.id);
+  const chosen = ids.filter((id) => sel.has(id));
+  const allOn = chosen.length === ids.length;
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  async function run(action: "merge" | "dismiss", list: string[]) {
+    if (!list.length) return;
+    const n = list.length;
+    const ok = await askConfirm(action === "merge"
+      ? { title: `Обʼєднати ${n} ${n === 1 ? "пару" : "пар"}?`, text: "Друга картка кожної пари переїде в першу разом з перепискою й угодами. Розʼєднати можна на сторінці клієнта.", ok: "Обʼєднати" }
+      : { title: `Не обʼєднувати ${n} ${n === 1 ? "пару" : "пар"}?`, text: "Підказки зникнуть зі списку, картки лишаться окремими.", ok: "Не обʼєднувати" });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const r = await api<{ done: number; failed: { id: string; message: string }[] }>("/api/duplicates", { body: { action, ids: list } });
+      toast(`${action === "merge" ? "Обʼєднано" : "Прибрано"}: ${r.done}${r.failed.length ? `. Не вдалося: ${r.failed.length} (${r.failed[0]!.message})` : ""}`, r.failed.length > 0);
+      setSel(new Set()); onDone();
+    } catch (e) { toast((e as ApiError).message, true); }
+    setBusy(false);
+  }
+  return (
+    <div className="card dups-card" style={{ marginBottom: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <h3 style={{ flex: 1 }}>Можливі дублі · {dups.length}</h3>
+        <button className="btn btn-sm" disabled={busy} onClick={() => run("merge", ids)}>Обʼєднати всі</button>
+        <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => run("dismiss", ids)}>Не обʼєднувати жодну</button>
+        <button className="btn btn-sm btn-ghost" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Згорнути" : "Переглянути список"}</button>
+      </div>
+      <div className="small muted" style={{ marginTop: 4 }}>Одна людина могла написати з різних месенджерів. Позначте пари галочками й оберіть дію.</div>
+      {open && <>
+        <div className="dups-bar">
+          <label className="small"><input type="checkbox" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(ids))} /> Вибрати всі</label>
+          <span className="small muted">Вибрано: {chosen.length}</span>
+          <span className="spacer" />
+          <button className="btn btn-sm btn-primary" disabled={busy || !chosen.length} onClick={() => run("merge", chosen)}>Обʼєднати</button>
+          <button className="btn btn-sm" disabled={busy || !chosen.length} onClick={() => run("dismiss", chosen)}>Не обʼєднувати</button>
+        </div>
+        <div className="dups-list">
+          {dups.map((d) => (
+            <label key={d.id} className={`dup-item${sel.has(d.id) ? " on" : ""}`}>
+              <input type="checkbox" checked={sel.has(d.id)} onChange={() => toggle(d.id)} />
+              <button className="link-btn" onClick={(e) => { e.preventDefault(); tabs.open(d.clientA, d.nameA); }}><b>{d.nameA}</b></button>
+              <Icon name="merge" size={14} />
+              <button className="link-btn" onClick={(e) => { e.preventDefault(); tabs.open(d.clientB, d.nameB); }}><b>{d.nameB}</b></button>
+              <span className="small muted ellipsis" style={{ flex: 1 }}>{d.reason}</span>
+            </label>
+          ))}
+        </div>
+      </>}
     </div>
   );
 }

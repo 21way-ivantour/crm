@@ -43,15 +43,6 @@ export async function recomputeBooking(ex: Executor, bookingId: string) {
   const today = new Date().toISOString().slice(0, 10);
   const status = price > 0 && paid >= price - 0.005 ? "Оплачено" : b.dueDate && b.dueDate < today ? "Прострочено" : "Очікує оплати";
   if (status !== b.status) await ex.update(schema.bookings).set({ status, updatedAt: new Date() }).where(eq(schema.bookings.id, bookingId));
-  // Повна оплата - угода в «Продукт» переходить з «Бронь / оплата» на «Повна оплата»
-  if (status === "Оплачено" && b.dealId) {
-    const d = await ex.select({ id: schema.deals.id, code: schema.stages.code, pipe: schema.pipelines.code, status: schema.deals.status }).from(schema.deals)
-      .innerJoin(schema.stages, eq(schema.stages.id, schema.deals.stageId)).innerJoin(schema.pipelines, eq(schema.pipelines.id, schema.deals.pipelineId))
-      .where(eq(schema.deals.id, b.dealId)).limit(1);
-    if (d[0] && d[0].status === "open" && d[0].pipe === PIPELINES.product && d[0].code === PRODUCT_STAGE.booking) {
-      await moveDeal(ex, SYSTEM, d[0].id, await stageId(ex, PIPELINES.product, PRODUCT_STAGE.paidFull), { reason: "paid_full" });
-    }
-  }
   return { ...b, status };
 }
 
@@ -528,7 +519,7 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
       const at = values.contractDate ? new Date(`${values.contractDate}T12:00:00Z`) : new Date();
       if (cand) dealId = cand.id;
       else {
-        const stageCode = tourOver ? PRODUCT_STAGE.won : status === "Оплачено" ? PRODUCT_STAGE.paidFull : PRODUCT_STAGE.booking;
+        const stageCode = tourOver ? PRODUCT_STAGE.won : PRODUCT_STAGE.booking;
         // Одна відкрита угода на клієнта у воронці: друга бронь того ж клієнта на майбутній виїзд стає до неї
         const { deal, created } = await createDeal(ex, SYSTEM, {
           clientId, pipelineCode: PIPELINES.product, stageCode, title: dep ? dep.title : `Договір №${contractNo}`,

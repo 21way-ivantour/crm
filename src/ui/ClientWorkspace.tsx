@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
 import { InlineSelect, InlineText } from "./Inline";
-import { ClientDealPanel } from "./ClientDealPanel";
+import { ClientDealPanel, DealMarketing } from "./ClientDealPanel";
 import { AcquisitionCard } from "./MarketingPanel";
 import { MergeModal } from "./ClientPage";
 import { DupRow } from "./ClientsList";
@@ -60,6 +60,8 @@ export function ClientWorkspace({ id }: { id: string }) {
   const extraMessengers = (c.customFields?.otherMessengers as string | undefined) ?? "";
   const avatar = c.avatarUrl ?? card.identities.find((i) => i.identity.avatarUrl)?.identity.avatarUrl ?? null;
   const currentDeal = card.deals.find((d) => d.id === focusDeal) ?? card.deals.find((d) => d.status === "open") ?? card.deals[0];
+  /** Клієнт - людина з авансом (запис 33). Для ліда картка легка: без паспорта, дня народження й відгуків (запис 97) */
+  const isClient = !!c.customerSince || card.deals.some((d) => !!d.advancePaidAt);
 
   async function addContact() {
     const v = await askText({ title: "Додати контакт", label: "Телефон або email", placeholder: "+380… або name@mail.com", ok: "Додати" });
@@ -149,9 +151,9 @@ export function ClientWorkspace({ id }: { id: string }) {
           </div>
           <InlineText label="Імʼя" value={c.firstName} save={saveClient("firstName")} disabled={!canEdit} />
           <InlineText label="Прізвище" value={c.lastName} save={saveClient("lastName")} disabled={!canEdit} />
-          <InlineText label="День народження" type="date" value={c.birthDate?.slice(0, 10) ?? null} save={saveClient("birthDate")} disabled={!canEdit} />
-          <InlineSelect label="Відповідальний" value={c.responsibleUserId} save={saveClient("responsibleUserId")} disabled={!canEdit}
-            options={(users ?? []).map((u) => ({ value: u.id, label: u.fullName }))} />
+          {isClient && <InlineText label="День народження" type="date" value={c.birthDate?.slice(0, 10) ?? null} save={saveClient("birthDate")} disabled={!canEdit} />}
+          {isClient && <InlineSelect label="Відповідальний" value={c.responsibleUserId} save={saveClient("responsibleUserId")} disabled={!canEdit}
+            options={(users ?? []).map((u) => ({ value: u.id, label: u.fullName }))} />}
           {card.contacts.map((k) => (
             <div key={k.id} className="inline-field"><span>{k.kind === "phone" ? "Телефон" : "Email"}</span><span className="ellipsis" style={{ fontSize: 14, color: "var(--ink)", padding: "5px 8px" }}>{k.value}</span></div>
           ))}
@@ -170,7 +172,7 @@ export function ClientWorkspace({ id }: { id: string }) {
               {card.identities.length === 0 && <span className="muted">—</span>}
             </div>
           </div>
-          {me.permissions.sensitive.passport && (
+          {isClient && me.permissions.sensitive.passport && (
             <div style={{ marginTop: 10 }}>
               <div className="label" style={{ marginBottom: 2 }}>Паспорт <span className="muted" style={{ fontWeight: 400 }}>· зберігається зашифровано</span></div>
               <InlineText label="Латиницею" value={card.passport?.fullNameLatin} save={savePassport("fullNameLatin")} disabled={!canEdit} placeholder="SURNAME NAME" />
@@ -184,11 +186,9 @@ export function ClientWorkspace({ id }: { id: string }) {
           )}
         </div>
 
-        <ReviewsCard clientId={c.id} dealId={currentDeal?.id ?? null} canEdit={canEdit} />
+        {isClient && <ReviewsCard clientId={c.id} dealId={currentDeal?.id ?? null} canEdit={canEdit} />}
 
-        <JourneyCard card={card} onOpenDeal={setFocusDeal} />
-
-        {canDo(me, "analytics") && <AcquisitionCard clientId={c.id} onOpenDeal={setFocusDeal} />}
+        <MarketingCard card={card} deal={currentDeal} analytics={canDo(me, "analytics")} onOpenDeal={setFocusDeal} />
 
         {card.merges.length > 0 && (
           <div className="card">
@@ -206,7 +206,7 @@ export function ClientWorkspace({ id }: { id: string }) {
         )}
 
         <div className="card">
-          <h3 style={{ marginBottom: 10 }}>Дані з угодою</h3>
+          <h3 style={{ marginBottom: 10 }}>Дії з угодою</h3>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {canEdit && <button className="btn btn-sm" onClick={() => setMergeOpen(true)} title="Підтягнути в цю угоду переписку з іншого месенджера (інша картка тієї самої людини)"><Icon name="merge" size={16} /> Підтягнути інший месенджер…</button>}
             {canExtra(me, "exclude_contacts") && (c.excludedAt
@@ -704,12 +704,36 @@ function ExcludeModal({ clientId, name, onClose, onDone }: { clientId: string; n
  * Шлях клієнта (запис 94): мітки джерела більше не ставляться вручну - система сама фіксує кожен крок
  * (підписка, перехід з реклами, написав сам, менеджер написав першим, коментар, сайт) з датою і кампанією.
  */
+/**
+ * Маркетинг (запис 98): усе про походження людини в одному блоці, згорнутому за замовчуванням -
+ * джерело, створено, перша відповідь, реклама з превʼю, шлях клієнта і вартість залучення.
+ */
+function MarketingCard({ card, deal, analytics, onOpenDeal }: { card: ClientCard; deal?: Deal; analytics: boolean; onOpenDeal: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const first = [...card.touchpoints].sort((a, b) => +new Date(a.occurredAt) - +new Date(b.occurredAt))[0];
+  return (
+    <div className="card">
+      <div className="fold">
+        <button className="fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span>Маркетинг{!open && first ? <span className="small muted" style={{ fontWeight: 400 }}> · {INQUIRY[first.inquiryType] ?? first.inquiryType}, {new Date(first.occurredAt).toLocaleDateString("uk-UA")}</span> : null}</span>
+          <span className="fold-chev" aria-hidden>{open ? "−" : "+"}</span>
+        </button>
+        {open && <div className="fold-body">
+          {deal && <DealMarketing deal={deal} touchpoints={card.touchpoints} />}
+          <JourneyCard card={card} onOpenDeal={onOpenDeal} />
+          {analytics && <AcquisitionCard clientId={card.client.id} onOpenDeal={onOpenDeal} bare />}
+        </div>}
+      </div>
+    </div>
+  );
+}
+
 function JourneyCard({ card, onOpenDeal }: { card: ClientCard; onOpenDeal: (id: string) => void }) {
   const steps = [...card.touchpoints].sort((a, b) => +new Date(a.occurredAt) - +new Date(b.occurredAt));
   const dealTitle = (id: string | null) => card.deals.find((d) => d.id === id)?.title ?? null;
   return (
-    <div className="card">
-      <h3 style={{ marginBottom: 4 }}>Шлях клієнта</h3>
+    <div>
+      <div className="fold-sub">Шлях клієнта</div>
       <div className="small muted" style={{ marginBottom: 8 }}>Заповнюється автоматично з переписки, підписок і реклами</div>
       {steps.length === 0 && <div className="small muted">Кроків ще немає</div>}
       <ol className="journey">

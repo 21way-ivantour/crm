@@ -1,8 +1,10 @@
 /**
  * Автоматичні переходи воронки «Продукт» (запис 35). Запускає фоновий обробник щогодини.
- * - Настала дата початку виїзду → «В турі» + задача консьєржу.
- * - Минула дата завершення + затримка напрямку (за замовчуванням 3 дні) → «Відгук» + задача «Взяти відгук» на 7 днів.
- * - 7 днів на «Відгук» → «Повторні продажі» / «Після туру».
+ * - Настала дата початку виїзду → «В турі» + задачі консьєржу на 1-й і 2-й день туру (запис 100).
+ * - Наступний день після завершення туру з урахуванням додаткових днів броні (Перу, ПАР: +2/+3) → «Відгук»
+ *   + задача консьєржу «Взяти відгук».
+ * - 7 днів на «Відгук» → «Повторні продажі» / «База клієнтів».
+ * Нагадування про оплати (запис 104) - runPaymentReminders.
  * Кожен перехід пишеться в історію угоди з причиною (видно системним рядком). Додавання в групу Telegram - вручну.
  */
 import { and, eq, sql } from "drizzle-orm";
@@ -17,7 +19,17 @@ export const AUTO_REASONS: Record<string, string> = {
   auto_tour_started: "Почався виїзд - автоматично «В турі»",
   auto_review: "Тур завершився - автоматично «Відгук»",
   auto_retention: "7 днів після запиту відгуку - автоматично в «Повторні продажі»",
+  enrolled: "Внесено дані клієнта й оплату - угода перейшла в «Продукт / Оплата»",
+  restructure_15_12: "Нова структура воронок (15.12)",
+  client_replied: "Клієнт написав знову - угода повернулась у воронку",
 };
+
+/** Кількість додаткових днів із поля броні («+2», «2 дні», «3») */
+export function extraDaysOf(v: string | null | undefined): number {
+  const m = (v ?? "").match(/\d+/);
+  const n = m ? Number(m[0]) : 0;
+  return n > 0 && n < 60 ? n : 0;
+}
 
 const DAY = 86400_000;
 
@@ -35,29 +47,34 @@ export async function runProductAutomation(ex: Executor, now = new Date()) {
   const rows = await ex.select({
     id: schema.deals.id, clientId: schema.deals.clientId, stageCode: schema.stages.code, stageId: schema.deals.stageId,
     stageChangedAt: schema.deals.stageChangedAt, responsible: schema.deals.responsibleUserId, title: schema.deals.title,
-    start: schema.departures.startDate, end: schema.departures.endDate, delay: schema.directions.reviewDelayDays,
+    start: schema.departures.startDate, end: schema.departures.endDate,
+    extra: sql<string | null>`(select max(b.extra_days) from bookings b where b.deal_id = ${schema.deals.id} and b.status <> 'Відміна')`,
   }).from(schema.deals)
     .innerJoin(schema.stages, eq(schema.stages.id, schema.deals.stageId))
     .leftJoin(schema.departures, eq(schema.departures.id, schema.deals.departureId))
-    .leftJoin(schema.directions, eq(schema.directions.id, sql`coalesce(${schema.departures.directionId}, ${schema.deals.directionId})`))
     .where(and(eq(schema.deals.pipelineId, pid), eq(schema.deals.status, "open"), sql`${schema.deals.deletedAt} is null`));
   let moved = 0;
   const concierge = await conciergeUserId(ex);
   for (const d of rows) {
-    const before = [PRODUCT_STAGE.booking, PRODUCT_STAGE.paidFull, PRODUCT_STAGE.inGroup] as string[];
-    const reviewDue = d.end ? new Date(new Date(`${d.end}T00:00:00Z`).getTime() + (d.delay ?? 3) * DAY) : null;
+    const before = [PRODUCT_STAGE.booking, PRODUCT_STAGE.paidFull, PRODUCT_STAGE.inGroup] as string[]; // останні два - старі етапи
+    const reviewDue = d.end ? new Date(new Date(`${d.end}T00:00:00Z`).getTime() + (extraDaysOf(d.extra) + 1) * DAY) : null;
     if ((before.includes(d.stageCode) || d.stageCode === PRODUCT_STAGE.onTour) && reviewDue && now >= reviewDue) {
       await moveDeal(ex, SYSTEM, d.id, await stageId(ex, PIPELINES.product, PRODUCT_STAGE.review), { reason: "auto_review", at: now });
       await createTask(ex, SYSTEM, {
-        title: "Взяти відгук після туру", dealId: d.id, clientId: d.clientId, assigneeUserId: d.responsible,
+        title: "Консьєрж: взяти відгук після туру (текст або скриншот)", dealId: d.id, clientId: d.clientId, assigneeUserId: concierge ?? d.responsible,
         dueAt: new Date(now.getTime() + 7 * DAY), kind: "auto_review", autoKey: `review:${d.id}`,
       });
       moved++;
     } else if (before.includes(d.stageCode) && d.start && d.start <= today) {
       await moveDeal(ex, SYSTEM, d.id, await stageId(ex, PIPELINES.product, PRODUCT_STAGE.onTour), { reason: "auto_tour_started", at: now });
+      const day1 = new Date(`${d.start}T09:00:00Z`);
       await createTask(ex, SYSTEM, {
-        title: "Консьєрж: супровід клієнта в турі", dealId: d.id, clientId: d.clientId, assigneeUserId: concierge ?? d.responsible,
-        dueAt: now, kind: "auto_concierge", autoKey: `concierge:${d.id}`,
+        title: "Консьєрж: 1-й день туру - написати клієнту, чи все добре", dealId: d.id, clientId: d.clientId, assigneeUserId: concierge ?? d.responsible,
+        dueAt: day1 < now ? now : day1, kind: "auto_concierge", autoKey: `concierge:${d.id}`,
+      });
+      await createTask(ex, SYSTEM, {
+        title: "Консьєрж: 2-й день туру - перевірити, як проходить поїздка", dealId: d.id, clientId: d.clientId, assigneeUserId: concierge ?? d.responsible,
+        dueAt: new Date(Math.max(day1.getTime() + DAY, now.getTime())), kind: "auto_concierge", autoKey: `concierge2:${d.id}`,
       });
       moved++;
     } else if (d.stageCode === PRODUCT_STAGE.review && now.getTime() - d.stageChangedAt.getTime() >= 7 * DAY) {
@@ -69,3 +86,60 @@ export async function runProductAutomation(ex: Executor, now = new Date()) {
   }
   return moved;
 }
+
+const PART_LABEL: Record<string, string> = { advance: "аванс", second: "2-й платіж", final: "фінальний платіж" };
+export const PAYMENT_REMIND_DAYS = 3;
+
+/**
+ * Нагадування про оплати (запис 104): за 3 дні до терміну кожного платежу з плану броні - задача менеджеру,
+ * у день прострочення - задача «Прострочено». Платіж вважається сплаченим, якщо сума оплат покриває план до нього включно.
+ */
+export async function runPaymentReminders(ex: Executor, now = new Date()) {
+  const today = now.toISOString().slice(0, 10);
+  const soon = new Date(now.getTime() + PAYMENT_REMIND_DAYS * DAY).toISOString().slice(0, 10);
+  const rows = await ex.execute(sql`select b.id, b.client_id, b.deal_id, b.plan, b.due_date, b.price_eur, b.manager_user_id,
+      d.responsible_user_id, c.display_name, dep.title as dep_title,
+      coalesce((select sum(case when p.type = 'Повернення' then -p.amount_eur else p.amount_eur end) from payments p where p.booking_id = b.id), 0)::float as paid
+    from bookings b
+    join clients c on c.id = b.client_id
+    left join deals d on d.id = b.deal_id
+    left join departures dep on dep.id = b.departure_id
+    where b.status in ('Очікує оплати', 'Прострочено') and (dep.start_date is null or dep.start_date >= ${today}::date - 30)`) as unknown as {
+      id: string; client_id: string; deal_id: string | null; plan: BookingPlanLike | null; due_date: string | null; price_eur: string | null;
+      manager_user_id: string | null; responsible_user_id: string | null; display_name: string; dep_title: string | null; paid: number;
+    }[];
+  let created = 0;
+  for (const b of rows) {
+    const parts: { key: string; amount: number; due: string }[] = [];
+    for (const k of ["advance", "second", "final"] as const) {
+      const p = b.plan?.[k];
+      if (p?.due && Number(p.amount) > 0) parts.push({ key: k, amount: Number(p.amount), due: p.due });
+    }
+    if (!parts.length && b.due_date && Number(b.price_eur) > 0) parts.push({ key: "final", amount: Number(b.price_eur), due: b.due_date });
+    let cum = 0;
+    for (const p of parts) {
+      cum += p.amount;
+      const left = Math.round((cum - b.paid) * 100) / 100;
+      if (left <= 0.005) continue;
+      const who = b.responsible_user_id ?? b.manager_user_id;
+      const what = `${PART_LABEL[p.key]} ${Math.min(left, p.amount).toLocaleString("uk-UA")} € (${b.display_name}${b.dep_title ? `, ${b.dep_title}` : ""})`;
+      if (p.due < today) {
+        const t = await createTask(ex, SYSTEM, {
+          title: `Прострочено ${what} - термін був ${fmtDay(p.due)}`, dealId: b.deal_id, clientId: b.client_id, assigneeUserId: who,
+          dueAt: now, kind: "auto_payment", autoKey: `payover:${b.id}:${p.key}:${p.due}`,
+        });
+        if (t) created++;
+      } else if (p.due <= soon) {
+        const t = await createTask(ex, SYSTEM, {
+          title: `Нагадати про оплату: ${what} до ${fmtDay(p.due)}`, dealId: b.deal_id, clientId: b.client_id, assigneeUserId: who,
+          dueAt: now, kind: "auto_payment", autoKey: `payremind:${b.id}:${p.key}:${p.due}`,
+        });
+        if (t) created++;
+      }
+    }
+  }
+  return created;
+}
+
+type BookingPlanLike = Partial<Record<"advance" | "second" | "final", { amount?: number | null; due?: string | null }>>;
+const fmtDay = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
