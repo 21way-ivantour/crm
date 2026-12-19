@@ -17,7 +17,7 @@ import { dealsOf, dealTags, igMessage } from "./helpers";
 
 const adminPerms = permissionsSchema.parse(DEFAULT_ROLES[0]!.permissions);
 async function makeAdmin() {
-  const u = await createUser(db, { userId: null }, { login: "boss", fullName: "Адмін", roleCode: "admin", password: "Password123" });
+  const u = await createUser(db, { userId: null }, { login: "boss", fullName: "Адмін", roleCode: "admin", password: "Password1234" });
   return { id: u.id, permissions: adminPerms };
 }
 const acc = { accountId: "ig-acc-1", profileId: "pr1" };

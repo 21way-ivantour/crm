@@ -1,25 +1,29 @@
 /**
  * Вхід лише за логіном і паролем, які видає адміністратор (без самостійної реєстрації і без входу через Google).
- * Після 5 невдалих спроб - блокування на 15 хвилин. Сесія - випадковий токен у cookie, у базі лише його хеш.
+ * Запис 116: після 3 невдалих спроб - блокування на 30 хвилин (адміністратор може зняти раніше);
+ * пароль від 12 символів, малі й великі літери та цифри; кожна спроба входу пишеться в журнал входів.
+ * Сесія - випадковий токен у cookie, у базі лише його хеш.
  */
 import bcrypt from "bcryptjs";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt } from "drizzle-orm";
 import { db, schema, type Executor } from "../db/client";
 import { AppError, notFound } from "../lib/errors";
 import { effectivePermissions, permissionsSchema, permissionsOverrideSchema, type Permissions } from "../lib/permissions";
 import { audit, type Actor } from "./audit";
 
-export const MAX_FAILED = 5;
-export const LOCK_MINUTES = 15;
+export const MAX_FAILED = 3;
+export const LOCK_MINUTES = 30;
 export const SESSION_DAYS = 14;
 
 const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
+export const PASSWORD_RULE = "Щонайменше 12 символів: малі й великі літери та цифри";
+
 export function validatePassword(pw: string) {
-  if (pw.length < 10) throw new AppError("weak_password", "Пароль має містити щонайменше 10 символів");
-  if (!/\d/.test(pw) || !/[a-zA-Zа-яА-ЯіїєґІЇЄҐ]/.test(pw)) {
-    throw new AppError("weak_password", "Пароль має містити літери та цифри");
+  if (pw.length < 12) throw new AppError("weak_password", "Пароль має містити щонайменше 12 символів");
+  if (!/\d/.test(pw) || !/[a-zа-яіїєґ]/.test(pw) || !/[A-ZА-ЯІЇЄҐ]/.test(pw)) {
+    throw new AppError("weak_password", "Пароль має містити малі й великі літери та цифри");
   }
 }
 
@@ -27,11 +31,17 @@ export const hashPassword = (pw: string) => bcrypt.hash(pw, 11);
 
 /** Тимчасовий пароль для нового користувача або скидання */
 export function generateTempPassword(): string {
-  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  const bytes = randomBytes(12);
+  const lower = "abcdefghjkmnpqrstuvwxyz", upper = "ABCDEFGHJKMNPQRSTUVWXYZ", digits = "23456789";
+  const alphabet = lower + upper + digits;
+  const bytes = randomBytes(16);
   let s = "";
-  for (const b of bytes) s += alphabet[b % alphabet.length];
-  return s.slice(0, 10) + String(bytes[0]! % 10) + String(bytes[1]! % 10);
+  for (const b of bytes.subarray(0, 11)) s += alphabet[b % alphabet.length];
+  // Гарантовано є мала, велика літера і цифра (правило запису 116)
+  return s + lower[bytes[11]! % lower.length] + upper[bytes[12]! % upper.length] + digits[bytes[13]! % digits.length];
+}
+
+async function logLogin(ex: Executor, e: { userId: string | null; login: string; result: string; ip?: string; userAgent?: string }) {
+  await ex.insert(schema.loginEvents).values({ userId: e.userId, login: e.login.slice(0, 80), result: e.result, ip: e.ip ?? null, userAgent: e.userAgent?.slice(0, 300) ?? null });
 }
 
 export type SessionUser = {
@@ -43,11 +53,17 @@ export async function login(loginName: string, password: string, meta: { ip?: st
   const genericError = new AppError("bad_credentials", "Невірний логін або пароль", 401);
   if (!u) {
     await bcrypt.compare(password, "$2b$11$invalidinvalidinvalidinvalidinvalidinvalidinvalidinva"); // вирівнювання часу
+    await logLogin(db, { userId: null, login: loginName.trim().toLowerCase(), result: "unknown_login", ...meta });
     throw genericError;
   }
-  if (!u.isActive) throw new AppError("blocked", "Обліковий запис заблоковано. Зверніться до адміністратора", 403);
+  if (!u.isActive) {
+    await logLogin(db, { userId: u.id, login: u.login, result: "blocked", ...meta });
+    throw new AppError("blocked", "Обліковий запис заблоковано. Зверніться до адміністратора", 403);
+  }
   if (u.lockedUntil && u.lockedUntil > new Date()) {
-    throw new AppError("locked", `Забагато невдалих спроб. Спробуйте через ${LOCK_MINUTES} хвилин`, 429);
+    await logLogin(db, { userId: u.id, login: u.login, result: "locked", ...meta });
+    const mins = Math.max(1, Math.ceil((u.lockedUntil.getTime() - Date.now()) / 60_000));
+    throw new AppError("locked", `Забагато невдалих спроб. Спробуйте через ${mins} хв або попросіть адміністратора розблокувати вхід`, 429);
   }
   const ok = await bcrypt.compare(password, u.passwordHash);
   if (!ok) {
@@ -56,6 +72,7 @@ export async function login(loginName: string, password: string, meta: { ip?: st
       failedAttempts: failed >= MAX_FAILED ? 0 : failed,
       lockedUntil: failed >= MAX_FAILED ? new Date(Date.now() + LOCK_MINUTES * 60_000) : u.lockedUntil,
     }).where(eq(schema.users.id, u.id));
+    await logLogin(db, { userId: u.id, login: u.login, result: failed >= MAX_FAILED ? "locked_now" : "bad_password", ...meta });
     await audit(db, { userId: u.id, ip: meta.ip }, failed >= MAX_FAILED ? "auth.locked" : "auth.failed", "user", u.id);
     throw genericError;
   }
@@ -66,6 +83,7 @@ export async function login(loginName: string, password: string, meta: { ip?: st
       expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000),
     });
     await tx.update(schema.users).set({ failedAttempts: 0, lockedUntil: null, lastLoginAt: new Date() }).where(eq(schema.users.id, u.id));
+    await logLogin(tx, { userId: u.id, login: u.login, result: "ok", ...meta });
     await audit(tx, { userId: u.id, ip: meta.ip }, "auth.login", "user", u.id);
   });
   return { token, mustChangePassword: u.mustChangePassword };
@@ -93,8 +111,12 @@ export async function getSessionUser(token: string | undefined | null): Promise<
   };
 }
 
-export async function logout(token: string) {
-  await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, hashToken(token)));
+export async function logout(token: string, meta: { ip?: string; userAgent?: string } = {}) {
+  const [s] = await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, hashToken(token))).returning({ userId: schema.sessions.userId });
+  if (s) {
+    const u = await db.query.users.findFirst({ where: eq(schema.users.id, s.userId) });
+    if (u) await logLogin(db, { userId: u.id, login: u.login, result: "logout", ...meta });
+  }
 }
 
 export async function changeOwnPassword(userId: string, current: string, next: string) {
@@ -112,7 +134,8 @@ export async function changeOwnPassword(userId: string, current: string, next: s
 
 export type NewUser = {
   login: string; fullName: string; roleCode: string; phone?: string; telegram?: string;
-  password?: string; permissionsOverride?: Partial<Permissions> | null;
+  /** Пароль задає адміністратор (запис 116); без нього система згенерує тимчасовий */
+  password?: string; mustChangePassword?: boolean; permissionsOverride?: Partial<Permissions> | null;
 };
 
 /** Створює користувача. Якщо пароль не задано - генерує тимчасовий і повертає його адміністратору один раз. */
@@ -130,10 +153,11 @@ export async function createUser(ex: Executor, actor: Actor, input: NewUser) {
   const override = input.permissionsOverride ? permissionsOverrideSchema.parse(input.permissionsOverride) : null;
   const [u] = await ex.insert(schema.users).values({
     login: loginName, fullName: input.fullName, roleId: role.id, phone: input.phone, telegram: input.telegram,
-    passwordHash: await hashPassword(password), mustChangePassword: true, permissionsOverride: override,
+    passwordHash: await hashPassword(password), mustChangePassword: input.password ? input.mustChangePassword ?? false : true, permissionsOverride: override,
   }).returning({ id: schema.users.id });
   await audit(ex, actor, "user.created", "user", u!.id, { login: loginName, role: role.code });
-  return { id: u!.id, login: loginName, temporaryPassword: password };
+  // Пароль, заданий адміністратором, назад не показуємо - він його вже знає
+  return { id: u!.id, login: loginName, temporaryPassword: input.password ? null : password };
 }
 
 export async function updateUser(ex: Executor, actor: Actor, userId: string, patch: {
@@ -156,6 +180,28 @@ export async function updateUser(ex: Executor, actor: Actor, userId: string, pat
   }
   await ex.update(schema.users).set(set).where(eq(schema.users.id, userId));
   await audit(ex, actor, "user.updated", "user", userId, patch);
+}
+
+/** Адміністратор задає пароль сам (запис 116); усі сесії працівника завершуються */
+export async function setPasswordByAdmin(ex: Executor, actor: Actor, userId: string, password: string, mustChange: boolean) {
+  validatePassword(password);
+  const u = await ex.query.users.findFirst({ where: eq(schema.users.id, userId) });
+  if (!u) throw notFound("Користувача");
+  await ex.update(schema.users).set({ passwordHash: await hashPassword(password), mustChangePassword: mustChange, failedAttempts: 0, lockedUntil: null, updatedAt: new Date() })
+    .where(eq(schema.users.id, userId));
+  await ex.delete(schema.sessions).where(eq(schema.sessions.userId, userId));
+  await audit(ex, actor, "user.password_set", "user", userId, { mustChange });
+}
+
+/** Зняти блокування входу після невдалих спроб, не чекаючи 30 хвилин */
+export async function unlockLogin(ex: Executor, actor: Actor, userId: string) {
+  await ex.update(schema.users).set({ failedAttempts: 0, lockedUntil: null }).where(eq(schema.users.id, userId));
+  await audit(ex, actor, "user.unlocked", "user", userId);
+}
+
+export async function listLogins(userId: string, limit = 200) {
+  return db.select({ at: schema.loginEvents.at, result: schema.loginEvents.result, ip: schema.loginEvents.ip, userAgent: schema.loginEvents.userAgent })
+    .from(schema.loginEvents).where(eq(schema.loginEvents.userId, userId)).orderBy(desc(schema.loginEvents.at)).limit(limit);
 }
 
 export async function resetPassword(ex: Executor, actor: Actor, userId: string) {

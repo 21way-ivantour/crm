@@ -2,7 +2,7 @@
  * Начальне наповнення: ролі, воронки й етапи (українською), системні мітки, напрямки й виїзди з таблиці бронювань.
  * Повторний запуск безпечний: існуючі записи не дублюються і не перезаписуються (крім довідника виїздів).
  */
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { DEFAULT_ROLES } from "../lib/permissions";
 import { DIRECTIONS, directionCodeByName } from "../seed-data/directions";
@@ -82,6 +82,9 @@ export const TAG_DEFS = [
 export async function seedReference(ex: Executor) {
   for (const r of DEFAULT_ROLES) {
     await ex.insert(schema.roles).values({ code: r.code, name: r.name, permissions: r.permissions, isSystem: true }).onConflictDoNothing();
+    // Міграція 0020 позначила ролі для оновлення до нових пресетів (запис 116) - заповнюємо один раз
+    await ex.update(schema.roles).set({ name: r.name, permissions: r.permissions, updatedAt: new Date() })
+      .where(sql`${schema.roles.code} = ${r.code} and ${schema.roles.permissions} ? '_reset'`);
   }
   for (const [i, p] of PIPELINE_DEFS.entries()) {
     await ex.insert(schema.pipelines).values({ code: p.code, name: p.name, sort: i, isActive: p.active ?? true }).onConflictDoNothing();

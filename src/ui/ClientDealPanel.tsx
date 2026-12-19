@@ -124,6 +124,18 @@ export function ClientDealPanel({ clientId, focusDealId, onChanged, hideClient, 
             </div>
           </div>
           <CountryField client={c} canEdit={canDo(me, "clients", "edit")} onSaved={reload} />
+          {/* Запис 114: ліду ставлять одну дату заїзду, яка йому підходить - так видно, скільки людей цікавляться кожним виїздом */}
+          {isLead && departures && (
+            <div className="field">
+              <label className="label">Цікавить заїзд</label>
+              <select className="select" disabled={!canEdit} value={deal.departureId ?? ""} onChange={(e) => patchDeal(deal, "departureId", e.target.value || null)}>
+                <option value="">— дата ще не обрана —</option>
+                {departuresFor(departures, deal).map((d) => (
+                  <option key={d.departure.id} value={d.departure.id}>{d.departure.title}{d.departure.seatLimit ? ` · вільно ${Math.max(0, d.departure.seatLimit - (d.booked ?? 0))}` : ""}</option>
+                ))}
+              </select>
+            </div>
+          )}
           {!isLead && departures && (
             <div className="grid-2" style={{ gap: 10 }}>
               <div className="field">

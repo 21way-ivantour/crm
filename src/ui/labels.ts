@@ -21,7 +21,7 @@ export const PLATFORM: Record<string, { name: string; short: string; color: stri
   manual: { name: "Вручну", short: "M", color: "#6a6a6a" },
 };
 export const SECTION: Record<string, string> = {
-  chats: "Переписка (старе право)", clients: "Клієнти", deals: "Угоди", departures: "Виїзди", bookings: "Броні", payments: "Оплати",
+  chats: "Переписка (Створення - писати клієнтам)", clients: "Клієнти", deals: "Угоди", departures: "Виїзди", bookings: "Броні", payments: "Оплати",
   documents: "Документи", tasks: "Задачі", analytics: "Аналітика", mailings: "Розсилки", automations: "Автоматизації",
   settings: "Налаштування", users: "Користувачі",
 };

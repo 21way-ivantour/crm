@@ -405,7 +405,7 @@ export function planOfRow(r: Record<string, unknown>): BookingPlan | null {
 }
 
 export async function importBookingSheet(ex: Executor, actor: Actor, sheets: SheetRows) {
-  const stats = { departures: 0, departuresRemoved: 0, clients: 0, bookings: 0, cancelled: 0, payments: 0, deals: 0, skipped: 0 };
+  const stats = { departures: 0, departuresRemoved: 0, clients: 0, bookings: 0, cancelled: 0, payments: 0, deals: 0, skipped: 0, mismatches: 0, matchedFromCrm: 0 };
   const users = await ex.select({ id: schema.users.id, fullName: schema.users.fullName }).from(schema.users);
   const userByName = (n: string | null) => (n ? users.find((u) => norm(u.fullName) === norm(n))?.id ?? null : null);
   const today = new Date().toISOString().slice(0, 10);
@@ -467,7 +467,23 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
       contractChanges: txt(r["Зміни по договору"]), firstContactAt: parseDay(r["Дата першого контакту"]),
       source: "sheet" as const, updatedAt: new Date(),
     };
-    const existing = await ex.query.bookings.findFirst({ where: eq(schema.bookings.externalKey, key) });
+    let existing = await ex.query.bookings.findFirst({ where: eq(schema.bookings.externalKey, key) });
+    // Запис 110: бронь, заведена менеджером у CRM, і та сама бронь у таблиці - одна бронь (людина + виїзд), без задвоєння
+    if (!existing && dep && !cancelled) {
+      const [crm] = await ex.select().from(schema.bookings).where(and(isNull(schema.bookings.externalKey), eq(schema.bookings.clientId, clientId),
+        eq(schema.bookings.departureId, dep.id), sql`${schema.bookings.status} <> 'Відміна'`)).orderBy(asc(schema.bookings.createdAt)).limit(1);
+      if (crm) { existing = crm; stats.matchedFromCrm++; }
+    }
+    // Розбіжності CRM і таблиці: таблиця головніша, тому її значення перезаписують CRM, а різницю підсвічуємо
+    const notes: string[] = [];
+    if (existing) {
+      const money = (v: string | null) => (v == null ? null : Number(v));
+      if (values.priceEur != null && existing.priceEur != null && Math.abs(money(existing.priceEur)! - money(values.priceEur)!) >= 0.5) {
+        notes.push(`Вартість у CRM була ${money(existing.priceEur)} €, у таблиці ${money(values.priceEur)} €`);
+      }
+      if (existing.seats !== values.seats) notes.push(`Місць у CRM було ${existing.seats}, у таблиці ${values.seats}`);
+      if (existing.departureId && values.departureId && existing.departureId !== values.departureId) notes.push("У CRM був інший виїзд");
+    }
     let bookingId: string;
     let dealId = existing?.dealId ?? null;
     if (existing) {
@@ -484,18 +500,35 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
     if (parentKey) parentLinks.push({ bookingId, parentKey });
     if (cancelled) stats.cancelled++;
 
-    // Оплати броні: з таблиці замінюємо повністю, внесені в CRM вручну не чіпаємо
+    // Оплати броні: з таблиці замінюємо повністю. Внесена в CRM оплата з тією ж сумою (дата ±7 днів) стає оплатою з таблиці,
+    // а та, якої в таблиці немає, лишається і підсвічується (запис 110)
     const pays = paymentsOfRow(r);
     const ids: string[] = [];
+    const crmPays = await ex.select().from(schema.payments).where(and(eq(schema.payments.bookingId, bookingId), isNull(schema.payments.externalId)));
     for (const [i, p] of pays.entries()) {
       const externalId = `sheet:${key}:${i + 1}`;
       ids.push(externalId);
+      const already = await ex.query.payments.findFirst({ where: eq(schema.payments.externalId, externalId) });
+      if (!already) {
+        const days = (a: string, b: string) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) / 86400_000;
+        const twin = crmPays.find((c) => Math.abs(Number(c.amountEur) - Number(p.amountEur)) < 0.5 && days(c.paidAt, p.paidAt) <= 7 && (c.type === "Повернення") === (p.type === "Повернення"));
+        if (twin) {
+          await ex.update(schema.payments).set({ externalId, mismatch: null }).where(eq(schema.payments.id, twin.id));
+          crmPays.splice(crmPays.indexOf(twin), 1);
+        }
+      }
       const pv = { bookingId, paidAt: p.paidAt, amountEur: p.amountEur, type: p.type, account: txt(r["Рахунок"]), comment: null };
       await ex.insert(schema.payments).values({ ...pv, externalId }).onConflictDoUpdate({ target: schema.payments.externalId, set: pv });
       stats.payments++;
     }
     await ex.delete(schema.payments).where(and(eq(schema.payments.bookingId, bookingId), sql`${schema.payments.externalId} like 'sheet:%'`,
       ids.length ? sql`${schema.payments.externalId} not in (${sql.join(ids.map((x) => sql`${x}`), sql`, `)})` : sql`true`));
+    for (const c of crmPays) {
+      await ex.update(schema.payments).set({ mismatch: "Немає в таблиці" }).where(eq(schema.payments.id, c.id));
+      notes.push(`Оплати ${Number(c.amountEur)} € від ${c.paidAt.split("-").reverse().join(".")} немає в таблиці`);
+    }
+    await ex.update(schema.bookings).set({ mismatch: notes.length ? notes.join("; ") : null }).where(eq(schema.bookings.id, bookingId));
+    if (notes.length) stats.mismatches++;
     if (pays.length) touched.add(bookingId);
 
     const groupKey = `c:${contractNo}:${dep?.id ?? "-"}`;
@@ -592,6 +625,12 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
     const first = await ex.query.payments.findFirst({ where: and(eq(schema.payments.bookingId, bookingId), sql`${schema.payments.type} <> 'Повернення'`), orderBy: asc(schema.payments.paidAt) });
     if (first) await ex.update(schema.deals).set({ advancePaidAt: new Date(`${first.paidAt}T12:00:00Z`), advanceAmountEur: first.amountEur })
       .where(and(eq(schema.deals.id, b.dealId), sql`(${schema.deals.advancePaidAt} is null or (${schema.deals.customFields}->>'fromSheet') = 'true')`));
+  }
+  // Броні, які є лише в CRM (менеджер вніс, а в таблицю ще ні) - підсвічуємо
+  if ((sheets["Бронювання"] ?? []).length) {
+    const only = await ex.update(schema.bookings).set({ mismatch: "Броні немає в таблиці" })
+      .where(and(isNull(schema.bookings.externalKey), sql`${schema.bookings.status} <> 'Відміна'`)).returning({ id: schema.bookings.id });
+    stats.mismatches += only.length;
   }
   await audit(ex, actor, "import.booking_sheet", "integration", undefined, stats);
   return stats;

@@ -6,11 +6,11 @@ import { eur } from "./format";
 import { canDo, useMe } from "./Shell";
 import { useData } from "./useData";
 
-type Payment = { id: string; paidAt: string; amountEur: string; type: string; account: string | null; comment: string | null };
+type Payment = { id: string; paidAt: string; amountEur: string; type: string; account: string | null; comment: string | null; mismatch?: string | null };
 export type Booking = {
   id: string; contractNo: string; seats: number; contractDate: string | null; status: string; priceEur: string | null; dueDate: string | null; dealId: string | null;
   departureTitle: string | null; departureStart: string | null; paidEur: string; balanceEur: string; cancelReason: string | null; managerName: string | null;
-  payerName: string | null; contractUrl: string | null; comment: string | null; payments: Payment[];
+  payerName: string | null; contractUrl: string | null; comment: string | null; payments: Payment[]; mismatch?: string | null;
 };
 type Dep = { departure: { id: string; title: string; startDate: string | null; priceEur?: string | null } };
 
@@ -54,7 +54,7 @@ export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string;
       {!data && <div className="small muted">Завантаження…</div>}
       {data?.length === 0 && <div className="small muted">Броней ще немає.</div>}
       {data?.map((b) => (
-        <div key={b.id} className="booking-card">
+        <div key={b.id} className={`booking-card ${b.mismatch ? "mismatch" : ""}`}>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <b className="ellipsis" style={{ flex: 1 }}>№{b.contractNo} · {b.departureTitle ?? "виїзд не вказано"}{b.seats > 1 ? ` · ${b.seats} місця` : ""}</b>
             <span className="pill" style={{ color: STATUS_COLOR[b.status] }}>{b.status}</span>
@@ -71,10 +71,11 @@ export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string;
             {b.payerName ? ` · ${b.status === "Дитина" ? "батьки" : "платник"} ${b.payerName}` : ""}
           </div>
           {b.status === "Відміна" && b.cancelReason && <div className="small">Причина відміни: {b.cancelReason}</div>}
+          {b.mismatch && <div className="mismatch-note small" title="Таблиця головніша: при завантаженні її дані перезаписують CRM">Розбіжність з таблицею: {b.mismatch}</div>}
           {b.payments.length > 0 && (
             <div className="booking-pays">
               {b.payments.map((p) => (
-                <div key={p.id} className="small booking-pay">
+                <div key={p.id} className={`small booking-pay ${p.mismatch ? "mismatch" : ""}`} title={p.mismatch ? "Цієї оплати немає в таблиці" : undefined}>
                   <span>{day(p.paidAt)}</span><span style={{ flex: 1 }}>{p.type}{p.account ? ` · ${p.account}` : ""}</span>
                   <b>{p.type === "Повернення" ? "−" : ""}{eur(p.amountEur)}</b>
                   {canDo(me, "payments", "delete") && <button className="link-muted" onClick={() => removePayment(p)} title="Видалити оплату">×</button>}

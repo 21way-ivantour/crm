@@ -59,9 +59,24 @@ export const users = pgTable("users", {
   failedAttempts: integer("failed_attempts").notNull().default(0),
   lockedUntil: ts("locked_until"),
   lastLoginAt: ts("last_login_at"),
+  /** Аватарка працівника (запис 116): файл у сховищі CRM, завантажує адміністратор */
+  avatarKey: text("avatar_key"),
+  avatarMime: text("avatar_mime"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+/** Журнал входів (запис 116): кожна спроба входу - вдала, невдала, заблокована */
+export const loginEvents = pgTable("login_events", {
+  id: id(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  login: text("login").notNull(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  /** ok / bad_password / locked / blocked / unknown_login / logout */
+  result: text("result").notNull(),
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+}, (t) => [index("login_events_user_idx").on(t.userId, t.at), index("login_events_at_idx").on(t.at)]);
 
 export const sessions = pgTable("sessions", {
   /** sha256 від токена; сам токен лише в cookie користувача */
@@ -449,6 +464,8 @@ export const adCatalog = pgTable("ad_catalog", {
   /** ID оголошення в Zernio (для витрат по днях) і валюта рекламного кабінету */
   zernioId: text("zernio_id"),
   currency: text("currency"),
+  /** Підключений акаунт Zernio, через який синхронізовано оголошення - для запиту охоплення і частоти за період (запис 111) */
+  zernioAccountId: text("zernio_account_id"),
   /** Коли востаннє оновлено витрати по днях */
   dailySyncedAt: ts("daily_synced_at"),
   syncedAt: ts("synced_at"),
@@ -463,6 +480,8 @@ export const adSpendDaily = pgTable("ad_spend_daily", {
   impressions: integer("impressions").notNull().default(0),
   clicks: integer("clicks").notNull().default(0),
   reach: integer("reach").notNull().default(0),
+  /** Розпочаті переписки за даними кабінету (дія Meta messaging_conversation_started_7d) - запис 111 */
+  conversations: integer("conversations").notNull().default(0),
   updatedAt: updatedAt(),
 }, (t) => [primaryKey({ columns: [t.adId, t.day] }), index("ad_spend_day_idx").on(t.day)]);
 
@@ -735,6 +754,8 @@ export const bookings = pgTable("bookings", {
   contractChanges: text("contract_changes"),
   firstContactAt: date("first_contact_at"),
   source: text("source").$type<"sheet" | "crm">().notNull().default("crm"),
+  /** Розбіжність з таблицею після останнього імпорту (запис 110): текст для підсвічування, null - сходиться */
+  mismatch: text("mismatch"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index("bookings_client_idx").on(t.clientId), index("bookings_departure_idx").on(t.departureId), index("bookings_contract_idx").on(t.contractNo)]);
@@ -752,5 +773,52 @@ export const payments = pgTable("payments", {
   account: text("account"),
   comment: text("comment"),
   createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  /** Оплата внесена в CRM, але в таблиці її немає (запис 110) - підсвічується */
+  mismatch: text("mismatch"),
   createdAt: createdAt(),
 }, (t) => [index("payments_booking_idx").on(t.bookingId)]);
+
+/** Гайди (записи 108, 113): PDF у CRM, публічне посилання /g/{slug}; ManyChat повідомляє CRM про відправку */
+export const guides = pgTable("guides", {
+  id: id(),
+  /** Країна гайду - вона ж у мітці «Гайд: <країна>» */
+  country: text("country").notNull(),
+  slug: text("slug").notNull().unique(),
+  title: text("title"),
+  directionId: uuid("direction_id").references(() => directions.id),
+  tagId: uuid("tag_id").references(() => tags.id),
+  storageKey: text("storage_key"),
+  mime: text("mime"),
+  fileName: text("file_name"),
+  sizeBytes: integer("size_bytes"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: ts("deleted_at"),
+});
+
+/** Хто отримав і хто відкрив гайд */
+export const guideEvents = pgTable("guide_events", {
+  id: id(),
+  guideId: uuid("guide_id").notNull().references(() => guides.id, { onDelete: "cascade" }),
+  clientId: uuid("client_id").references(() => clients.id),
+  /** sent - ManyChat надіслав, opened - людина відкрила посилання */
+  kind: text("kind").notNull(),
+  username: text("username"),
+  externalId: text("external_id"),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  meta: jsonb("meta"),
+}, (t) => [index("guide_events_guide_idx").on(t.guideId, t.at), index("guide_events_client_idx").on(t.clientId)]);
+
+/**
+ * Маленькі копії превʼю (запис 119): пост, історія, креатив. Посилання Instagram на картинки протухають,
+ * тому CRM зберігає стиснуту копію до ~60 КБ. key - джерело (наприклад, att:<id>, ad:<adId>, post:<id>)
+ */
+export const mediaPreviews = pgTable("media_previews", {
+  key: text("key").primaryKey(),
+  storageKey: text("storage_key"),
+  mime: text("mime"),
+  sizeBytes: integer("size_bytes"),
+  /** ok / failed (джерело вже недоступне) */
+  status: text("status").notNull().default("ok"),
+  createdAt: createdAt(),
+});

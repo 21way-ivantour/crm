@@ -20,7 +20,7 @@ export default function PasswordPage() {
     <div className="auth">
       <form onSubmit={submit} className="auth-card">
         <h1>Зміна пароля</h1>
-        <p className="muted" style={{ margin: "0 0 24px" }}>Щонайменше 10 символів, літери та цифри.</p>
+        <p className="muted" style={{ margin: "0 0 24px" }}>Щонайменше 12 символів: малі й великі літери та цифри.</p>
         <div className="field"><label className="label">Поточний (тимчасовий) пароль</label><input className="input" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></div>
         <div className="field"><label className="label">Новий пароль</label><input className="input" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required /></div>
         <div className="field"><label className="label">Повторіть новий пароль</label><input className="input" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required /></div>

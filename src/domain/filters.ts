@@ -135,9 +135,11 @@ export function clientLevel(f: Filter, opts: { responsibleOnClient?: boolean } =
 const DEAL_KEYS: (keyof Filter)[] = ["pipelineCode", "stageIds", "inquiryTypes", "directionIds", "status", "createdFrom", "createdTo", "unreadOnly", "waitingOnly", "departureId", "utmSource", "utmMedium", "utmCampaign", "campaign", "geo"];
 
 /** Для списку клієнтів і кластерів: умови по угодах загортаються в «є угода, що…» */
-export function clientFilterConds(f: Filter): SQL[] {
-  // Розділ «Клієнти» і кластери - лише ті, хто сплатив аванс (запис 33); «Поза воронкою» показуються всі такі контакти
-  const out = clientLevel({ ...f, customersOnly: f.customersOnly ?? !f.excludedOnly }, { responsibleOnClient: true });
+export function clientFilterConds(f: Filter, opts: { customersDefault?: boolean } = {}): SQL[] {
+  // Розділ «Клієнти» - типово лише ті, хто сплатив аванс (запис 33); кластери - усі люди, і ліди теж (запис 115);
+  // «Поза воронкою» показуються всі такі контакти
+  const customersDefault = opts.customersDefault ?? true;
+  const out = clientLevel({ ...f, customersOnly: f.customersOnly ?? (customersDefault && !f.excludedOnly) }, { responsibleOnClient: true });
   const hasDeal = DEAL_KEYS.some((k) => { const v = f[k]; return Array.isArray(v) ? v.length > 0 : !!v; });
   if (hasDeal) {
     const d = dealLevel(f, { withResponsible: false });

@@ -1,12 +1,29 @@
 import type { NextRequest } from "next/server";
-import { asc } from "drizzle-orm";
+import { z } from "zod";
+import { asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "../../../../db/client";
-import { ACTIONS, SECTIONS, SENSITIVE } from "../../../../lib/permissions";
-import { handle, requireUser } from "../../../../server/http";
+import { audit } from "../../../../domain/audit";
+import { AppError, notFound } from "../../../../lib/errors";
+import { ACTIONS, SECTIONS, SENSITIVE, permissionsSchema } from "../../../../lib/permissions";
+import { actorOf, body, handle, requireUser } from "../../../../server/http";
 
-/** Ролі і довідник прав для екрана «Картка користувача» (галочки) */
+/** Ролі (пресети прав) і довідник прав для екранів «Користувачі» і «Ролі» */
 export const GET = handle(async (req: NextRequest) => {
   await requireUser(req, "users", "view");
-  const roles = await db.select().from(schema.roles).orderBy(asc(schema.roles.name));
-  return { roles, sections: SECTIONS, actions: ACTIONS, sensitive: SENSITIVE };
+  const usersCount = sql<number>`(select count(*)::int from users u where u.role_id = ${schema.roles.id} and u.is_active)`;
+  const rows = await db.select({ role: schema.roles, usersCount }).from(schema.roles).orderBy(asc(schema.roles.name));
+  return { roles: rows.map((r) => ({ ...r.role, usersCount: r.usersCount })), sections: SECTIONS, actions: ACTIONS, sensitive: SENSITIVE };
+});
+
+/** Нова роль (запис 116): назва і права (зазвичай копія іншої ролі, далі галочки) */
+export const POST = handle(async (req: NextRequest) => {
+  const u = await requireUser(req, "users", "edit");
+  const b = await body(req, z.object({ name: z.string().trim().min(2, "Вкажіть назву ролі"), permissions: permissionsSchema }));
+  const exists = await db.query.roles.findFirst({ where: eq(schema.roles.name, b.name) });
+  if (exists) throw new AppError("role_exists", "Роль з такою назвою вже є", 409);
+  const code = `r_${Date.now().toString(36)}`;
+  const [r] = await db.insert(schema.roles).values({ code, name: b.name, permissions: b.permissions, isSystem: false }).returning();
+  if (!r) throw notFound("Роль");
+  await audit(db, actorOf(u, req), "role.created", "role", r.id, { name: b.name });
+  return r;
 });

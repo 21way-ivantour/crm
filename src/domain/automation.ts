@@ -33,11 +33,15 @@ export function extraDaysOf(v: string | null | undefined): number {
 
 const DAY = 86400_000;
 
+/** Задачі консьєржа: окремої ролі з 19.12 немає (запис 116) - беремо роль «concierge», якщо її створили, інакше booking-менеджера */
 async function conciergeUserId(ex: Executor): Promise<string | null> {
-  const r = await ex.select({ id: schema.users.id }).from(schema.users)
-    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
-    .where(and(eq(schema.roles.code, "concierge"), eq(schema.users.isActive, true))).limit(1);
-  return r[0]?.id ?? null;
+  for (const code of ["concierge", "booking"]) {
+    const r = await ex.select({ id: schema.users.id }).from(schema.users)
+      .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
+      .where(and(eq(schema.roles.code, code), eq(schema.users.isActive, true))).limit(1);
+    if (r[0]) return r[0].id;
+  }
+  return null;
 }
 
 export async function runProductAutomation(ex: Executor, now = new Date()) {

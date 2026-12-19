@@ -14,7 +14,7 @@ export const GET = handle(async (req: NextRequest) => {
   const raw = qp(req, "f");
   if (raw !== undefined) {
     const f = parseFilter(raw);
-    const conds = [isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId), ...clientFilterConds(f)];
+    const conds = [isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId), ...clientFilterConds(f, { customersDefault: qp(req, "scope") !== "cluster" })];
     if (u.permissions.scope === "own") conds.push(eq(schema.clients.responsibleUserId, u.id));
     const rows = await db.select().from(schema.clients).where(and(...conds)).orderBy(desc(schema.clients.lastActivityAt)).limit(limit);
     return rows.map((c) => maskClient(u.permissions, c));

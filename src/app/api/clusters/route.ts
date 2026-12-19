@@ -13,7 +13,7 @@ export const GET = handle(async (req: NextRequest) => {
   const out = [];
   for (const v of rows) {
     const f = filterSchema.safeParse(v.filters);
-    const conds = [sql`${schema.clients.deletedAt} is null`, sql`${schema.clients.mergedIntoId} is null`, ...clientFilterConds(f.success ? f.data : {})];
+    const conds = [sql`${schema.clients.deletedAt} is null`, sql`${schema.clients.mergedIntoId} is null`, ...clientFilterConds(f.success ? f.data : {}, { customersDefault: false })];
     const n = await db.select({ n: sql<number>`count(*)::int` }).from(schema.clients).where(and(...conds));
     out.push({ ...v, count: n[0]?.n ?? 0 });
   }

@@ -57,9 +57,9 @@ export function can(p: Permissions, section: Section, action: Action): boolean {
  * писати - той, хто може редагувати угоди. Старе право «Чати» в уже збережених ролях теж діє.
  */
 export function canChat(p: Permissions, action: Action): boolean {
-  const legacy = p.sections.chats?.includes(action) ?? false;
-  const viaDeals = p.sections.deals?.includes(action === "create" || action === "edit" ? "edit" : action) ?? false;
-  return legacy || viaDeals;
+  // Запис 116: якщо в ролі явно задано рядок «Переписка» - діє лише він (маркетолог читає, але не пише)
+  if (p.sections.chats !== undefined) return p.sections.chats.includes(action === "edit" ? "create" : action) || p.sections.chats.includes(action);
+  return p.sections.deals?.includes(action === "create" || action === "edit" ? "edit" : action) ?? false;
 }
 
 /** Адміністратор (повний доступ до користувачів) має всі окремі права */
@@ -99,75 +99,58 @@ const work: Action[] = ["view", "create", "edit"];
 const allSections = (a: Action[]) => Object.fromEntries(SECTIONS.map((s) => [s, a])) as Permissions["sections"];
 const sens = (v: boolean): Permissions["sensitive"] => ({ passport: v, contacts: v, payments: v, health: v });
 
-/** Ролі за замовчуванням (Концепція, розділ 21.4). Адміністратор може їх змінювати. */
+/**
+ * Ролі за замовчуванням (запис 116, 19.12.2026). Це стартові пресети: адміністратор змінює їх галочками
+ * на вкладці «Ролі» і створює свої, а окремій людині може дати особливі права.
+ * «Переписка» (chats): view - читати, create - писати клієнтам.
+ */
 export const DEFAULT_ROLES: { code: string; name: string; permissions: Permissions }[] = [
   {
     code: "admin", name: "Адміністратор",
     permissions: { sections: allSections(all), scope: "all", pipelines: "*", channels: "*", sensitive: sens(true) },
   },
   {
-    code: "head", name: "Керівник",
+    code: "sales_head", name: "Керівник відділу продажу",
     permissions: {
-      sections: { ...allSections(all), settings: viewOnly, users: viewOnly },
-      scope: "all", pipelines: "*", channels: "*", sensitive: sens(true), extra: { task_templates: true },
+      sections: { ...allSections(all), settings: viewOnly, users: viewOnly, automations: viewOnly },
+      scope: "all", pipelines: "*", channels: "*", sensitive: sens(true), extra: { task_templates: true, exclude_contacts: true, pipelines_setup: true },
     },
   },
   {
-    code: "sales", name: "Менеджер продажів",
+    code: "sales", name: "Менеджер з продажу",
     permissions: {
-      sections: { chats: work, clients: work, deals: work, departures: viewOnly, tasks: work, documents: viewOnly },
-      scope: "all", pipelines: ["main", "retention", "individual"], channels: "*",
-      sensitive: { passport: false, contacts: true, payments: false, health: false },
+      // Бачить усі угоди, на дошці перемикає «Мої» / «Усі»; кластери - через «Клієнти» (перегляд і редагування)
+      sections: { chats: work, clients: [...work, "export"], deals: work, departures: viewOnly, bookings: work, payments: work, documents: work, tasks: work },
+      scope: "all", pipelines: "*", channels: "*", sensitive: { passport: true, contacts: true, payments: true, health: false }, extra: { exclude_contacts: true },
     },
   },
   {
-    code: "booking", name: "Букінг",
+    code: "booking", name: "Booking-менеджер",
     permissions: {
-      sections: {
-        chats: work, clients: work, deals: work, departures: viewOnly, bookings: all,
-        payments: work, documents: work, tasks: work,
-      },
+      sections: { chats: work, clients: work, deals: work, departures: work, bookings: all, payments: all, documents: all, tasks: work },
       scope: "all", pipelines: "*", channels: "*", sensitive: sens(true),
     },
   },
   {
-    code: "concierge", name: "Консьєрж",
+    code: "retention", name: "Retention-менеджер",
     permissions: {
-      sections: { chats: work, clients: work, deals: viewOnly, departures: viewOnly, bookings: viewOnly, documents: work, tasks: work },
-      scope: "all", pipelines: "*", channels: "*",
-      sensitive: { passport: true, contacts: true, payments: false, health: true },
+      sections: { chats: work, clients: [...work, "export"], deals: work, departures: viewOnly, bookings: viewOnly, payments: viewOnly, documents: viewOnly, tasks: work, mailings: work },
+      scope: "all", pipelines: "*", channels: "*", sensitive: { passport: true, contacts: true, payments: true, health: false },
     },
   },
   {
-    code: "product", name: "Продакт-менеджер",
+    code: "marketer", name: "Маркетолог",
     permissions: {
-      sections: { chats: work, clients: viewOnly, deals: viewOnly, departures: work, bookings: viewOnly, tasks: work },
-      scope: "all", pipelines: "*", channels: "*",
-      sensitive: { passport: false, contacts: true, payments: false, health: false },
+      // Читає переписку і угоди, але не пише клієнтам; аналітика і кластери
+      sections: { chats: viewOnly, analytics: ["view", "export"], deals: viewOnly, clients: ["view", "edit", "export"], departures: viewOnly, tasks: viewOnly },
+      scope: "all", pipelines: "*", channels: "*", sensitive: { passport: true, contacts: true, payments: true, health: false },
     },
   },
   {
-    code: "retention", name: "Ретеншн-менеджер",
+    code: "targetolog", name: "Таргетолог",
     permissions: {
-      sections: { chats: work, clients: work, deals: work, tasks: work, mailings: work },
-      scope: "all", pipelines: ["retention"], channels: "*",
-      sensitive: { passport: false, contacts: true, payments: false, health: false },
-    },
-  },
-  {
-    code: "analyst", name: "Аналітик",
-    permissions: {
-      sections: { analytics: ["view", "export"], deals: viewOnly, clients: viewOnly },
-      scope: "all", pipelines: "*", channels: [],
-      sensitive: { passport: false, contacts: false, payments: true, health: false },
-    },
-  },
-  {
-    code: "b2b_partner", name: "B2B-партнер",
-    permissions: {
-      sections: { deals: work, clients: viewOnly, tasks: work },
-      scope: "own", pipelines: ["b2b"], channels: [],
-      sensitive: { passport: false, contacts: true, payments: false, health: false },
+      sections: { analytics: viewOnly },
+      scope: "all", pipelines: "*", channels: [], sensitive: { passport: false, contacts: false, payments: false, health: false },
     },
   },
 ];

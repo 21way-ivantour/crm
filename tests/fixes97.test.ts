@@ -20,7 +20,7 @@ import { LocalStorage, setStorage } from "../src/lib/storage";
 import { dealsOf, igMessage } from "./helpers";
 
 async function admin() {
-  const u = await createUser(db, { userId: null }, { login: `a${Math.random().toString(36).slice(2, 7)}`, fullName: "Адмін", roleCode: "admin", password: "Password123" });
+  const u = await createUser(db, { userId: null }, { login: `a${Math.random().toString(36).slice(2, 7)}`, fullName: "Адмін", roleCode: "admin", password: "Password1234" });
   return { userId: u.id };
 }
 async function futureDeparture(start = "2027-06-10", end = "2027-06-17") {

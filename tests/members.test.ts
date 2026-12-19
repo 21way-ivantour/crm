@@ -107,7 +107,7 @@ describe("учасники поїздки, автозвʼязка, Kommo (зап
     const conv = (await db.query.conversations.findFirst({ where: eq(schema.conversations.clientId, r.clientId!) }))!;
     let got: { name: string; caption: string | null } | null = null;
     setSender({ send: async () => ({ externalId: "x" }), sendFile: async (i) => { got = { name: i.file.name, caption: i.caption }; return { externalId: "file-1", url: "https://cdn.example/f.pdf" }; } });
-    const u = await createUser(db, { userId: null }, { login: "boss2", fullName: "Адмін", roleCode: "admin", password: "Password123" });
+    const u = await createUser(db, { userId: null }, { login: "boss2", fullName: "Адмін", roleCode: "admin", password: "Password1234" });
     const perms = permissionsSchema.parse(DEFAULT_ROLES[0]!.permissions);
     const m = await sendFileNow({ id: u.id, permissions: perms }, conv.id, { data: Buffer.from("%PDF-1.4"), name: "Програма.pdf", type: "application/pdf" }, "Програма туру", "k-123456789");
     setSender(realSender);

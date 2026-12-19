@@ -63,7 +63,7 @@ export function ClientsList() {
         </table>
       )}
       {hasF && data && <div className="small muted" style={{ marginTop: 8 }}>Знайдено: {data.length}{data.length >= 500 ? " (показано перші 500)" : ""}</div>}
-      {saving && <SaveClusterModal filter={cleanFilter({ ...filter, q: undefined })} onClose={() => setSaving(false)} onSaved={() => { setSaving(false); router.push("/clusters"); }} />}
+      {saving && <SaveClusterModal filter={cleanFilter({ ...filter, q: undefined, customersOnly: all ? undefined : true })} onClose={() => setSaving(false)} onSaved={() => { setSaving(false); router.push("/clusters"); }} />}
       {adding && <NewClientModal onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); tabs.open(id); }} />}
     </div>
   );
@@ -178,6 +178,8 @@ function NewClientModal({ onClose, onCreated }: { onClose: () => void; onCreated
 }
 
 export const CLIENT_FIELDS: FilterField[] = ["tags", "direction", "source", "responsible", "status", "created", "messages", "utm", "platforms", "excluded"];
+/** Кластери - по всіх людях (запис 115): ще воронка з етапами, інтерес до виїзду і перемикач «лише з авансом» */
+export const CLUSTER_FIELDS: FilterField[] = ["pipeline", "stages", "interest", ...CLIENT_FIELDS, "customers"];
 
 export function SaveClusterModal({ filter, onClose, onSaved }: { filter: Filter; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState("");

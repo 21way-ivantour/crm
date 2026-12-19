@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Empty, PlatformPill, toast } from "./components";
 import { dateTime } from "./format";
+import { useTabs } from "./Shell";
 import type { UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
 
@@ -260,7 +261,10 @@ function ArchiveImport({ accounts }: { accounts: Account[] }) {
 function BookingSheetImport() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<{ departures: number; departuresRemoved: number; clients: number; bookings: number; cancelled: number; payments: number; deals: number; skipped: number; linked?: number } | null>(null);
+  const [res, setRes] = useState<{ departures: number; departuresRemoved: number; clients: number; bookings: number; cancelled: number; payments: number; deals: number; skipped: number; linked?: number; mismatches?: number; matchedFromCrm?: number } | null>(null);
+  const { data: mism, reload: reloadMism } = useData<Mismatch[]>("/api/bookings/mismatches");
+  const [showMism, setShowMism] = useState(false);
+  const tabs = useTabs();
   async function upload() {
     if (!file) return;
     setBusy(true);
@@ -269,21 +273,36 @@ function BookingSheetImport() {
       const r = await fetch("/api/admin/import/bookings", { method: "POST", body: fd });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.message ?? "Помилка завантаження");
-      setRes(j); toast("Таблицю завантажено"); setFile(null);
+      setRes(j); toast("Таблицю завантажено"); setFile(null); reloadMism();
     } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   }
   return (
     <div className="card">
       <h3>Таблиця бронювань і оплат</h3>
-      <div className="small muted" style={{ marginBottom: 10 }}>У Google Таблиці: Файл → Завантажити → Microsoft Excel (.xlsx), потім виберіть файл тут. Беруться аркуші «Тури», «Бронювання», «Клієнти»; оплати - з історії оплат кожної броні. Повторне завантаження оновлює дані без дублів: виїзд - за датою і напрямком, бронь - за «Код запису». Виїзди, яких немає в таблиці, прибираються.</div>
+      <div className="small muted" style={{ marginBottom: 10 }}>У Google Таблиці: Файл → Завантажити → Microsoft Excel (.xlsx), потім виберіть файл тут. Беруться аркуші «Тури», «Бронювання», «Клієнти»; оплати - з історії оплат кожної броні. Повторне завантаження оновлює дані без дублів: виїзд - за датою і напрямком, бронь - за «Код запису», а бронь, заведена в CRM, - за людиною і виїздом. Виїзди, яких немає в таблиці, прибираються. Таблиця головніша: розбіжності з CRM підсвічуються.</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <button className="btn btn-primary" disabled={!file || busy} onClick={upload}>{busy ? "Завантажую…" : "Завантажити таблицю"}</button>
       </div>
-      {res && <div className="small" style={{ marginTop: 8 }}>Виїздів {res.departures}{res.departuresRemoved ? ` (прибрано старих ${res.departuresRemoved})` : ""} · клієнтів {res.clients} · броней {res.bookings}{res.cancelled ? `, з них відмін ${res.cancelled}` : ""} · оплат {res.payments} · нових угод {res.deals}{res.skipped ? ` · пропущено рядків ${res.skipped}` : ""}{res.linked ? ` · звʼязано з переписками ${res.linked}` : ""}</div>}
+      {res && <div className="small" style={{ marginTop: 8 }}>Виїздів {res.departures}{res.departuresRemoved ? ` (прибрано старих ${res.departuresRemoved})` : ""} · клієнтів {res.clients} · броней {res.bookings}{res.cancelled ? `, з них відмін ${res.cancelled}` : ""} · оплат {res.payments} · нових угод {res.deals}{res.skipped ? ` · пропущено рядків ${res.skipped}` : ""}{res.linked ? ` · звʼязано з переписками ${res.linked}` : ""}{res.matchedFromCrm ? ` · зіставлено з бронями з CRM ${res.matchedFromCrm}` : ""}</div>}
+      {mism && mism.length > 0 && (
+        <div className="mismatch-box">
+          <button className="btn btn-sm btn-ghost" style={{ paddingLeft: 0 }} onClick={() => setShowMism(!showMism)}>
+            <span className="zone-dot mismatch-dot" /> Розбіжності CRM і таблиці: {mism.length} {showMism ? "▴" : "▾"}
+          </button>
+          <div className="small muted">Таблиця головніша: при завантаженні її дані перезаписують CRM. Оплати й броні, яких у таблиці немає, лишаються і підсвічуються.</div>
+          {showMism && mism.map((m) => (
+            <div key={m.id} className="small mismatch-row clickable" onClick={() => tabs.open(m.clientId, m.clientName, m.dealId ? { deal: m.dealId } : undefined)}>
+              <b>{m.clientName}</b><span className="muted">{m.departureTitle ?? "без виїзду"}{m.contractNo ? ` · №${m.contractNo}` : ""}</span><span style={{ flex: 1 }}>{m.mismatch}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
+
+type Mismatch = { id: string; mismatch: string; contractNo: string | null; dealId: string | null; clientId: string; clientName: string; departureTitle: string | null };
 
 /** Kommo (записи 69, 70, 76): адреса акаунта і довгостроковий токен вводяться тут; завантажується лише «Головна воронка» */
 function KommoCard({ data, k, reload }: { data: Data; k: (n: string) => Key; reload: () => void }) {

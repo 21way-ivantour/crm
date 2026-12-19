@@ -53,7 +53,7 @@ async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { p
       payerBookingId: b.payerBookingId, payerName: (b.payerBookingId && nameOf.get(b.payerBookingId)) || b.payerName,
       visaSubmitted: b.visaSubmitted, visaSubmittedAt: b.visaSubmittedAt, visaReceived: b.visaReceived, visaReceivedAt: b.visaReceivedAt,
       extraDays: b.extraDays, accommodation: b.accommodation, payMethod: b.payMethod, comment: b.comment, contractChanges: b.contractChanges,
-      cancelledAt: b.cancelledAt, cancelReason: b.cancelReason, payments: ps,
+      cancelledAt: b.cancelledAt, cancelReason: b.cancelReason, payments: ps, mismatch: b.mismatch,
     };
   });
 }

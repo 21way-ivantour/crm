@@ -13,7 +13,7 @@ export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "clients", "export");
   const f = parseFilter(qp(req, "f"));
   const rows = await db.select().from(schema.clients)
-    .where(and(isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId), ...clientFilterConds(f))).orderBy(desc(schema.clients.lastActivityAt)).limit(20000);
+    .where(and(isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId), ...clientFilterConds(f, { customersDefault: !qp(req, "cluster") }))).orderBy(desc(schema.clients.lastActivityAt)).limit(20000);
   const ids = rows.map((r) => r.id);
   const idents = ids.length ? await db.select({ clientId: schema.channelIdentities.clientId, username: schema.channelIdentities.username, platform: schema.channelAccounts.platform })
     .from(schema.channelIdentities).innerJoin(schema.channelAccounts, eq(schema.channelAccounts.id, schema.channelIdentities.channelAccountId))

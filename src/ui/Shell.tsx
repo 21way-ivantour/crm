@@ -11,7 +11,11 @@ const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx)!;
 export const canDo = (me: Me, s: Section, a: Action = "view"): boolean => {
   // Переписка тепер у складі угод (запис 26); старе право «Чати» в збережених ролях теж діє
-  if (s === "chats") return (me.permissions.sections.chats?.includes(a) ?? false) || (me.permissions.sections.deals?.includes(a === "create" || a === "edit" ? "edit" : a) ?? false);
+  if (s === "chats") {
+    const c = me.permissions.sections.chats;
+    if (c !== undefined) return c.includes(a === "edit" ? "create" : a) || c.includes(a);
+    return me.permissions.sections.deals?.includes(a === "create" || a === "edit" ? "edit" : a) ?? false;
+  }
   return me.permissions.sections[s]?.includes(a) ?? false;
 };
 export const isAdmin = (me: Me) => canDo(me, "users", "edit");

@@ -33,7 +33,7 @@ export function ActivitySelect({ value, onChange, compact }: { value?: Activity;
   );
 }
 type Tag = { code: string; name: string; group: string | null };
-export type FilterField = "stages" | "responsible" | "source" | "direction" | "tags" | "status" | "created" | "messages" | "utm" | "platforms" | "unread" | "excluded";
+export type FilterField = "pipeline" | "interest" | "customers" | "stages" | "responsible" | "source" | "direction" | "tags" | "status" | "created" | "messages" | "utm" | "platforms" | "unread" | "excluded";
 
 const toLocal = (iso?: string) => (iso ? new Date(iso).toLocaleDateString("sv-SE") : "");
 const dayStart = (d: string) => (d ? new Date(`${d}T00:00:00`).toISOString() : undefined);
@@ -137,6 +137,12 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
       <div className="filter-grid">
         {has("responsible") && <div className="field"><label className="label">Менеджер</label>
           <Multi options={(users ?? []).map((u) => ({ v: u.id, label: u.fullName }))} value={f.responsibleUserIds} onChange={(v) => set({ responsibleUserIds: v })} /></div>}
+        {has("pipeline") && <div className="field"><label className="label">Воронка</label>
+          <select className="select" value={f.pipelineCode ?? ""} onChange={(e) => set({ pipelineCode: e.target.value || undefined, stageIds: undefined })}>
+            <option value="">Усі воронки</option>
+            {(pipelines ?? []).map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+          </select></div>}
+        {has("interest") && <InterestSelect value={f.departureId} onChange={(v) => set({ departureId: v })} />}
         {has("stages") && pipe && <div className="field"><label className="label">Етап</label>
           <Multi options={pipe.stages.map((s) => ({ v: s.id, label: s.name }))} value={f.stageIds} onChange={(v) => set({ stageIds: v })} /></div>}
         {has("source") && <div className="field"><label className="label">Джерело (тип звернення)</label>
@@ -170,6 +176,8 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
           <input type="checkbox" checked={!!f.unreadOnly} onChange={(e) => set({ unreadOnly: e.target.checked })} /> лише з непрочитаними</label>}
         {has("excluded") && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <input type="checkbox" checked={!!f.excludedOnly} onChange={(e) => set({ excludedOnly: e.target.checked })} /> показати контакти «Поза воронкою»</label>}
+        {has("customers") && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <input type="checkbox" checked={!!f.customersOnly} onChange={(e) => set({ customersOnly: e.target.checked })} /> лише клієнти з авансом</label>}
       </div>
       <div className="modal-foot" style={{ marginTop: 16 }}>
         {footerExtra}
@@ -178,6 +186,21 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
         {onClose && <button className="btn btn-primary" onClick={onClose}>Готово</button>}
       </div>
     </>
+  );
+}
+
+type DepLite = { departure: { id: string; title: string; startDate: string | null; endDate: string | null } };
+/** Цікавить заїзд (запис 114): угоди з обраною датою виїзду, майбутні виїзди */
+function InterestSelect({ value, onChange }: { value?: string; onChange: (v?: string) => void }) {
+  const deps = useRef0<DepLite[]>("/api/departures");
+  const today = new Date().toISOString().slice(0, 10);
+  const list = (deps ?? []).filter((d) => d.departure.id === value || !d.departure.endDate || d.departure.endDate >= today);
+  return (
+    <div className="field"><label className="label">Цікавить заїзд</label>
+      <select className="select" value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+        <option value="">— будь-який —</option>
+        {list.map((d) => <option key={d.departure.id} value={d.departure.id}>{d.departure.title}</option>)}
+      </select></div>
   );
 }
 

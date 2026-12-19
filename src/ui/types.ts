@@ -1,6 +1,6 @@
 export type Stage = { id: string; code: string; name: string; sort: number; kind: "open" | "won" | "lost"; color: string | null; pipelineId: string };
 export type Pipeline = { id: string; code: string; name: string; isActive?: boolean; sort?: number; stages: Stage[] };
-export type UserLite = { id: string; fullName: string };
+export type UserLite = { id: string; fullName: string; hasAvatar?: boolean };
 export type Direction = { id: string; name: string };
 export type Deal = {
   id: string; clientId: string; pipelineId: string; stageId: string; status: "open" | "won" | "lost"; title: string;

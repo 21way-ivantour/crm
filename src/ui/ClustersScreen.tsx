@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Avatar, Empty, Icon, Modal, toast } from "./components";
-import { CLIENT_FIELDS } from "./ClientsList";
+import { CLUSTER_FIELDS } from "./ClientsList";
 import { cleanFilter, FilterBody, fq, type Filter } from "./FilterPanel";
 import { dateTime } from "./format";
 import { canDo, useMe, useTabs } from "./Shell";
@@ -32,10 +32,10 @@ export function ClustersScreen() {
         <div className="spacer" />
         {canEdit && <button className="btn btn-primary" onClick={() => setEdit("new")}><Icon name="plus" size={18} /> Новий кластер</button>}
       </div>
-      <p className="small muted" style={{ marginTop: -12, marginBottom: 20 }}>Аудиторії клієнтів за мітками, напрямками, джерелами, датами й UTM. Склад оновлюється автоматично.</p>
+      <p className="small muted" style={{ marginTop: -12, marginBottom: 20 }}>Списки людей з усієї CRM - і лідів, і клієнтів - за етапами, напрямками, мітками, джерелами, датами й UTM. Склад оновлюється автоматично.</p>
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Кластерів ще немає. Створіть тут або збережіть фільтр у розділі «Клієнти».</Empty> : (
         <table className="table">
-          <thead><tr><th>Назва</th><th>Клієнтів</th><th>Створено</th><th /></tr></thead>
+          <thead><tr><th>Назва</th><th>Людей</th><th>Створено</th><th /></tr></thead>
           <tbody>
             {data.map((c) => (
               <tr key={c.id} className="clickable" onClick={() => setOpen(c)}>
@@ -60,7 +60,7 @@ export function ClustersScreen() {
 
 function ClusterClients({ c, onClose }: { c: Cluster; onClose: () => void }) {
   const tabs = useTabs();
-  const { data } = useData<Client[]>(`/api/clients?limit=1000&f=${fq(c.filters)}`);
+  const { data } = useData<Client[]>(`/api/clients?scope=cluster&limit=1000&f=${fq(c.filters)}`);
   return (
     <Modal title={`${c.name} · ${c.count}`} onClose={onClose} wide>
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Під умови зараз ніхто не підходить</Empty> : (
@@ -81,7 +81,7 @@ function ClusterEditor({ c, onClose, onSaved }: { c: Cluster | null; onClose: ()
   const [name, setName] = useState(c?.name ?? "");
   const [f, setF] = useState<Filter>(c?.filters ?? {});
   const [busy, setBusy] = useState(false);
-  const { data: preview } = useData<Client[]>(`/api/clients?limit=1000&f=${fq(f)}`);
+  const { data: preview } = useData<Client[]>(`/api/clients?scope=cluster&limit=1000&f=${fq(f)}`);
   async function save() {
     setBusy(true);
     try {
@@ -94,7 +94,7 @@ function ClusterEditor({ c, onClose, onSaved }: { c: Cluster | null; onClose: ()
     <Modal title={c ? "Змінити кластер" : "Новий кластер"} onClose={onClose} wide
       footer={<><span className="small muted" style={{ marginRight: "auto" }}>Підходить: {preview ? (preview.length >= 1000 ? "1000+" : preview.length) : "…"}</span><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy || !name.trim()} onClick={save}>Зберегти</button></>}>
       <div className="field"><label className="label">Назва</label><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Наприклад: Японія, тег «VIP»" /></div>
-      <FilterBody value={f} onChange={setF} fields={CLIENT_FIELDS} />
+      <FilterBody value={f} onChange={setF} fields={CLUSTER_FIELDS} />
     </Modal>
   );
 }

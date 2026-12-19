@@ -150,6 +150,7 @@ export function DepartureScreen({ id }: { id: string }) {
       <div className="zone-legend small">
         <span><i className="zone-dot pay-overdue" />прострочено</span><span><i className="zone-dot pay-waiting" />очікує оплати</span>
         <span><i className="zone-dot pay-paid" />сплачено</span><span><i className="zone-dot pay-cancelled" />відміна</span>
+        {rows.some((m) => m.mismatch) && <span><i className="zone-dot mismatch-dot" />розбіжність з таблицею ({rows.filter((m) => m.mismatch).length})</span>}
         <span className="muted">Клік по рядку відкриває угоду: там змінюються дані, оплати й дати</span>
       </div>
       {cancelled > 0 && (
@@ -174,7 +175,7 @@ export function DepartureScreen({ id }: { id: string }) {
             </thead>
             <tbody>
               {rows.map((m, i) => (
-                <tr key={m.id} className={`clickable pay-row pay-${PAY_CLASS[m.status] ?? "none"}`} title={`${m.status}. Відкрити угоду`}
+                <tr key={m.id} className={`clickable pay-row pay-${PAY_CLASS[m.status] ?? "none"} ${m.mismatch ? "row-mismatch" : ""}`} title={m.mismatch ? `Розбіжність з таблицею: ${m.mismatch}` : `${m.status}. Відкрити угоду`}
                   onClick={() => m.dealId && m.dealClientId ? tabs.open(m.dealClientId, m.dealClientName ?? m.name, { deal: m.dealId }) : tabs.open(m.clientId, m.name)}>
                   <td className="sticky-col muted">{i + 1}</td>
                   {COLS.map((c) => (

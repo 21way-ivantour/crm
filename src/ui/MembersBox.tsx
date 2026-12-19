@@ -11,6 +11,8 @@ type Pay = { id: string; paidAt: string; amountEur: string; type: string; accoun
 type PlanPart = { amount?: number | null; due?: string | null };
 type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
 export type Member = {
+  /** Розбіжність з таблицею після імпорту (запис 110) */
+  mismatch?: string | null;
   id: string; clientId: string; dealId: string | null; dealTitle: string | null; dealClientId: string | null; dealClientName: string | null; departureId: string | null; departureTitle: string | null;
   name: string; birthDate: string | null; phone: string | null; telegram: string | null; instagram: string | null;
   passport: Passport | null; passportValidUntil: string | null;
