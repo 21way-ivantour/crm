@@ -651,3 +651,73 @@ tr.row-mismatch td:first-child { box-shadow: inset 4px 0 0 #f59e0b; }
 .zone-dot.mismatch-dot { background: #f59e0b; display: inline-block; }
 .mismatch-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline-soft); }
 .mismatch-row { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--hairline-soft); align-items: baseline; }
+
+/* Маркетинг: кабінет у $ і результат у CRM (запис 111) */
+.mkt-parts th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); border-bottom: 0; padding-bottom: 0; }
+.mkt-parts .part-cab, .mkt-parts .part-crm { text-align: left; }
+.mkt-table .part-start { border-left: 1px solid var(--hairline); }
+.organic-card { margin-top: 16px; }
+.organic-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.organic-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.stat-sm { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .organic-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Період з готовими кнопками (запис 112) */
+.period-picker { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.period-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Шлях клієнта - воронка (запис 112): одна серія, тонкі смуги з округленими кінцями, конверсія між кроками */
+.path-card { margin-top: 16px; }
+.path-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.path { list-style: none; margin: 0; padding: 0; }
+.path-row { padding: 2px 0; }
+.path-conv { padding: 2px 0 2px 212px; font-size: 12px; }
+.path-line { display: grid; grid-template-columns: 200px 1fr 96px; align-items: center; gap: 12px; padding: 6px 8px; border-radius: var(--r-sm); }
+.path-row.on .path-line { background: var(--surface-soft); }
+.path-name { display: flex; flex-direction: column; min-width: 0; font-weight: 500; }
+.path-track { height: 22px; display: flex; justify-content: center; }
+.path-bar { display: block; height: 100%; min-width: 4px; border-radius: 4px; background: var(--accent); transition: width .25s ease; }
+.path-row.on .path-bar { background: var(--accent-active); }
+.path-val { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; font-variant-numeric: tabular-nums; }
+.path-val b { font-size: 16px; }
+@media (max-width: 760px) {
+  .path-line { grid-template-columns: 1fr 72px; }
+  .path-track { grid-column: 1 / -1; order: 3; }
+  .path-conv { padding-left: 8px; }
+}
+.period-row { display: flex; justify-content: flex-end; margin: -4px 0 16px; }
+
+/* Гайди (записи 108, 113) */
+.guide-list { display: flex; flex-direction: column; }
+.guide-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--hairline-soft); }
+.guide-icon { width: 40px; height: 48px; border-radius: var(--r-xs); background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; display: grid; place-items: center; flex-shrink: 0; }
+.guide-link { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.guide-link a { color: var(--accent); min-width: 0; }
+.guide-stats { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; white-space: nowrap; color: var(--muted); }
+.guide-stats b { color: var(--ink); }
+.guide-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; padding: 12px; margin-bottom: 12px; background: var(--surface-soft); border-radius: var(--r-sm); }
+.guide-form .field { margin: 0; }
+.guide-help { margin-top: 12px; }
+.guide-help summary { cursor: pointer; font-weight: 500; font-size: 13px; }
+.guide-help ol { padding-left: 18px; margin: 8px 0; display: grid; gap: 4px; }
+.client-guides { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pill-soft { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--r-full); background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+@media (max-width: 760px) { .guide-row { flex-wrap: wrap; } }
+
+/* Превʼю як в Instagram (записи 118, 119) */
+.ig-card { display: block; width: 260px; max-width: 100%; border: 1px solid var(--hairline); border-radius: var(--r-md); background: var(--canvas); overflow: hidden; color: var(--ink); text-decoration: none; margin: 2px 0 6px; }
+a.ig-card:hover { border-color: var(--border-strong); }
+.ig-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.ig-ring { width: 28px; height: 28px; border-radius: 50%; padding: 2px; background: linear-gradient(45deg, #f9ce34, #ee2a7b, #6228d7); flex-shrink: 0; }
+.ig-ring span { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--surface-strong); border: 2px solid var(--canvas); }
+.ig-title { font-size: 13px; font-weight: 600; line-height: 1.2; }
+.ig-sub { font-size: 12px; color: var(--muted); line-height: 1.2; }
+.ig-media { background: var(--surface-soft); display: grid; place-items: center; overflow: hidden; }
+.ig-media.square { aspect-ratio: 1 / 1; }
+.ig-media.story { aspect-ratio: 9 / 16; }
+.ig-card.story { width: 200px; }
+.ig-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ig-empty { color: var(--muted); padding: 16px; text-align: center; }
+.ig-caption { padding: 8px 10px 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--body); }
+.ig-foot { display: flex; gap: 8px; justify-content: space-between; padding: 8px 10px 10px; }
+.msg.out .ig-card { margin-left: auto; }

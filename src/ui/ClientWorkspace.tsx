@@ -6,6 +6,8 @@ import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformPill, toast } 
 import { InlineSelect, InlineText } from "./Inline";
 import { ClientDealPanel, DealMarketing } from "./ClientDealPanel";
 import { AcquisitionCard } from "./MarketingPanel";
+import { ClientGuides } from "./GuidesCard";
+import { PreviewCard } from "./PreviewCard";
 import { MergeModal } from "./ClientPage";
 import { DupRow } from "./ClientsList";
 import { DeleteDealModal } from "./DealsBoard";
@@ -406,15 +408,8 @@ function CommentView({ m, onReplied }: { m: FeedMsg; onReplied: () => void }) {
   }
   return (
     <div className="msg">
-      {(meta.postText || meta.imageUrl || meta.permalink) && (
-        <div className="comment-post">
-          {meta.imageUrl && <img src={String(meta.imageUrl)} alt="" referrerPolicy="no-referrer" />}
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="ellipsis">{meta.adTitle ? `Оголошення: ${meta.adTitle}` : meta.postText ? String(meta.postText) : "Пост"}</div>
-            {meta.permalink && <a className="link-accent" href={String(meta.permalink)} target="_blank" rel="noreferrer">Відкрити пост</a>}
-          </div>
-        </div>
-      )}
+      <PreviewCard previewKey={`msg:${m.id}`} head={meta.adTitle ? "Реклама" : "Пост"} sub={meta.adTitle ? String(meta.adTitle) : "коментар під цим постом"}
+        caption={meta.postText ? String(meta.postText) : null} href={meta.permalink ? String(meta.permalink) : null} hrefLabel="Відкрити пост" />
       {m.text}
       <div className="msg-meta">Коментар{meta.isReply ? " (відповідь у гілці)" : ""} · {timeOf(m.sentAt)}</div>
       {canSend && (
@@ -444,13 +439,22 @@ function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; auth
   const label = meta.story === "reply" ? "Відповідь на вашу історію" : meta.story === "mention" ? "Згадав вас в історії"
     : meta.share === "reel" ? "Поділився рілс" : meta.share === "post" ? "Поділився постом" : null;
   const reactions = (meta.reactions ?? {}) as Record<string, string>;
+  // Пост, рілс або історія - картка як в Instagram (запис 119); відео лишається плеєром
+  const igImage = m.attachments.find((a) => a.kind === "image" || a.kind === "sticker");
+  const igCard = !!label && (!!igImage || typeof meta.shareUrl === "string" || m.attachments.length === 0);
   return (
     <div className={cls} style={m.senderType === "automation" ? { alignSelf: "flex-end" } : undefined}>
-      {label && <div className="msg-label">{label}</div>}
-      {m.attachments.map((a) => <AttachmentView key={a.id} a={a} story={!!meta.story} />)}
+      {label && !igCard && <div className="msg-label">{label}</div>}
+      {igCard && (
+        <PreviewCard previewKey={igImage ? `att:${igImage.id}` : null} head={label!} shape={meta.story ? "story" : "square"}
+          sub={meta.story === "reply" ? "відповідь клієнта нижче" : meta.share ? "переслав вам" : null}
+          href={typeof meta.shareUrl === "string" ? meta.shareUrl : null}
+          note={meta.story ? "копія збережена в CRM" : null} />
+      )}
+      {m.attachments.filter((a) => !igCard || a.id !== igImage?.id).map((a) => <AttachmentView key={a.id} a={a} story={!!meta.story} />)}
       {Array.isArray(meta.media) && (meta.media as string[]).map((k, i) => <div key={i} className="small" style={{ opacity: .8 }}>📎 {ARCHIVE_MEDIA[k] ?? "Файл"} (з архіву, файл не зберігається)</div>)}
       {m.text}
-      {typeof meta.shareUrl === "string" && <div><a className="link-accent small" href={meta.shareUrl} target="_blank" rel="noreferrer">Відкрити в Instagram</a></div>}
+      {typeof meta.shareUrl === "string" && !igCard && <div><a className="link-accent small" href={meta.shareUrl} target="_blank" rel="noreferrer">Відкрити в Instagram</a></div>}
       {(reactions.client || reactions.us) && (
         <div className="msg-reactions">{reactions.client && <span title="Реакція клієнта">{reactions.client}</span>}{reactions.us && <span title="Наша реакція">{reactions.us}</span>}</div>
       )}
@@ -721,6 +725,7 @@ function MarketingCard({ card, deal, analytics, onOpenDeal }: { card: ClientCard
         {open && <div className="fold-body">
           {deal && <DealMarketing deal={deal} touchpoints={card.touchpoints} />}
           <JourneyCard card={card} onOpenDeal={onOpenDeal} />
+          <ClientGuides clientId={card.client.id} />
           {analytics && <AcquisitionCard clientId={card.client.id} onOpenDeal={onOpenDeal} bare />}
         </div>}
       </div>

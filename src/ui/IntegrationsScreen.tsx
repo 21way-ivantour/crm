@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Empty, PlatformPill, toast } from "./components";
 import { dateTime } from "./format";
+import { GuidesCard } from "./GuidesCard";
 import { useTabs } from "./Shell";
 import type { UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
@@ -12,7 +13,7 @@ type Account = { id: string; provider: string; platform: string; externalId: str
 type Job = { id: string; channelAccountId: string; status: "queued" | "running" | "done" | "failed"; chatsFound: number; error: string | null; createdAt: string; finishedAt: string | null };
 type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
 type KommoJob = { id: string; status: "queued" | "running" | "done" | "failed"; total: number; leads: number; contacts: number; clientsCreated: number; clientsLinked: number; deals: number; error: string | null; createdAt: string; finishedAt: string | null };
-type Data = { kommo?: KommoJob | null; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null } };
+type Data = { kommo?: KommoJob | null; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
 const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
@@ -87,12 +88,33 @@ export function IntegrationsScreen() {
         <Regenerate k={k("CHATPLACE_WEBHOOK_SECRET")} onDone={reload} />
       </div>
 
+      <GuidesCard accounts={data.accounts} />
+
       <div className="card">
         <h3>Сайт на Tilda · заявки</h3>
         <CopyRow label="Адреса вебхука" value={data.webhooks.tilda} />
         <div className="small muted" style={{ marginTop: 8 }}>Приховане поле форми <code>direction</code> одразу визначає напрямок туру.</div>
         <Regenerate k={k("TILDA_WEBHOOK_SECRET")} onDone={reload} />
       </div>
+
+      <div className="card">
+        <h3>Коннектор для Claude</h3>
+        <div className="small muted" style={{ margin: "4px 0 8px" }}>
+          Claude у чаті бачить CRM наживо: угоди, етапи, виїзди, маркетинг і всю переписку. Лише читання - змінити щось у CRM через коннектор не можна.
+          Додати: claude.ai → Налаштування → Коннектори → «Додати власний коннектор» → назва «CRM 21WAY» і адреса нижче. Адреса містить ключ - нікому її не пересилайте.
+        </div>
+        <CopyRow label="Адреса коннектора" value={data.webhooks.mcp} />
+        <Regenerate k={k("MCP_TOKEN")} onDone={reload} />
+      </div>
+
+      {data.previews && (
+        <div className="card">
+          <h3>Превʼю постів і історій</h3>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            Маленькі копії картинок, бо Instagram видаляє історії за добу: збережено {data.previews.count}, займають {(data.previews.bytes / 1024 / 1024).toFixed(1)} МБ.
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <h3 style={{ marginBottom: 8 }}>Підключені акаунти</h3>

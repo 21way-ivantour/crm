@@ -76,3 +76,57 @@ export async function funnelSnapshot(ex: Executor, pipelineCode = "main") {
     where p.code = ${pipelineCode} and s.is_active group by s.id order by s.sort`);
   return rows as unknown as { code: string; name: string; sort: number; deals: number }[];
 }
+
+/**
+ * Шлях клієнта (запис 112): графічна воронка від звернення до відгуку через «Продажі» і «Продукт».
+ * Когорта - угоди «Продажів», створені в періоді (угода з авансом переходить у «Продукт» тією ж угодою).
+ * Крок пройдено, якщо угода побувала на цьому етапі або на будь-якому пізнішому (за історією етапів і поточним етапом);
+ * «База клієнтів» і «Відмова» - не кроки. Аванс зараховує крок «Аванс» навіть без запису в історії.
+ * «Зараз» - скільки відкритих угод стоїть на цьому етапі прямо зараз (без періоду).
+ */
+export const PATH_STEPS: { code: string; name: string; rank: number }[] = [
+  { code: "new_inquiry", name: "Звернення", rank: 1 },
+  { code: "in_work", name: "В роботі", rank: 2 },
+  { code: "qualification", name: "Кваліфікація", rank: 3 },
+  { code: "followup", name: "Переписка / консультація", rank: 4 },
+  { code: "booking", name: "Аванс", rank: 5 },
+  { code: "on_tour", name: "В турі", rank: 6 },
+  { code: "review", name: "Відгук", rank: 7 },
+];
+
+const RANK_SQL = `case v.code ${PATH_STEPS.map((s) => `when '${s.code}' then ${s.rank}`).join(" ")} when 'won' then 5 when 'paid_full' then 5 when 'in_group' then 5 else 0 end`;
+
+export async function clientPath(ex: Executor, o: { from: Date; to: Date; directionId?: string | null; source?: "ads" | "organic" | null }) {
+  const dir = o.directionId === "none" ? sql`and d.direction_id is null` : o.directionId ? sql`and d.direction_id = ${o.directionId}::uuid` : sql``;
+  const src = o.source === "ads" ? sql`and d.inquiry_type in ('ad_cold','ad_retarget','ad_lookalike','ad_other')`
+    : o.source === "organic" ? sql`and d.inquiry_type in ('subscription','organic')` : sql``;
+  const rows = (await ex.execute(sql`
+    with cohort as (
+      select d.id, d.stage_id, d.advance_paid_at from deals d
+      join clients c on c.id = d.client_id and c.excluded_at is null and c.deleted_at is null
+      join pipelines p on p.id = d.pipeline_id and p.code in ('main', 'product', 'repeat')
+      join stages cs on cs.id = d.stage_id
+      where d.deleted_at is null and cs.code <> 'subscribed'
+        and d.created_at >= ${o.from.toISOString()}::timestamptz and d.created_at < ${o.to.toISOString()}::timestamptz ${dir} ${src}),
+    visited as (
+      select c.id, st.code from cohort c join deal_stage_history h on h.deal_id = c.id join stages st on st.id = h.to_stage_id
+      union select c.id, st.code from cohort c join stages st on st.id = c.stage_id)
+    select r, count(*)::int as n from (
+      select c.id, greatest(coalesce((select max(${sql.raw(RANK_SQL)}) from visited v where v.id = c.id), 0),
+        case when c.advance_paid_at is not null then 5 else 0 end) as r
+      from cohort c) x group by r`)) as unknown as { r: number; n: number }[];
+  const total = rows.reduce((s, x) => s + x.n, 0);
+  const now = (await ex.execute(sql`select st.code, count(*)::int as n from deals d
+      join stages st on st.id = d.stage_id join clients c on c.id = d.client_id and c.excluded_at is null and c.deleted_at is null
+      where d.deleted_at is null and d.status = 'open' ${dir} ${src} group by 1`)) as unknown as { code: string; n: number }[];
+  const nowMap = new Map(now.map((x) => [x.code, x.n]));
+  let prev: number | null = null;
+  const steps = PATH_STEPS.map((s, i) => {
+    // Перший крок - уся когорта: кожна угода періоду - це звернення
+    const reached = i === 0 ? total : rows.filter((x) => x.r >= s.rank).reduce((a, x) => a + x.n, 0);
+    const fromPrev = prev ? Math.round((reached / prev) * 1000) / 10 : null;
+    prev = reached;
+    return { code: s.code, name: s.name, reached, now: nowMap.get(s.code) ?? 0, fromPrev, fromStart: total ? Math.round((reached / total) * 1000) / 10 : null };
+  });
+  return { total, steps, base: nowMap.get("no_answer") ?? 0, subscribedNow: nowMap.get("subscribed") ?? 0 };
+}

@@ -2,10 +2,11 @@
 import { useState } from "react";
 import { Empty } from "./components";
 import { usePeriod } from "./DashboardScreen";
-import { DateRange, FilterButton, fq, type Filter } from "./FilterPanel";
+import { FilterButton, PeriodPicker, fq, type Filter } from "./FilterPanel";
 import { eur, minutes } from "./format";
 import { INQUIRY } from "./labels";
 import { MarketingPanel } from "./MarketingPanel";
+import { PathFunnel } from "./PathFunnel";
 import type { Pipeline } from "./types";
 import { useData, useRef0, useStored } from "./useData";
 
@@ -25,19 +26,19 @@ const pct = (a: number, b: number) => (b && a <= b ? `${Math.round((a / b) * 100
 /** Аналітика: звідки приходять заявки і що з них купують, конверсія підписок, воронка зараз */
 export function AnalyticsScreen() {
   const [period, setPeriod] = usePeriod();
-  const [tab, setTab] = useStored<"marketing" | "sources">("analytics.tab", "marketing");
+  const [tab, setTab] = useStored<"marketing" | "path" | "sources">("analytics.tab", "marketing");
   return (
     <div className="page">
       <div className="page-head">
         <h1>Аналітика</h1>
         <div className="mode-tabs" role="tablist">
           <button role="tab" aria-selected={tab === "marketing"} className={`chip ${tab === "marketing" ? "active" : ""}`} onClick={() => setTab("marketing")}>Маркетинг</button>
-          <button role="tab" aria-selected={tab === "sources"} className={`chip ${tab === "sources" ? "active" : ""}`} onClick={() => setTab("sources")}>Джерела і воронка</button>
+          <button role="tab" aria-selected={tab === "path"} className={`chip ${tab === "path" ? "active" : ""}`} onClick={() => setTab("path")}>Воронка</button>
+          <button role="tab" aria-selected={tab === "sources"} className={`chip ${tab === "sources" ? "active" : ""}`} onClick={() => setTab("sources")}>Джерела</button>
         </div>
-        <div className="spacer" />
-        <DateRange from={period.from} to={period.to} onChange={setPeriod} />
       </div>
-      {tab === "marketing" ? <MarketingPanel from={period.from} to={period.to} /> : <SourcesPanel period={period} />}
+      <div className="period-row"><PeriodPicker from={period.from} to={period.to} onChange={setPeriod} /></div>
+      {tab === "marketing" ? <MarketingPanel from={period.from} to={period.to} /> : tab === "path" ? <PathFunnel from={period.from} to={period.to} /> : <SourcesPanel period={period} />}
     </div>
   );
 }
@@ -95,7 +96,7 @@ function SourcesPanel({ period }: { period: { from: string; to: string } }) {
 
       <div className="card" style={{ marginTop: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-          <h3 style={{ flex: 1 }}>Воронка зараз</h3>
+          <h3 style={{ flex: 1 }}>Етапи воронки зараз</h3>
           <select className="select" style={{ width: 220 }} value={pipe} onChange={(e) => setPipe(e.target.value)}>
             {pipelines?.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
           </select>

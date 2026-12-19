@@ -11,6 +11,7 @@ import { runPaymentReminders, runProductAutomation } from "../domain/automation"
 import { enrichZernioProfiles } from "../domain/enrich";
 import { runHistoryBackfill, runRecentChats, runSyncJobs } from "../domain/history";
 import { runAdSpendSync, runAdSync } from "../domain/ads";
+import { runPreviewCache } from "../domain/previews";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
 import { runKommoImport, runKommoNameMatch } from "../domain/kommo";
@@ -50,6 +51,8 @@ async function tick(n: number) {
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
   if (n % 10 === 8) history += await runAdSpendSync(10).catch((e) => { console.error("Витрати реклами:", e); return 0; });
+  // Маленькі копії превʼю історій, пересланих постів і постів під коментарями (запис 119) - історії зникають за добу
+  if (n % 20 === 12) await runPreviewCache(10).catch((e) => console.error("Превʼю:", e));
   if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));
   // Переходи воронки «Продукт» за датами виїзду - приблизно щогодини
   if (n % 1200 === 10) await runProductAutomation(db).catch((e) => console.error("Автоматика «Продукт»:", e));

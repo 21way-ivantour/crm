@@ -10,6 +10,7 @@ import { canDo, useMe, useTabs } from "./Shell";
 import type { Client, ClientCard, Deal, Direction, Passport, Pipeline, Touchpoint, UserLite } from "./types";
 import { COUNTRIES, countryByPhone } from "../lib/country";
 import { useData, useRef0 } from "./useData";
+import { PreviewCard } from "./PreviewCard";
 
 const AUDIENCE: Record<string, string> = { cold: "холодна", retarget: "ретаргет", lookalike: "схожа", other: "інша" };
 
@@ -238,23 +239,35 @@ function MovePipelineModal({ deal, pipelines, onClose, onDone }: { deal: Deal; p
 }
 
 /** Превʼю оголошення: картинка за посиланням Meta, яке передав Zernio; файл у CRM не зберігається (запис 37) */
+/** Креатив реклами - картка як в Instagram з маленькою копією в CRM (запис 119) */
 function AdPreview({ t }: { t: Touchpoint }) {
-  const [broken, setBroken] = useState(false);
   const p = ((t.raw as Record<string, unknown> | null)?.preview ?? null) as { photoUrl?: string | null; videoUrl?: string | null; postId?: string | null; sourceUrl?: string | null; body?: string | null } | null;
-  if (!p || (!p.photoUrl && !p.sourceUrl && !p.body)) return null;
+  if (!t.adId && (!p || (!p.photoUrl && !p.sourceUrl && !p.body))) return null;
   return (
-    <div className="ad-preview">
-      {p.photoUrl && !broken && <img src={p.photoUrl} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setBroken(true)} />}
-      <div className="small" style={{ minWidth: 0 }}>
-        {p.body && <div className="muted" style={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{p.body}</div>}
-        {p.sourceUrl && <a className="link-accent" href={p.sourceUrl} target="_blank" rel="noreferrer">Відкрити оголошення</a>}
-        {p.videoUrl && !p.sourceUrl && <a className="link-accent" href={p.videoUrl} target="_blank" rel="noreferrer">Відео оголошення</a>}
-      </div>
+    <PreviewCard previewKey={`tp:${t.id}`} head="Реклама" sub={t.adTitle ?? t.campaignName ?? null} caption={p?.body ?? null}
+      href={p?.sourceUrl ?? p?.videoUrl ?? null} hrefLabel={p?.sourceUrl ? "Відкрити оголошення" : "Відео оголошення"} />
+  );
+}
+
+type CommentMsg = { id: string; text: string | null; sentAt: string; meta: Record<string, string | boolean | null> | null };
+
+/** Пост, під яким клієнт лишив коментар (запис 118) - у джерелі угоди */
+function CommentSource({ clientId, at }: { clientId: string; at: string }) {
+  const list = useRef0<CommentMsg[]>(`/api/clients/${clientId}/comments`);
+  if (!list?.length) return null;
+  const t = +new Date(at);
+  const c = [...list].sort((a, b) => Math.abs(+new Date(a.sentAt) - t) - Math.abs(+new Date(b.sentAt) - t))[0]!;
+  const m = c.meta ?? {};
+  return (
+    <div style={{ marginTop: 6 }}>
+      <div className="small muted">Коментар: «{c.text ?? ""}»</div>
+      <PreviewCard previewKey={`msg:${c.id}`} head={m.adTitle ? "Реклама" : "Пост"} sub={m.adTitle ? String(m.adTitle) : "коментар під цим постом"}
+        caption={m.postText ? String(m.postText) : null} href={m.permalink ? String(m.permalink) : null} hrefLabel="Відкрити пост" />
     </div>
   );
 }
 
-export function TouchpointRow({ t }: { t: Touchpoint }) {
+export function TouchpointRow({ t, clientId }: { t: Touchpoint; clientId?: string }) {
   const details = [t.campaignName && `кампанія: ${t.campaignName}`, t.adsetName && `група: ${t.adsetName}`, t.adTitle ? `оголошення: ${t.adTitle}` : t.adId ? `оголошення ${t.adId}` : null].filter(Boolean);
   const utm = ([["source", t.utmSource], ["medium", t.utmMedium], ["campaign", t.utmCampaign], ["content", t.utmContent], ["term", t.utmTerm]] as const).filter(([, v]) => v);
   return (
@@ -267,6 +280,7 @@ export function TouchpointRow({ t }: { t: Touchpoint }) {
       </div>
       {details.length > 0 && <div className="small muted" style={{ marginTop: 4 }}>{details.join(" · ")}</div>}
       <AdPreview t={t} />
+      {t.inquiryType === "comment" && clientId && <CommentSource clientId={clientId} at={t.occurredAt} />}
       {utm.length > 0 && <div className="small" style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>{utm.map(([k, v]) => <span key={k} className="pill" title={`utm_${k}`}>utm_{k}: {v}</span>)}</div>}
     </div>
   );
@@ -555,7 +569,7 @@ export function DealMarketing({ deal, touchpoints }: { deal: Deal; touchpoints: 
       {tps.length > 0 && (
         <div style={{ marginTop: 12 }}>
           <div className="label">Звідки прийшов</div>
-          {tps.map((t) => <TouchpointRow key={t.id} t={t} />)}
+          {tps.map((t) => <TouchpointRow key={t.id} t={t} clientId={deal.clientId} />)}
         </div>
       )}
     </div>

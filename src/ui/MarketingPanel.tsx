@@ -1,21 +1,23 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Empty, Icon } from "./components";
-import { eur } from "./format";
+import { adMoney, eur, num } from "./format";
 import { INQUIRY } from "./labels";
 import type { Direction } from "./types";
 import { useData, useRef0, useStored } from "./useData";
 
 type MRow = {
   key: string | null; label: string; thumbnail?: string | null; permalink?: string | null; status?: string | null;
-  spend: number; impressions: number; clicks: number;
+  spend: number; impressions: number; clicks: number; reach: number; conversations: number;
+  frequency: number | null; ctr: number | null; costPerConversation: number | null;
   adLeads: number; newLeads: number; returningLeads: number;
   deals: number; qualified: number; bookings: number; adBookings: number; revenue: number; adRevenue: number;
   cpl: number | null; costPerQualified: number | null; costPerBooking: number | null; roas: number | null; conversion: number | null;
 };
-type MTotal = { spend: number; adLeads: number; newLeads: number; returningLeads: number; deals: number; qualified: number; bookings: number; revenue: number;
-  adBookings: number; adRevenue: number; cpl: number | null; costPerQualified: number | null; costPerBooking: number | null; roas: number | null; conversion: number | null };
-type Report = { rate: number; rows: MRow[]; total: MTotal; timeline: { day: string; spend: number; leads: number }[] | null };
+type MTotal = Omit<MRow, "key" | "label" | "thumbnail" | "permalink" | "status">;
+type Organic = { deals: number; qualified: number; bookings: number; subscription: number; revenue: number; conversion: number | null };
+type Report = { rate: number; currency: string; rows: MRow[]; total: MTotal; organic: Organic; timeline: { day: string; spend: number; leads: number }[] | null };
+type Reach = Record<string, { reach: number; frequency: number; exact: boolean }>;
 
 const ONE: Record<string, string> = { direction: "Напрямок", audience: "Аудиторія", source: "Джерело", campaign: "Кампанія", adset: "Група оголошень", ad: "Креатив" };
 const GROUPS: [string, string][] = [
@@ -23,56 +25,88 @@ const GROUPS: [string, string][] = [
   ["campaign", "Кампанії"], ["adset", "Групи оголошень"], ["ad", "Креативи"],
 ];
 const AUD: Record<string, string> = { cold: "Холодна", retarget: "Ретаргет", lookalike: "Схожа", other: "Інша / не визначено" };
-const COLS: { k: keyof MRow; t: string; hint: string; money?: boolean; fmt?: (r: MRow) => string }[] = [
-  { k: "spend", t: "Витрати", hint: "Витрати рекламного кабінету за період, EUR", money: true },
-  { k: "adLeads", t: "Заявки", hint: "Людина написала з оголошення. Нові - вперше в CRM; повторні - вже були в базі (ретаргет, повторне залучення)",
-    fmt: (r) => `${r.adLeads}` },
-  { k: "cpl", t: "CPL", hint: "Вартість заявки: витрати / заявки з реклами", money: true },
-  { k: "deals", t: "Звернень", hint: "Нові угоди за період з будь-якого джерела (реклама, підписка, органіка, повторні)" },
-  { k: "qualified", t: "Кваліф.", hint: "Угоди, що дійшли до кваліфікації або далі" },
-  { k: "bookings", t: "Броні", hint: "Угоди періоду з отриманим авансом" },
-  { k: "conversion", t: "Конв.", hint: "Броні / звернення", fmt: (r) => (r.conversion == null ? "—" : `${r.conversion}%`) },
-  { k: "costPerBooking", t: "CAC", hint: "Вартість броні: витрати / броні, що прийшли з реклами", money: true },
-  { k: "adRevenue", t: "Виручка", hint: "Сума броней угод, що прийшли з реклами", money: true },
-  { k: "roas", t: "ROAS", hint: "Виручка з реклами / витрати", fmt: (r) => (r.roas == null ? "—" : `${r.roas.toFixed(1)}×`) },
+
+type Col = { k: keyof MRow; t: string; hint: string; kind?: "ad" | "eur"; fmt?: (r: MRow, cur: string) => string; part: "cab" | "crm" };
+/** Колонки як у рекламному кабінеті (у $), далі - що з цього вийшло в CRM (запис 111) */
+const COLS: Col[] = [
+  { part: "cab", k: "spend", t: "Витрати", hint: "Витрати рекламного кабінету за період, у валюті кабінету", kind: "ad" },
+  { part: "cab", k: "impressions", t: "Покази", hint: "Покази оголошень за період" },
+  { part: "cab", k: "reach", t: "Охоплення", hint: "Унікальні люди за період. Для кампанії, групи й креативу - точне з кабінету; для напрямку й аудиторії - сума денних охоплень (≈)" },
+  { part: "cab", k: "frequency", t: "Частота", hint: "Покази / охоплення: скільки разів у середньому людина бачила рекламу", fmt: (r) => (r.frequency == null ? "—" : r.frequency.toFixed(2)) },
+  { part: "cab", k: "clicks", t: "Кліки (усі)", hint: "Усі кліки по оголошенню" },
+  { part: "cab", k: "ctr", t: "CTR (усі)", hint: "Кліки (усі) / покази", fmt: (r) => (r.ctr == null ? "—" : `${r.ctr.toFixed(2)}%`) },
+  { part: "cab", k: "conversations", t: "Переписки", hint: "Розпочаті переписки за даними кабінету" },
+  { part: "cab", k: "costPerConversation", t: "Ціна переписки", hint: "Витрати / розпочаті переписки", kind: "ad" },
+  { part: "crm", k: "adLeads", t: "Заявки", hint: "Людина написала з оголошення в CRM. Нові - вперше в CRM; повторні - вже були в базі" },
+  { part: "crm", k: "cpl", t: "Ціна заявки", hint: "Витрати / заявки з реклами в CRM", kind: "ad" },
+  { part: "crm", k: "qualified", t: "Кваліф.", hint: "Угоди, що дійшли до кваліфікації або далі" },
+  { part: "crm", k: "costPerQualified", t: "Ціна кваліф.", hint: "Витрати / кваліфіковані", kind: "ad" },
+  { part: "crm", k: "deals", t: "Звернень", hint: "Нові угоди за період з будь-якого джерела" },
+  { part: "crm", k: "bookings", t: "Броні", hint: "Угоди періоду з отриманим авансом" },
+  { part: "crm", k: "conversion", t: "Конв.", hint: "Броні / звернення", fmt: (r) => (r.conversion == null ? "—" : `${r.conversion}%`) },
+  { part: "crm", k: "costPerBooking", t: "Ціна клієнта", hint: "CAC: витрати / броні, що прийшли з реклами", kind: "ad" },
+  { part: "crm", k: "adRevenue", t: "Виручка", hint: "Сума броней угод, що прийшли з реклами, EUR", kind: "eur" },
+  { part: "crm", k: "roas", t: "ROAS", hint: "Виручка з реклами / витрати (витрати переводяться в EUR за курсом з «Інтеграцій»)", fmt: (r) => (r.roas == null ? "—" : `${r.roas.toFixed(1)}×`) },
 ];
 
-const money = (v: number | null | undefined) => (v == null ? "—" : eur(v));
-
-/** Маркетинг і юніт-економіка по напрямках (записи 77-79) */
+/** Маркетинг і юніт-економіка (записи 77-79, 111): реклама в $, як у кабінеті; виручка в EUR */
 export function MarketingPanel({ from, to }: { from: string; to: string }) {
   const directions = useRef0<Direction[]>("/api/directions");
   const [dir, setDir] = useStored("mkt.dir", "");
   const [group, setGroup] = useStored("mkt.group", "direction");
   const [sort, setSort] = useState<{ k: keyof MRow; desc: boolean }>({ k: "spend", desc: true });
   const g = dir && group === "direction" ? "audience" : group;
-  const url = `/api/analytics/marketing?group=${g}&timeline=1&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${dir ? `&direction=${dir}` : ""}`;
+  const range = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  const url = `/api/analytics/marketing?group=${g}&timeline=1&${range}${dir ? `&direction=${dir}` : ""}`;
   const { data, error } = useData<Report>(url);
+  const cur = data?.currency ?? "USD";
+  const ad = (v: number | null | undefined) => adMoney(v, cur);
+  // Точне охоплення - окремим запитом, коли звіт уже на екрані
+  const exactGroup = g === "campaign" || g === "adset" || g === "ad";
+  const reachKeys = exactGroup ? (data?.rows ?? []).filter((r) => r.key && r.spend > 0).slice(0, 40).map((r) => r.key!).join("|") : "";
+  const reachUrl = data && data.total.spend > 0 ? `/api/analytics/marketing/reach?group=${g}&${range}&keys=${encodeURIComponent(reachKeys)}` : null;
+  const reach = useData<{ reach: Reach }>(reachUrl).data?.reach;
+
+  const merged = useMemo(() => (data?.rows ?? []).map((r) => {
+    const x = r.key ? reach?.[r.key] : undefined;
+    return x ? { ...r, reach: x.reach, frequency: x.frequency, exactReach: true } : { ...r, exactReach: false };
+  }), [data, reach]);
   const t = data?.total;
+  const tReach = reach?.__total;
+  const total = t ? (tReach && !dir ? { ...t, reach: tReach.reach, frequency: tReach.frequency } : t) : null;
 
   const label = (r: MRow) => (r.key == null ? "Не визначено" : g === "audience" ? AUD[r.key] ?? r.key : g === "source" ? INQUIRY[r.key] ?? r.key : r.label);
   const rows = useMemo(() => {
-    const list = [...(data?.rows ?? [])];
+    const list = [...merged];
     list.sort((a, b) => {
       const x = a[sort.k], y = b[sort.k];
       const nx = typeof x === "number" ? x : x == null ? -Infinity : 0, ny = typeof y === "number" ? y : y == null ? -Infinity : 0;
       return sort.desc ? ny - nx : nx - ny;
     });
     return list;
-  }, [data, sort]);
-  // Лідери: найдешевша заявка (мін. 3 заявки), найдешевша бронь, найбільше броней
+  }, [merged, sort]);
+  // Лідери: найдешевша переписка, найдешевша бронь, найкраща окупність
   const best = useMemo(() => {
     const rs = data?.rows ?? [];
     const pick = (f: (r: MRow) => number | null, min: (r: MRow) => boolean, asc: boolean) =>
       rs.filter((r) => f(r) != null && min(r)).sort((a, b) => (asc ? f(a)! - f(b)! : f(b)! - f(a)!))[0];
     return {
-      cpl: pick((r) => r.cpl, (r) => r.adLeads >= 3, true),
+      conv: pick((r) => r.costPerConversation, (r) => r.conversations >= 3, true),
       booking: pick((r) => r.costPerBooking, (r) => r.adBookings >= 1, true),
       roas: pick((r) => r.roas, (r) => r.spend > 0 && r.adBookings >= 1, false),
     };
   }, [data]);
   const groupName = GROUPS.find(([k]) => k === g)?.[1] ?? "";
   const dirName = dir === "none" ? "Без напрямку" : directions?.find((d) => d.id === dir)?.name;
+  const cell = (c: Col, r: MRow & { exactReach?: boolean }) => {
+    if (c.fmt) return c.fmt(r, cur);
+    const v = r[c.k] as number | null;
+    if (c.kind === "ad") return ad(v);
+    if (c.kind === "eur") return eur(v);
+    if (c.k === "reach") return v ? `${r.exactReach || exactGroup ? "" : "≈"}${num(v)}` : "—";
+    return typeof v === "number" ? num(v) : "—";
+  };
+  const o = data?.organic;
 
   return (
     <>
@@ -92,21 +126,37 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
       {error && <div className="card" style={{ color: "var(--error)" }}>{error}</div>}
 
       <div className="stats-row kpi6">
-        <Kpi title="Витрати на рекламу" value={t ? eur(t.spend) : "…"} sub={data && data.rate !== 1 ? `курс кабінету ${data.rate} → EUR` : undefined} />
-        <Kpi title="Заявки з реклами" value={t ? String(t.adLeads) : "…"} sub={t ? `нових ${t.newLeads} · повторних ${t.returningLeads}` : undefined} />
-        <Kpi title="Вартість заявки" value={t ? money(t.cpl) : "…"} sub={t?.costPerQualified != null ? `кваліфікованої ${eur(t.costPerQualified)}` : undefined} />
-        <Kpi title="Звернень" value={t ? String(t.deals) : "…"} sub={t ? `кваліфікованих ${t.qualified} · броней ${t.bookings}` : undefined} />
-        <Kpi title="Броні з реклами" value={t ? String(t.adBookings) : "…"} sub={t ? `вартість броні ${money(t.costPerBooking)}` : undefined} />
-        <Kpi title="Виручка з реклами" value={t ? eur(t.adRevenue) : "…"} sub={t?.roas != null ? `ROAS ${t.roas.toFixed(1)}×` : t ? "ROAS —" : undefined} />
+        <Kpi title="Витрати на рекламу" value={total ? ad(total.spend) : "…"} sub={total ? `покази ${num(total.impressions)} · кліки ${num(total.clicks)}` : undefined} />
+        <Kpi title="Охоплення" value={total ? (total.reach ? `${tReach && !dir ? "" : "≈"}${num(total.reach)}` : "—") : "…"}
+          sub={total?.frequency != null ? `частота ${total.frequency.toFixed(2)} · CTR ${total.ctr?.toFixed(2) ?? "—"}%` : undefined} />
+        <Kpi title="Переписки з реклами" value={total ? num(total.conversations) : "…"} sub={total ? `ціна переписки ${ad(total.costPerConversation)}` : undefined} />
+        <Kpi title="Заявки в CRM" value={total ? num(total.adLeads) : "…"} sub={total ? `ціна ${ad(total.cpl)} · кваліф. ${ad(total.costPerQualified)}` : undefined} />
+        <Kpi title="Клієнти з реклами" value={total ? num(total.adBookings) : "…"} sub={total ? `ціна клієнта ${ad(total.costPerBooking)}` : undefined} />
+        <Kpi title="Виручка з реклами" value={total ? eur(total.adRevenue) : "…"} sub={total?.roas != null ? `ROAS ${total.roas.toFixed(1)}×` : total ? "ROAS —" : undefined} />
       </div>
 
+      {o && (
+        <div className="card organic-card">
+          <div className="organic-head">
+            <h3>Органіка</h3>
+            <span className="small muted">підписники й люди, які написали самі, без реклами</span>
+          </div>
+          <div className="organic-grid">
+            <div><div className="small muted">Звернень</div><div className="stat-sm">{num(o.deals)}</div><div className="small muted">з них підписки {num(o.subscription)}</div></div>
+            <div><div className="small muted">Кваліфікованих</div><div className="stat-sm">{num(o.qualified)}</div></div>
+            <div><div className="small muted">Броней</div><div className="stat-sm">{num(o.bookings)}</div><div className="small muted">конверсія {o.conversion == null ? "—" : `${o.conversion}%`}</div></div>
+            <div><div className="small muted">Виручка</div><div className="stat-sm">{eur(o.revenue)}</div></div>
+          </div>
+        </div>
+      )}
+
       {t && t.spend === 0 && t.adLeads > 0 && (
-        <div className="hint-line">Витрат за цей період ще немає: вони підтягуються з рекламного кабінету у фоні, перший раз це займає до години. Якщо кабінет не в євро - вкажи курс на «Інтеграціях».</div>
+        <div className="hint-line">Витрат за цей період ще немає: вони підтягуються з рекламного кабінету у фоні, перший раз це займає до години.</div>
       )}
 
       {data?.timeline && data.timeline.length > 1 && (
         <div className="chart-pair">
-          <BarChart title="Витрати по днях" data={data.timeline.map((d) => ({ day: d.day, v: d.spend }))} fmt={(v) => eur(v)} />
+          <BarChart title="Витрати по днях" data={data.timeline.map((d) => ({ day: d.day, v: d.spend }))} fmt={(v) => ad(v)} />
           <BarChart title="Заявки з реклами по днях" data={data.timeline.map((d) => ({ day: d.day, v: d.leads }))} fmt={(v) => `${v}`} />
         </div>
       )}
@@ -116,10 +166,10 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
           <h3 style={{ flex: 1 }}>{groupName}{dirName ? ` · ${dirName}` : ""}</h3>
           {dir && <button className="btn btn-sm btn-ghost" onClick={() => setDir("")}>Усі напрямки</button>}
         </div>
-        {(best.cpl || best.booking || best.roas) && (
+        {(best.conv || best.booking || best.roas) && (
           <div className="leaders">
-            {best.cpl && <span><span className="muted">Найдешевша заявка:</span> <b>{label(best.cpl)}</b> · {eur(best.cpl.cpl!)}</span>}
-            {best.booking && <span><span className="muted">Найдешевша бронь:</span> <b>{label(best.booking)}</b> · {eur(best.booking.costPerBooking!)}</span>}
+            {best.conv && <span><span className="muted">Найдешевша переписка:</span> <b>{label(best.conv)}</b> · {ad(best.conv.costPerConversation)}</span>}
+            {best.booking && <span><span className="muted">Найдешевший клієнт:</span> <b>{label(best.booking)}</b> · {ad(best.booking.costPerBooking)}</span>}
             {best.roas && <span><span className="muted">Найкраща окупність:</span> <b>{label(best.roas)}</b> · ROAS {best.roas.roas!.toFixed(1)}×</span>}
           </div>
         )}
@@ -127,10 +177,15 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
           <div className="table-scroll">
             <table className="table mkt-table">
               <thead>
+                <tr className="mkt-parts">
+                  <th />
+                  <th colSpan={COLS.filter((c) => c.part === "cab").length} className="part-cab">Рекламний кабінет, {cur === "USD" ? "$" : cur}</th>
+                  <th colSpan={COLS.filter((c) => c.part === "crm").length} className="part-crm">Результат у CRM</th>
+                </tr>
                 <tr>
                   <th>{ONE[g]}</th>
-                  {COLS.map((c) => (
-                    <th key={c.k} title={c.hint} className="num sortable" aria-sort={sort.k === c.k ? (sort.desc ? "descending" : "ascending") : undefined}
+                  {COLS.map((c, i) => (
+                    <th key={c.k} title={c.hint} className={`num sortable ${i > 0 && COLS[i - 1]!.part !== c.part ? "part-start" : ""}`} aria-sort={sort.k === c.k ? (sort.desc ? "descending" : "ascending") : undefined}
                       onClick={() => setSort((s) => ({ k: c.k, desc: s.k === c.k ? !s.desc : true }))}>
                       {c.t}{sort.k === c.k ? (sort.desc ? " ↓" : " ↑") : ""}
                     </th>
@@ -144,7 +199,7 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
                     <tr key={`${r.key}-${i}`} className={drill ? "clickable" : undefined} onClick={drill ? () => setDir(r.key ?? "none") : undefined}
                       title={drill ? "Відкрити напрямок: аудиторії, кампанії, креативи" : undefined}>
                       <td><div className="mkt-name">
-                        {g === "ad" && (r.thumbnail ? <img className="ad-thumb" src={r.thumbnail} alt="" loading="lazy" /> : <span className="ad-thumb" />)}
+                        {g === "ad" && (r.key ? <AdThumb adId={r.key} /> : <span className="ad-thumb" />)}
                         <span className="ellipsis" title={label(r)}>
                           {label(r)}
                           {g === "ad" && r.status && <span className="small muted"> · {r.status === "ACTIVE" || r.status === "active" ? "активне" : "зупинене"}</span>}
@@ -153,9 +208,9 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
                           <a href={r.permalink} target="_blank" rel="noreferrer" className="icon-link" title="Відкрити пост" onClick={(e) => e.stopPropagation()}><Icon name="external" size={14} /></a>
                         )}
                       </div></td>
-                      {COLS.map((c) => (
-                        <td key={c.k} className="num">
-                          {c.fmt ? c.fmt(r) : c.money ? money(r[c.k] as number | null) : String(r[c.k] ?? "—")}
+                      {COLS.map((c, j) => (
+                        <td key={c.k} className={`num ${j > 0 && COLS[j - 1]!.part !== c.part ? "part-start" : ""}`}>
+                          {cell(c, r)}
                           {c.k === "adLeads" && r.returningLeads > 0 && <div className="small muted">повт. {r.returningLeads}</div>}
                         </td>
                       ))}
@@ -163,14 +218,15 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
                   );
                 })}
               </tbody>
-              {rows.length > 1 && t && (
+              {rows.length > 1 && total && (
                 <tfoot>
                   <tr>
                     <td><b>Разом</b></td>
-                    <td className="num">{eur(t.spend)}</td><td className="num">{t.adLeads}</td><td className="num">{money(t.cpl)}</td>
-                    <td className="num">{t.deals}</td><td className="num">{t.qualified}</td><td className="num">{t.bookings}</td>
-                    <td className="num">{t.conversion == null ? "—" : `${t.conversion}%`}</td><td className="num">{money(t.costPerBooking)}</td>
-                    <td className="num">{eur(t.adRevenue)}</td><td className="num">{t.roas == null ? "—" : `${t.roas.toFixed(1)}×`}</td>
+                    {COLS.map((c, j) => (
+                      <td key={c.k} className={`num ${j > 0 && COLS[j - 1]!.part !== c.part ? "part-start" : ""}`}>
+                        {cell(c, { ...(total as MTotal), key: "__total", label: "", exactReach: !!tReach && !dir } as MRow & { exactReach: boolean })}
+                      </td>
+                    ))}
                   </tr>
                 </tfoot>
               )}
@@ -178,11 +234,17 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
           </div>
         )}
         <div className="small muted" style={{ marginTop: 10 }}>
-          Заявка з реклами - людина написала з оголошення або переслала рекламний пост. Повторна - людина вже була в CRM, і її залучили знову (наприклад, ретаргетом). Наведи на заголовок колонки, щоб побачити, як рахується.
+          Реклама і все, що з неї рахується, - у валюті кабінету ({cur === "USD" ? "$" : cur}), як у Meta. Виручка - в EUR. Заявка - людина написала з оголошення або переслала рекламний пост; повторна - людина вже була в CRM. Наведи на заголовок колонки, щоб побачити, як рахується.
         </div>
       </div>
     </>
   );
+}
+
+/** Мініатюра креативу - маленька копія з CRM (посилання кабінету на картинки протухають) */
+function AdThumb({ adId }: { adId: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? <span className="ad-thumb" /> : <img className="ad-thumb" src={`/api/previews/${encodeURIComponent(`ad:${adId}`)}`} alt="" loading="lazy" onError={() => setFailed(true)} />;
 }
 
 function Kpi({ title, value, sub }: { title: string; value: string; sub?: string }) {
@@ -242,7 +304,7 @@ export function AcquisitionCard({ clientId, onOpenDeal, bare }: { clientId: stri
     <div className={bare ? undefined : "card"}>
       <div style={{ display: "flex", alignItems: "baseline", marginBottom: 6 }}>
         {bare ? <div className="fold-sub" style={{ flex: 1 }}>Залучення</div> : <h3 style={{ flex: 1 }}>Залучення</h3>}
-        {data.totalCost > 0 && <span className="small muted">усього {eur(data.totalCost)}</span>}
+        {data.totalCost > 0 && <span className="small muted">реклама {adMoney(data.totalCost)}</span>}
       </div>
       {data.firstSeen && <div className="small muted" style={{ marginBottom: 6 }}>У CRM з {day(data.firstSeen)}</div>}
       {data.touches.length > list.length && <button className="btn btn-sm btn-ghost" onClick={() => setAll(true)}>Показати всі {data.touches.length}</button>}
@@ -255,7 +317,7 @@ export function AcquisitionCard({ clientId, onOpenDeal, bare }: { clientId: stri
               {day(x.at)}{x.returning ? " · повторне залучення" : " · перше залучення"}{x.adName ? ` · ${x.adName}` : ""}
             </div>
           </div>
-          <span className="small" style={{ whiteSpace: "nowrap" }}>{x.cost != null ? eur(x.cost) : <span className="muted">—</span>}</span>
+          <span className="small" style={{ whiteSpace: "nowrap" }}>{x.cost != null ? adMoney(x.cost) : <span className="muted">—</span>}</span>
         </div>
       ))}
       {data.bookings.map((b) => (
@@ -265,7 +327,7 @@ export function AcquisitionCard({ clientId, onOpenDeal, bare }: { clientId: stri
             {onOpenDeal ? <button className="link-btn ellipsis" title={b.title} onClick={() => onOpenDeal(b.dealId)}>{b.title}</button> : <div className="ellipsis">{b.title}</div>}
             <div className="small muted">аванс {day(b.advanceAt)} · {b.touches} рекламн. дотик{b.touches === 1 ? "" : "и"} · виручка {eur(b.revenue)}</div>
           </div>
-          <span className="small" style={{ whiteSpace: "nowrap" }} title="CAC - вартість залучення цієї броні">CAC <b>{eur(b.cac)}</b></span>
+          <span className="small" style={{ whiteSpace: "nowrap" }} title="CAC - вартість реклами, що привела до цієї броні">CAC <b>{adMoney(b.cac)}</b></span>
         </div>
       ))}
     </div>

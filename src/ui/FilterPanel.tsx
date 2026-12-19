@@ -57,6 +57,44 @@ export function DateRange({ from, to, onChange }: { from?: string; to?: string; 
   );
 }
 
+/** Готові періоди (запис 112): тиждень і місяць - поточні й минулі, 30 днів; тиждень з понеділка */
+export function periodPresets(now = new Date()) {
+  const d0 = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+  const d1 = (d: Date) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x; };
+  const today = d0(now);
+  const mon = new Date(today); mon.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  const prevMon = new Date(mon); prevMon.setDate(mon.getDate() - 7);
+  const prevSun = new Date(mon); prevSun.setDate(mon.getDate() - 1);
+  const m1 = new Date(today.getFullYear(), today.getMonth(), 1);
+  const pm1 = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const pmEnd = new Date(today.getFullYear(), today.getMonth(), 0);
+  const d30 = new Date(today); d30.setDate(today.getDate() - 29);
+  const r = (a: Date, b: Date) => ({ from: d0(a).toISOString(), to: d1(b).toISOString() });
+  return [
+    { k: "week", label: "Цей тиждень", ...r(mon, today) },
+    { k: "prevWeek", label: "Минулий тиждень", ...r(prevMon, prevSun) },
+    { k: "month", label: "Цей місяць", ...r(m1, today) },
+    { k: "prevMonth", label: "Минулий місяць", ...r(pm1, pmEnd) },
+    { k: "30d", label: "30 днів", ...r(d30, today) },
+  ];
+}
+
+/** Період: швидкі кнопки + календар «від - до» */
+export function PeriodPicker({ from, to, onChange }: { from: string; to: string; onChange: (from?: string, to?: string) => void }) {
+  const presets = periodPresets();
+  const same = (a: string, b: string) => toLocal(a) === toLocal(b);
+  return (
+    <div className="period-picker">
+      <div className="period-chips" role="group" aria-label="Період">
+        {presets.map((p) => (
+          <button key={p.k} type="button" className={`chip ${same(p.from, from) && same(p.to, to) ? "active" : ""}`} onClick={() => onChange(p.from, p.to)}>{p.label}</button>
+        ))}
+      </div>
+      <DateRange from={from} to={to} onChange={onChange} />
+    </div>
+  );
+}
+
 function Multi({ options, value, onChange }: { options: { v: string; label: string }[]; value?: string[]; onChange: (v: string[]) => void }) {
   const set = new Set(value ?? []);
   return (

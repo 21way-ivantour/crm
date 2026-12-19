@@ -133,8 +133,23 @@ export async function zernioListAds(page: number, dateStart: string, dateEnd: st
   return { items, more: page < pages && items.length > 0 };
 }
 
-/** Метрики оголошення по днях: GET /v1/ads/{adId}/analytics → analytics.daily[{date, spend, impressions, clicks, reach}] */
-export async function zernioAdDaily(adId: string): Promise<{ date: string; spend: number; impressions: number; clicks: number; reach: number }[] | null> {
+/** Розпочаті переписки з actions Meta (onsite_conversion.messaging_conversation_started_7d) [перевірити на живих даних] */
+export function conversationsFromActions(actions: unknown): number {
+  if (!actions) return 0;
+  const n = (v: unknown) => Number((v as any)?.value ?? v ?? 0) || 0;
+  let best = 0;
+  if (Array.isArray(actions)) {
+    for (const a of actions) if (String(a?.action_type ?? a?.type ?? "").includes("messaging_conversation_started")) best = Math.max(best, n(a));
+  } else if (typeof actions === "object") {
+    for (const [k, v] of Object.entries(actions as Record<string, unknown>)) if (k.includes("messaging_conversation_started")) best = Math.max(best, n(v));
+  }
+  return Math.round(best);
+}
+
+export type AdDay = { date: string; spend: number; impressions: number; clicks: number; reach: number; conversations: number };
+
+/** Метрики оголошення по днях: GET /v1/ads/{adId}/analytics → analytics.daily[{date, spend, impressions, clicks, reach, actions}] */
+export async function zernioAdDaily(adId: string): Promise<AdDay[] | null> {
   const key = await zernioKey();
   const res = await fetch(`${ZERNIO_V1}/ads/${encodeURIComponent(adId)}/analytics`, { headers: { Authorization: `Bearer ${key}` } });
   if (res.status === 404) return null;
@@ -142,7 +157,28 @@ export async function zernioAdDaily(adId: string): Promise<{ date: string; spend
   if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(b).slice(0, 300)}`);
   const daily = (b?.analytics?.daily ?? b?.data?.analytics?.daily ?? b?.daily ?? []) as any[];
   const n = (v: unknown) => Number(v ?? 0) || 0;
-  return daily.filter((d) => d?.date).map((d) => ({ date: String(d.date).slice(0, 10), spend: n(d.spend), impressions: Math.round(n(d.impressions)), clicks: Math.round(n(d.clicks)), reach: Math.round(n(d.reach)) }));
+  return daily.filter((d) => d?.date).map((d) => ({
+    date: String(d.date).slice(0, 10), spend: n(d.spend), impressions: Math.round(n(d.impressions)), clicks: Math.round(n(d.clicks)), reach: Math.round(n(d.reach)),
+    conversations: conversationsFromActions(d.actions),
+  }));
+}
+
+/**
+ * Унікальне охоплення і частота за період (запис 111): GET /v1/ads/insights?accountId=&objectId=&level=&fields=…&fromDate=&toDate=&timeIncrement=all_days.
+ * accountId - підключений акаунт Zernio (ad.accountId), objectId - id кампанії / групи / оголошення Meta.
+ */
+export async function zernioInsights(accountId: string, objectId: string, level: "campaign" | "adset" | "ad" | "account", from: string, to: string):
+  Promise<{ reach: number; frequency: number; impressions: number; spend: number; clicks: number; conversations: number } | null> {
+  const key = await zernioKey();
+  const q = new URLSearchParams({ accountId, objectId, level, fields: "reach,frequency,impressions,spend,clicks,ctr,actions", fromDate: from, toDate: to, timeIncrement: "all_days" });
+  const res = await fetch(`${ZERNIO_V1}/ads/insights?${q}`, { headers: { Authorization: `Bearer ${key}` } });
+  if (!res.ok) return null;
+  const b: any = await res.json().catch(() => ({}));
+  const rows = (b?.data ?? b?.insights ?? []) as any[];
+  if (!rows.length) return null;
+  const n = (v: unknown) => Number(v ?? 0) || 0;
+  const r = rows[0];
+  return { reach: Math.round(n(r.reach)), frequency: n(r.frequency), impressions: Math.round(n(r.impressions)), spend: n(r.spend), clicks: Math.round(n(r.clicks)), conversations: conversationsFromActions(r.actions) };
 }
 
 /** Свіже посилання на вкладення Zernio (Instagram/Facebook підписують посилання і обмежують їх у часі) */

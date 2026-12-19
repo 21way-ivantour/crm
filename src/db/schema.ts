@@ -787,6 +787,8 @@ export const guides = pgTable("guides", {
   title: text("title"),
   directionId: uuid("direction_id").references(() => directions.id),
   tagId: uuid("tag_id").references(() => tags.id),
+  /** Акаунт Instagram, з якого ManyChat надсилає гайд (за ним людина склеюється з перепискою) */
+  channelAccountId: uuid("channel_account_id").references(() => channelAccounts.id),
   storageKey: text("storage_key"),
   mime: text("mime"),
   fileName: text("file_name"),

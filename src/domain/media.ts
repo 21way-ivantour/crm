@@ -61,6 +61,11 @@ export async function attachmentResponse(user: { permissions: Permissions }, att
   const m = await db.query.messages.findFirst({ where: eq(schema.messages.id, a.messageId), columns: { conversationId: true } });
   const conv = m ? await db.query.conversations.findFirst({ where: eq(schema.conversations.id, m.conversationId), columns: { channelAccountId: true } }) : null;
   if (!conv || !canUseChannel(user.permissions, conv.channelAccountId)) throw notFound("Файл");
+  return attachmentStream(a);
+}
+
+/** Сам файл вкладення (без перевірки прав) - для показу і для маленьких копій превʼю (запис 119) */
+export async function attachmentStream(a: typeof schema.attachments.$inferSelect): Promise<Response> {
   if (a.storageKey) {
     const data = await storage().get(a.storageKey);
     return new Response(new Uint8Array(data), { headers: { "Content-Type": a.mime ?? "application/octet-stream", "Cache-Control": "private, max-age=3600" } });

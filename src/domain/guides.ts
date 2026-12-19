@@ -1,0 +1,162 @@
+/**
+ * Гайди (записи 108, 113): PDF по країні лежить у CRM, CRM дає постійне посилання /g/<адреса>.
+ * Посилання ставиться в кнопку ManyChat. ManyChat повідомляє CRM, кому надіслав гайд (зовнішній запит),
+ * CRM знаходить людину за ніком Instagram (або створює), ставить мітку «Гайд: <країна>» і угоду в «Продажі».
+ * Відкриття посилання теж записується (з ?u=<нік>, якщо ManyChat підставив нік).
+ */
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { schema, type Executor } from "../db/client";
+import { notFound } from "../lib/errors";
+import { normalizeUsername } from "../lib/contacts";
+import { SYSTEM, type Actor } from "./audit";
+import { createDeal, findOpenDeal, hasEarlierDeals } from "./deals";
+import { ensureAccount, resolveIdentity } from "./ingest";
+import { recordTouchpoint } from "./touchpoints";
+
+const TR: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "h", ґ: "g", д: "d", е: "e", є: "ie", ж: "zh", з: "z", и: "y", і: "i", ї: "i", й: "i", к: "k", л: "l", м: "m",
+  н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "shch", ь: "", ю: "iu", я: "ia", "'": "", "’": "",
+  ё: "e", ы: "y", э: "e", ъ: "",
+};
+/** Адреса гайду латиницею: «Ісландія» → islandiia */
+export function guideSlug(country: string) {
+  const s = country.trim().toLowerCase().split("").map((c) => TR[c] ?? c).join("").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return s.slice(0, 60) || "guide";
+}
+
+const tagCode = (slug: string) => `guide_${slug.replace(/-/g, "_")}`;
+
+async function ensureTag(ex: Executor, slug: string, country: string) {
+  const code = tagCode(slug);
+  const name = `Гайд: ${country.trim()}`;
+  const [t] = await ex.insert(schema.tags).values({ code, name, group: "Гайди", color: "#00625B" })
+    .onConflictDoUpdate({ target: schema.tags.code, set: { name } }).returning();
+  return t!;
+}
+
+export async function createGuide(ex: Executor, input: {
+  country: string; slug?: string | null; title?: string | null; directionId?: string | null; channelAccountId?: string | null;
+  file?: { storageKey: string; mime: string; fileName: string; sizeBytes: number } | null;
+}) {
+  let slug = guideSlug(input.slug || input.country);
+  const taken = await ex.query.guides.findFirst({ where: eq(schema.guides.slug, slug) });
+  if (taken && !taken.deletedAt) slug = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
+  else if (taken) await ex.update(schema.guides).set({ slug: `${taken.slug}-old-${Date.now().toString(36)}` }).where(eq(schema.guides.id, taken.id));
+  const tag = await ensureTag(ex, slug, input.country);
+  const [g] = await ex.insert(schema.guides).values({
+    country: input.country.trim(), slug, title: input.title ?? null, directionId: input.directionId ?? null, channelAccountId: input.channelAccountId ?? null,
+    tagId: tag.id, ...(input.file ?? {}),
+  }).returning();
+  return g!;
+}
+
+export async function updateGuide(ex: Executor, id: string, patch: {
+  country?: string; title?: string | null; directionId?: string | null; channelAccountId?: string | null;
+  file?: { storageKey: string; mime: string; fileName: string; sizeBytes: number } | null;
+}) {
+  const g = await ex.query.guides.findFirst({ where: and(eq(schema.guides.id, id), isNull(schema.guides.deletedAt)) });
+  if (!g) throw notFound("Гайд");
+  const set: Partial<typeof schema.guides.$inferInsert> = {};
+  if (patch.country !== undefined) {
+    set.country = patch.country.trim();
+    set.tagId = (await ensureTag(ex, g.slug, patch.country)).id;
+  }
+  if (patch.title !== undefined) set.title = patch.title;
+  if (patch.directionId !== undefined) set.directionId = patch.directionId;
+  if (patch.channelAccountId !== undefined) set.channelAccountId = patch.channelAccountId;
+  if (patch.file) Object.assign(set, patch.file);
+  const [u] = await ex.update(schema.guides).set({ ...set, updatedAt: new Date() }).where(eq(schema.guides.id, id)).returning();
+  return { guide: u!, oldKey: patch.file ? g.storageKey : null };
+}
+
+export async function deleteGuide(ex: Executor, id: string) {
+  await ex.update(schema.guides).set({ deletedAt: new Date() }).where(eq(schema.guides.id, id));
+}
+
+export async function listGuides(ex: Executor) {
+  return await ex.execute(sql`select g.id, g.country, g.slug, g.title, g.direction_id as "directionId", g.channel_account_id as "channelAccountId",
+      g.file_name as "fileName", g.size_bytes as "sizeBytes", g.updated_at as "updatedAt", t.name as "tagName",
+      (select count(*)::int from guide_events e where e.guide_id = g.id and e.kind = 'sent') as sent,
+      (select count(*)::int from guide_events e where e.guide_id = g.id and e.kind = 'opened') as opened,
+      (select count(distinct e.client_id)::int from guide_events e where e.guide_id = g.id) as people
+    from guides g left join tags t on t.id = g.tag_id where g.deleted_at is null order by g.country`) as unknown as {
+      id: string; country: string; slug: string; title: string | null; directionId: string | null; channelAccountId: string | null;
+      fileName: string | null; sizeBytes: number | null; updatedAt: string; tagName: string | null; sent: number; opened: number; people: number;
+    }[];
+}
+
+export async function guideBySlug(ex: Executor, slug: string) {
+  return ex.query.guides.findFirst({ where: and(eq(schema.guides.slug, slug), isNull(schema.guides.deletedAt)) });
+}
+
+/** Знайти гайд за адресою, країною або назвою мітки - ManyChat може передати будь-що з цього */
+async function findGuide(ex: Executor, ref: string) {
+  const r = ref.trim();
+  const bySlug = await guideBySlug(ex, guideSlug(r));
+  if (bySlug) return bySlug;
+  const country = r.replace(/^гайд\s*:\s*/i, "").trim().toLowerCase();
+  return (await ex.select().from(schema.guides).where(and(isNull(schema.guides.deletedAt), sql`lower(${schema.guides.country}) = ${country}`)).limit(1))[0] ?? null;
+}
+
+/**
+ * ManyChat надіслав гайд: людина за ніком Instagram (тимчасова особа manychat:<id>, яка склеїться з перепискою, коли прийде
+ * перше повідомлення з Zernio), мітка «Гайд: <країна>», угода «Продажі / Нове звернення» з напрямком гайду, якщо відкритої немає.
+ */
+export async function handleGuideRequest(ex: Executor, input: { guide: string; contactId?: string | null; username?: string | null; name?: string | null; at?: Date; raw?: unknown }) {
+  const g = await findGuide(ex, input.guide);
+  if (!g) throw notFound(`Гайд «${input.guide}»`);
+  const at = input.at ?? new Date();
+  const username = normalizeUsername(input.username);
+  if (!username && !input.contactId) throw notFound("Нік Instagram або contact_id");
+  const account = g.channelAccountId
+    ? (await ex.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, g.channelAccountId) }))!
+    : (await ex.query.channelAccounts.findFirst({ where: and(eq(schema.channelAccounts.platform, "instagram"), eq(schema.channelAccounts.isActive, true)) }))
+      ?? await ensureAccount(ex, { provider: "zernio", platform: "instagram", accountExternalId: "manychat", accountName: "Instagram (ManyChat)" });
+  const { clientId } = await resolveIdentity(ex, account, {
+    externalUserId: `manychat:${input.contactId ?? username}`, username, displayName: input.name ?? null,
+  }, at, true);
+  if (g.tagId) await ex.insert(schema.clientTags).values({ clientId, tagId: g.tagId }).onConflictDoNothing();
+
+  const excluded = (await ex.query.clients.findFirst({ where: eq(schema.clients.id, clientId) }))?.excludedAt;
+  let dealId: string | null = null;
+  if (!excluded) {
+    const open = await findOpenDeal(ex, clientId);
+    const tp = await recordTouchpoint(ex, {
+      clientId, dealId: open?.id ?? null, occurredAt: at, channelAccountId: account.id, inquiryType: "organic",
+      referral: { utmSource: "manychat", utmContent: `guide:${g.slug}` }, directionId: g.directionId,
+    });
+    if (open) {
+      dealId = open.id;
+      if (!open.directionId && g.directionId) await ex.update(schema.deals).set({ directionId: g.directionId }).where(eq(schema.deals.id, open.id));
+    } else {
+      const { deal } = await createDeal(ex, SYSTEM, {
+        clientId, inquiryType: "organic", isRepeat: await hasEarlierDeals(ex, clientId), directionId: g.directionId, at, touchpointId: tp.id,
+      });
+      dealId = deal.id;
+      await ex.update(schema.touchpoints).set({ dealId }).where(eq(schema.touchpoints.id, tp.id));
+    }
+  }
+  await ex.insert(schema.guideEvents).values({ guideId: g.id, clientId, kind: "sent", username, externalId: input.contactId ?? null, at, meta: (input.raw ?? null) as never });
+  return { clientId, dealId, guide: g.slug };
+}
+
+/** Людина відкрила гайд: якщо в посиланні є нік - привʼязуємо до клієнта; повтори одного ніка за годину не рахуємо */
+export async function logGuideOpen(ex: Executor, guideId: string, rawUsername: string | null, meta: Record<string, unknown>) {
+  const username = normalizeUsername(rawUsername);
+  if (username) {
+    const recent = await ex.execute(sql`select 1 from guide_events where guide_id = ${guideId} and kind = 'opened' and username = ${username} and at > now() - interval '1 hour' limit 1`);
+    if ((recent as unknown as unknown[]).length) return;
+  }
+  const client = username ? (await ex.execute(sql`select ci.client_id from channel_identities ci join channel_accounts a on a.id = ci.channel_account_id
+      where a.platform = 'instagram' and ci.username = ${username} limit 1`) as unknown as { client_id: string }[])[0] : undefined;
+  await ex.insert(schema.guideEvents).values({ guideId, clientId: client?.client_id ?? null, kind: "opened", username, meta: meta as never });
+}
+
+/** Гайди клієнта для картки: який, коли надіслано, чи відкривав */
+export async function clientGuides(ex: Executor, clientId: string) {
+  return await ex.select({ country: schema.guides.country, slug: schema.guides.slug, kind: schema.guideEvents.kind, at: schema.guideEvents.at })
+    .from(schema.guideEvents).innerJoin(schema.guides, eq(schema.guides.id, schema.guideEvents.guideId))
+    .where(eq(schema.guideEvents.clientId, clientId)).orderBy(desc(schema.guideEvents.at)).limit(50);
+}
+
+export type { Actor };

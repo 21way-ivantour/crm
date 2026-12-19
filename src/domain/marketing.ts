@@ -1,8 +1,10 @@
 /**
  * Маркетингова аналітика і юніт-економіка (записи 77, 78).
  *
- * Визначення (усе за обраний період, гроші - EUR):
- * - Витрати - витрати оголошень по днях з рекламного кабінету × курс кабінету до EUR (налаштування на «Інтеграціях»).
+ * Визначення (усе за обраний період). Валюти (рішення 19.12, запис 111): реклама і все, що з неї рахується (витрати, ціна переписки,
+ * заявки, кваліфікованого, CAC) - у валюті кабінету ($), без перерахунку; виручка, броні, аванси - EUR. Курс $→EUR потрібен лише для ROAS.
+ * - Витрати, покази, охоплення, кліки, розпочаті переписки - з рекламного кабінету по днях.
+ * - Органіка - угоди з типом «Підписка» або «Органіка» (підписники, які написали самі).
  * - Заявка з реклами - рекламний дотик: людина написала з оголошення (або переслала рекламний пост). Одна людина може
  *   дати кілька заявок: перша - «нова», наступні або з людиною, яка вже була в CRM, - «повторне залучення».
  * - Звернення - угода, створена в періоді (з будь-якого джерела: реклама, підписка, органіка, повторне).
@@ -15,10 +17,12 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../db/client";
 import { getSecret } from "../lib/settings";
+import { remote } from "../connectors/remote";
 
 export type MGroup = "direction" | "audience" | "campaign" | "adset" | "ad" | "source";
 export const M_GROUPS: MGroup[] = ["direction", "audience", "campaign", "adset", "ad", "source"];
 
+/** Курс валюти кабінету до EUR - лише для ROAS (виручка в EUR / витрати в $) */
 export async function spendRate() {
   const v = Number(String((await getSecret("AD_SPEND_EUR_RATE")) ?? "1").replace(",", "."));
   return v > 0 ? v : 1;
@@ -44,7 +48,8 @@ function keys(g: MGroup): { spend: SQL; lead: SQL; deal: SQL } {
 
 export type MRow = {
   key: string | null; label: string; thumbnail?: string | null; permalink?: string | null; status?: string | null;
-  spend: number; impressions: number; clicks: number;
+  spend: number; impressions: number; clicks: number; reach: number; conversations: number;
+  frequency: number | null; ctr: number | null; costPerConversation: number | null;
   adLeads: number; newLeads: number; returningLeads: number;
   deals: number; qualified: number; bookings: number; adBookings: number; revenue: number; adRevenue: number;
   cpl: number | null; costPerQualified: number | null; costPerBooking: number | null; roas: number | null;
@@ -64,9 +69,10 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
   const dirLead = direction === "none" ? sql`and coalesce(tp.direction_id, c.direction_id, d.direction_id) is null` : direction ? sql`and coalesce(tp.direction_id, c.direction_id, d.direction_id) = ${direction}::uuid` : sql``;
   const dirDeal = direction === "none" ? sql`and coalesce(d.direction_id, tp.direction_id) is null` : direction ? sql`and coalesce(d.direction_id, tp.direction_id) = ${direction}::uuid` : sql``;
 
-  const spendRows = await ex.execute(sql`select ${k.spend} as key, sum(s.spend)::float as spend, sum(s.impressions)::int as impressions, sum(s.clicks)::int as clicks
+  const spendRows = await ex.execute(sql`select ${k.spend} as key, sum(s.spend)::float as spend, sum(s.impressions)::int as impressions, sum(s.clicks)::int as clicks,
+      sum(s.reach)::int as reach, sum(s.conversations)::int as conversations
     from ad_spend_daily s join ad_catalog c on c.ad_id = s.ad_id
-    where s.day >= ${dayFrom}::date and s.day <= ${dayTo}::date ${dirSpend} group by 1`) as unknown as { key: string | null; spend: number; impressions: number; clicks: number }[];
+    where s.day >= ${dayFrom}::date and s.day <= ${dayTo}::date ${dirSpend} group by 1`) as unknown as { key: string | null; spend: number; impressions: number; clicks: number; reach: number; conversations: number }[];
 
   // Заявки з реклами: дотики періоду; «нова» - людина раніше в CRM не була
   const leadRows = await ex.execute(sql`select ${k.lead} as key, count(*)::int as leads,
@@ -106,13 +112,13 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
     const id = key ?? "∅";
     let r = map.get(id);
     if (!r) {
-      r = { key, label: key ?? "Не визначено", spend: 0, impressions: 0, clicks: 0, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, bookings: 0, adBookings: 0, revenue: 0, adRevenue: 0,
+      r = { key, label: key ?? "Не визначено", spend: 0, impressions: 0, clicks: 0, reach: 0, conversations: 0, frequency: null, ctr: null, costPerConversation: null, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, bookings: 0, adBookings: 0, revenue: 0, adRevenue: 0,
         cpl: null, costPerQualified: null, costPerBooking: null, roas: null, conversion: null };
       map.set(id, r);
     }
     return r;
   };
-  for (const s of spendRows) { const r = row(s.key); r.spend += s.spend * rate; r.impressions += s.impressions; r.clicks += s.clicks; }
+  for (const s of spendRows) { const r = row(s.key); r.spend += s.spend; r.impressions += s.impressions; r.clicks += s.clicks; r.reach += s.reach; r.conversations += s.conversations; }
   for (const l of leadRows) { const r = row(l.key); r.adLeads += l.leads; r.newLeads += l.new_leads; r.returningLeads += l.returning_leads; r.adBookings += l.bookings; r.adRevenue += l.revenue; }
   for (const d of dealRows) { const r = row(d.key); r.deals += d.deals; r.qualified += d.qualified; r.bookings += d.bookings; r.revenue += d.revenue; }
 
@@ -137,31 +143,51 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
   }
   const out = [...map.values()].map((r) => ({
     ...r, spend: round(r.spend), revenue: round(r.revenue), adRevenue: round(r.adRevenue),
+    frequency: r.reach ? round(r.impressions / r.reach) : null,
+    ctr: r.impressions ? round((r.clicks / r.impressions) * 100) : null,
+    costPerConversation: r.spend && r.conversations ? round(r.spend / r.conversations) : null,
     cpl: r.spend && r.adLeads ? round(r.spend / r.adLeads) : null,
     costPerQualified: r.spend && r.qualified ? round(r.spend / r.qualified) : null,
     costPerBooking: r.spend && r.adBookings ? round(r.spend / r.adBookings) : null,
-    roas: r.spend ? Math.round((r.adRevenue / r.spend) * 100) / 100 : null,
+    roas: r.spend ? Math.round((r.adRevenue / (r.spend * rate)) * 100) / 100 : null,
     conversion: r.deals ? Math.round((r.bookings / r.deals) * 1000) / 10 : null,
   }));
   out.sort((a, b) => b.spend - a.spend || b.deals - a.deals || b.adLeads - a.adLeads);
   const total = out.reduce((s, r) => ({
-    spend: s.spend + r.spend, adLeads: s.adLeads + r.adLeads, newLeads: s.newLeads + r.newLeads, returningLeads: s.returningLeads + r.returningLeads,
+    spend: s.spend + r.spend, impressions: s.impressions + r.impressions, clicks: s.clicks + r.clicks, reach: s.reach + r.reach, conversations: s.conversations + r.conversations,
+    adLeads: s.adLeads + r.adLeads, newLeads: s.newLeads + r.newLeads, returningLeads: s.returningLeads + r.returningLeads,
     deals: s.deals + r.deals, qualified: s.qualified + r.qualified, bookings: s.bookings + r.bookings, revenue: s.revenue + r.revenue,
-  }), { spend: 0, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, bookings: 0, revenue: 0 });
+  }), { spend: 0, impressions: 0, clicks: 0, reach: 0, conversations: 0, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, bookings: 0, revenue: 0 });
   // Броні з реклами - без подвійного рахунку, якщо в угоди кілька рекламних дотиків
   const [adTot] = await ex.execute(sql`select count(distinct d.id)::int as bookings, coalesce(sum(${REVENUE}), 0)::float as revenue from deals d
     where d.deleted_at is null and d.advance_paid_at is not null and exists (select 1 from touchpoints tp left join ad_catalog c on c.ad_id = tp.ad_id
       where tp.deal_id = d.id and tp.inquiry_type in ${AD_TYPES} and tp.occurred_at >= ${f}::timestamptz and tp.occurred_at < ${t}::timestamptz
         and d.advance_paid_at >= tp.occurred_at - interval '1 day' ${dirLead})`) as unknown as { bookings: number; revenue: number }[];
   const adBookings = adTot?.bookings ?? 0, adRevenue = round(adTot?.revenue ?? 0);
+  // Органіка: підписники й люди, які написали самі (без реклами)
+  const [org] = await ex.execute(sql`select count(*)::int as deals, count(*) filter (where ${QUAL})::int as qualified,
+      count(*) filter (where d.advance_paid_at is not null)::int as bookings,
+      count(*) filter (where d.inquiry_type = 'subscription')::int as subscription,
+      coalesce(sum(${REVENUE}) filter (where d.advance_paid_at is not null), 0)::float as revenue
+    from deals d join clients cl on cl.id = d.client_id and cl.excluded_at is null
+    left join touchpoints tp on tp.id = d.first_touchpoint_id
+    where d.deleted_at is null and d.inquiry_type in ('subscription', 'organic')
+      and d.created_at >= ${f}::timestamptz and d.created_at < ${t}::timestamptz ${dirDeal}`) as unknown as
+    { deals: number; qualified: number; bookings: number; subscription: number; revenue: number }[];
+  const currency = ((await ex.execute(sql`select currency from ad_catalog where currency is not null group by 1 order by count(*) desc limit 1`)) as unknown as { currency: string }[])[0]?.currency ?? "USD";
   return {
-    rate, rows: out,
+    rate, currency, rows: out,
+    organic: { deals: org?.deals ?? 0, qualified: org?.qualified ?? 0, bookings: org?.bookings ?? 0, subscription: org?.subscription ?? 0, revenue: round(org?.revenue ?? 0),
+      conversion: org?.deals ? Math.round((org.bookings / org.deals) * 1000) / 10 : null },
     total: {
       ...total, spend: round(total.spend), revenue: round(total.revenue), adBookings, adRevenue,
+      frequency: total.reach ? round(total.impressions / total.reach) : null,
+      ctr: total.impressions ? round((total.clicks / total.impressions) * 100) : null,
+      costPerConversation: total.spend && total.conversations ? round(total.spend / total.conversations) : null,
       cpl: total.spend && total.adLeads ? round(total.spend / total.adLeads) : null,
       costPerQualified: total.spend && total.qualified ? round(total.spend / total.qualified) : null,
       costPerBooking: total.spend && adBookings ? round(total.spend / adBookings) : null,
-      roas: total.spend ? Math.round((adRevenue / total.spend) * 100) / 100 : null,
+      roas: total.spend ? Math.round((adRevenue / (total.spend * rate)) * 100) / 100 : null,
       conversion: total.deals ? Math.round((total.bookings / total.deals) * 1000) / 10 : null,
     },
   };
@@ -179,7 +205,6 @@ export function days(from: Date, to: Date) {
 
 /** Витрати і заявки з реклами по днях за період (для графіка) - два згруповані запити замість запиту на кожен день */
 export async function spendTimeline(ex: Executor, from: Date, to: Date, direction?: string | null) {
-  const rate = await spendRate();
   const { dayFrom, dayTo } = days(from, to);
   const dir = direction === "none" ? sql`and c.direction_id is null` : direction ? sql`and c.direction_id = ${direction}::uuid` : sql``;
   const dirLead = direction === "none" ? sql`and coalesce(tp.direction_id, c.direction_id) is null` : direction ? sql`and coalesce(tp.direction_id, c.direction_id) = ${direction}::uuid` : sql``;
@@ -191,7 +216,7 @@ export async function spendTimeline(ex: Executor, from: Date, to: Date, directio
   const out: { day: string; spend: number; leads: number }[] = [];
   for (let d = new Date(`${dayFrom}T00:00:00Z`); d.toISOString().slice(0, 10) <= dayTo && out.length < 800; d = new Date(d.getTime() + 86400_000)) {
     const k = d.toISOString().slice(0, 10);
-    out.push({ day: k, spend: round((sMap.get(k) ?? 0) * rate), leads: lMap.get(k) ?? 0 });
+    out.push({ day: k, spend: round(sMap.get(k) ?? 0), leads: lMap.get(k) ?? 0 });
   }
   return out;
 }
@@ -200,7 +225,6 @@ export async function spendTimeline(ex: Executor, from: Date, to: Date, directio
  * Історія залучення клієнта (запис 78): кожен дотик з вартістю, нове чи повторне залучення, CAC кожної броні.
  */
 export async function clientAcquisition(ex: Executor, clientId: string) {
-  const rate = await spendRate();
   const tps = await ex.execute(sql`select tp.id, tp.occurred_at, tp.inquiry_type::text as type, tp.ad_id, coalesce(c.ad_name, tp.ad_title) as ad_name,
       coalesce(c.campaign_name, tp.campaign_name) as campaign, coalesce(c.audience, tp.audience) as audience, dir.name as direction, tp.deal_id,
       c.thumbnail_url,
@@ -220,7 +244,7 @@ export async function clientAcquisition(ex: Executor, clientId: string) {
   const firstSeen = tps[0]?.occurred_at ?? cl?.first_touch_at ?? cl?.created_at ?? null;
   const touches = tps.map((t, i) => ({
     id: t.id, at: t.occurred_at, type: t.type, adId: t.ad_id, adName: t.ad_name, campaign: t.campaign, audience: t.audience, direction: t.direction,
-    dealId: t.deal_id, thumbnail: t.thumbnail_url, cost: t.cost != null ? round(t.cost * rate) : null,
+    dealId: t.deal_id, thumbnail: t.thumbnail_url, cost: t.cost != null ? round(t.cost) : null,
     returning: i > 0 || (!!firstSeen && new Date(firstSeen).getTime() < new Date(t.occurred_at).getTime() - 3600_000),
   }));
   // CAC броні: усі рекламні дотики від попередньої броні (або від початку) до авансу цієї
@@ -232,4 +256,49 @@ export async function clientAcquisition(ex: Executor, clientId: string) {
     return { dealId: d.id, title: d.title, advanceAt: d.advance_paid_at, revenue: round(d.revenue), cac: round(used.reduce((s, x) => s + (x.cost ?? 0), 0)), touches: used.length };
   });
   return { firstSeen, touches, bookings, totalCost: round(touches.reduce((s, x) => s + (x.cost ?? 0), 0)) };
+}
+
+const reachCache = new Map<string, { at: number; v: { reach: number; frequency: number } | null }>();
+
+/**
+ * Унікальне охоплення і частота за період (запис 111) - окремим запитом після звіту, щоб не гальмувати сторінку.
+ * Точне значення Meta є для кампанії, групи, оголошення і для всього кабінету; для напрямку чи аудиторії
+ * охоплення кількох кампаній не складається - там показуємо суму денних охоплень (позначка «≈»).
+ * Повертає key → {reach, frequency}; «__total» - увесь кабінет (сума по кабінетах, якщо їх кілька).
+ */
+export async function periodReach(ex: Executor, from: Date, to: Date, group: MGroup, keysWanted: string[]) {
+  if (!(await getSecret("ZERNIO_API_KEY"))) return {};
+  const { dayFrom, dayTo } = days(from, to);
+  const col = group === "campaign" ? "coalesce(c.campaign_name, c.campaign_id)" : group === "adset" ? "coalesce(c.adset_name, c.adset_id)" : group === "ad" ? "c.ad_id" : null;
+  const idCol = group === "campaign" ? "c.campaign_id" : group === "adset" ? "c.adset_id" : "c.ad_id";
+  type Obj = { key: string; account: string; object: string; level: "campaign" | "adset" | "ad" | "account" };
+  const objs: Obj[] = [];
+  const accs = await ex.execute(sql`select distinct c.zernio_account_id as account, c.ad_account_id as act from ad_catalog c join ad_spend_daily s on s.ad_id = c.ad_id
+    where s.day >= ${dayFrom}::date and s.day <= ${dayTo}::date and c.zernio_account_id is not null and c.ad_account_id is not null`) as unknown as { account: string; act: string }[];
+  for (const a of accs) objs.push({ key: "__total", account: a.account, object: a.act.startsWith("act_") ? a.act : `act_${a.act}`, level: "account" });
+  if (col && keysWanted.length) {
+    const rows = await ex.execute(sql`select distinct ${sql.raw(col)} as key, c.zernio_account_id as account, ${sql.raw(idCol)} as object from ad_catalog c join ad_spend_daily s on s.ad_id = c.ad_id
+      where s.day >= ${dayFrom}::date and s.day <= ${dayTo}::date and c.zernio_account_id is not null and ${sql.raw(idCol)} is not null
+        and ${sql.raw(col)} in (${sql.join(keysWanted.slice(0, 40).map((k) => sql`${k}`), sql`, `)})`) as unknown as { key: string; account: string; object: string }[];
+    for (const r of rows) objs.push({ ...r, level: group as "campaign" | "adset" | "ad" });
+  }
+  const out: Record<string, { reach: number; frequency: number; exact: boolean }> = {};
+  const impressions: Record<string, number> = {};
+  await Promise.all(objs.slice(0, 60).map(async (o) => {
+    const ck = `${o.account}|${o.object}|${dayFrom}|${dayTo}`;
+    let hit = reachCache.get(ck);
+    if (!hit || Date.now() - hit.at > 3 * 3600_000) {
+      const r = await remote.zernioInsights(o.account, o.object, o.level, dayFrom, dayTo).catch(() => null);
+      hit = { at: Date.now(), v: r ? { reach: r.reach, frequency: r.frequency || (r.reach ? r.impressions / r.reach : 0) } : null };
+      reachCache.set(ck, hit);
+      if (reachCache.size > 2000) reachCache.delete(reachCache.keys().next().value!);
+    }
+    if (!hit.v || !hit.v.reach) return;
+    const cur = out[o.key];
+    const imp = hit.v.reach * hit.v.frequency;
+    if (!cur) { out[o.key] = { reach: hit.v.reach, frequency: round(hit.v.frequency), exact: true }; impressions[o.key] = imp; return; }
+    // Кілька кабінетів / однакові назви - складаємо, частота зважена
+    cur.reach += hit.v.reach; impressions[o.key]! += imp; cur.frequency = round(impressions[o.key]! / cur.reach); cur.exact = false;
+  }));
+  return out;
 }

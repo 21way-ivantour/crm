@@ -2,7 +2,7 @@
  * Запити до посередників, які потрібні під час обробки подій і догрузки історії.
  * Зібрані в один обʼєкт, щоб у тестах їх можна було підмінити без мережі.
  */
-import { zernioAdDaily, zernioConversationCard, zernioListAds, zernioListConversations, zernioListMessages } from "./send";
+import { zernioAdDaily, zernioInsights, zernioConversationCard, zernioListAds, zernioListConversations, zernioListMessages } from "./send";
 import { unipileChatInfo, unipileListChats, unipileListMessages, type ChatInfo } from "./unipileApi";
 
 export const remote = {
@@ -11,6 +11,7 @@ export const remote = {
   zernioConversations: zernioListConversations,
   zernioAds: zernioListAds,
   zernioAdDaily,
+  zernioInsights,
   unipileChat: unipileChatInfo,
   unipileMessages: unipileListMessages,
   unipileChats: unipileListChats,

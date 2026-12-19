@@ -20,7 +20,7 @@ describe("маркетинг і юніт-економіка (записи 77-78)
       { adId: "rt1", adName: "Мадейра ретаргет", adsetName: "RT | Мадейра | UA", campaignName: "Мадейра", audience: "retarget", directionId: dir.id },
     ]);
     await db.insert(schema.adSpendDaily).values([
-      { adId: "cold1", day: day(t0), spend: "100.00", impressions: 1000, clicks: 50 },
+      { adId: "cold1", day: day(t0), spend: "100.00", impressions: 1000, clicks: 50, reach: 500, conversations: 20 },
       { adId: "cold1", day: day(new Date(t0.getTime() + 86400_000)), spend: "100.00" },
       { adId: "rt1", day: day(t1), spend: "30.00" },
     ]);
@@ -41,6 +41,10 @@ describe("маркетинг і юніт-економіка (записи 77-78)
     expect(m.cpl).toBeCloseTo(76.67, 1);
     expect(rep.total.costPerBooking).toBe(230);
     expect(rep.total.roas).toBeCloseTo(2600 / 230, 1);
+    // Запис 111: метрики кабінету в $ - частота, CTR, ціна переписки; органіка окремо
+    expect(rep.total).toMatchObject({ impressions: 1000, clicks: 50, reach: 500, conversations: 20, frequency: 2, ctr: 5 });
+    expect(rep.total.costPerConversation).toBe(11.5);
+    expect(rep.organic.deals).toBe(0);
 
     const aud = await marketingReport(db, from, to, "audience", dir.id);
     expect(aud.rows.find((r) => r.key === "cold")).toMatchObject({ spend: 200, adLeads: 2 });
@@ -72,5 +76,14 @@ describe("швидке опитування: відбитки дошки й ро
     const d2 = await dealsStamp(db, admin, f);
     await moveDeal(db, SYSTEM, deal.id, await stageId(db, "main", "qualification"), { reason: "manual" });
     expect(await dealsStamp(db, admin, f)).not.toBe(d2);
+  });
+});
+
+describe("переписки з дій кабінету (запис 111)", () => {
+  it("береться дія messaging_conversation_started у будь-якому форматі", async () => {
+    const { conversationsFromActions } = await import("../src/connectors/send");
+    expect(conversationsFromActions({ "onsite_conversion.messaging_conversation_started_7d": 12, link_click: 40 })).toBe(12);
+    expect(conversationsFromActions([{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: "7" }])).toBe(7);
+    expect(conversationsFromActions(null)).toBe(0);
   });
 });

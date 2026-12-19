@@ -30,6 +30,19 @@ export function eur(v: string | number | null | undefined): string {
   return new Intl.NumberFormat("uk-UA", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(Number(v));
 }
 
+const CUR_SIGN: Record<string, string> = { USD: "$", EUR: "€", UAH: "₴", GBP: "£", PLN: "zł" };
+/** Гроші реклами - у валюті кабінету, як у Meta (запис 111): $1 234 або $1,37 для дрібних сум */
+export function adMoney(v: string | number | null | undefined, currency = "USD"): string {
+  if (v == null || v === "") return "—";
+  const n = Number(v);
+  const s = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: Math.abs(n) < 100 ? 2 : 0, minimumFractionDigits: Math.abs(n) < 100 && n % 1 ? 2 : 0 }).format(n);
+  const sign = CUR_SIGN[currency.toUpperCase()];
+  return sign ? `${sign}${s}` : `${s} ${currency}`;
+}
+
+/** Цілі числа з пробілами тисяч: 12 345 */
+export const num = (v: number | null | undefined) => (v == null ? "—" : new Intl.NumberFormat("uk-UA").format(v));
+
 export function minutes(m: number | null | undefined): string {
   if (m == null) return "—";
   if (m < 60) return `${m} хв`;

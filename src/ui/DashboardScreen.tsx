@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Empty, Modal } from "./components";
-import { DateRange } from "./FilterPanel";
+import { PeriodPicker } from "./FilterPanel";
 import { eur } from "./format";
 import { useTabs } from "./Shell";
 import type { Direction, Pipeline } from "./types";
@@ -46,7 +46,7 @@ export function DashboardScreen() {
       <div className="page-head">
         <h1>Головна</h1>
         <div className="spacer" />
-        <DateRange from={period.from} to={period.to} onChange={setPeriod} />
+        <PeriodPicker from={period.from} to={period.to} onChange={setPeriod} />
       </div>
 
       <div className="stats-row">

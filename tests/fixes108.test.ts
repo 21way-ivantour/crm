@@ -89,4 +89,89 @@ describe("записи 108-119", () => {
     for (const code of ["admin", "sales_head", "sales", "booking", "retention", "marketer"]) expect(p(code).sensitive.passport).toBe(true);
     expect(p("targetolog").sensitive.passport).toBe(false);
   });
+
+  it("112: шлях клієнта - скільки дійшло до кожного кроку і конверсія між кроками", async () => {
+    const { clientPath } = await import("../src/domain/analytics");
+    const { markAdvance, moveDeal } = await import("../src/domain/deals");
+    const { stageId } = await import("../src/domain/refs");
+    const ids: string[] = [];
+    for (const u of ["p1", "p2", "p3", "p4"]) {
+      const r = await ingest(igMessage({ user: u, text: "Привіт", id: `m-${u}` }));
+      ids.push((await db.select().from(schema.deals).where(eq(schema.deals.clientId, r.clientId!)))[0]!.id);
+    }
+    await moveDeal(db, SYSTEM, ids[0]!, await stageId(db, "main", "qualification"), { reason: "manual" });
+    await moveDeal(db, SYSTEM, ids[1]!, await stageId(db, "main", "qualification"), { reason: "manual" });
+    await markAdvance(db, SYSTEM, ids[1]!, { amountEur: "600", paidAt: new Date() });
+    const p = await clientPath(db, { from: new Date(Date.now() - 86400_000), to: new Date(Date.now() + 86400_000) });
+    const by = Object.fromEntries(p.steps.map((s) => [s.code, s]));
+    expect(p.total).toBe(4);
+    expect(by.qualification!.reached).toBe(2);
+    expect(by.qualification!.fromStart).toBe(50);
+    expect(by.booking!.reached).toBe(1);
+    expect(by.booking!.fromPrev).toBe(100);
+    expect(by.on_tour!.reached).toBe(0);
+  });
+
+  it("108/113: гайд з ManyChat - людина за ніком, мітка «Гайд: країна», угода з напрямком; потім склеюється з перепискою", async () => {
+    const { createGuide, handleGuideRequest, logGuideOpen, clientGuides, guideSlug } = await import("../src/domain/guides");
+    expect(guideSlug("Ісландія")).toBe("islandiia");
+    const dir = (await db.select().from(schema.directions))[0]!;
+    const g = await createGuide(db, { country: "Ісландія", directionId: dir.id, file: { storageKey: "x.pdf", mime: "application/pdf", fileName: "g.pdf", sizeBytes: 10 } });
+    const r = await db.transaction((tx) => handleGuideRequest(tx, { guide: "Ісландія", contactId: "777", username: "@Olena.Travel", name: "Олена" }));
+    const tags = await db.execute(sql`select t.name from client_tags ct join tags t on t.id = ct.tag_id where ct.client_id = ${r.clientId}`) as unknown as { name: string }[];
+    expect(tags.map((t) => t.name)).toContain("Гайд: Ісландія");
+    const deal = (await db.query.deals.findFirst({ where: eq(schema.deals.id, r.dealId!) }))!;
+    expect(deal.directionId).toBe(dir.id);
+    // Повторний гайд тієї ж людини - без нової угоди
+    const r2 = await db.transaction((tx) => handleGuideRequest(tx, { guide: g.slug, contactId: "777", username: "olena.travel" }));
+    expect(r2.dealId).toBe(r.dealId);
+    await logGuideOpen(db, g.id, "olena.travel", {});
+    expect((await clientGuides(db, r.clientId)).map((e) => e.kind).sort()).toEqual(["opened", "sent", "sent"]);
+    // Перше повідомлення з Instagram від того ж ніка - той самий клієнт
+    const m = await ingest(igMessage({ user: "ig-olena", username: "olena.travel", text: "Дякую за гайд!", id: "m-guide" }));
+    expect(m.clientId).toBe(r.clientId);
+  });
+
+  it("119: маленька копія превʼю - до 480 пікселів, WebP, зберігається один раз", async () => {
+    const sharp = (await import("sharp")).default;
+    const { storage } = await import("../src/lib/storage");
+    const { ensurePreview } = await import("../src/domain/previews");
+    const png = await sharp({ create: { width: 1080, height: 1080, channels: 3, background: { r: 0, g: 98, b: 91 } } }).png().toBuffer();
+    const r = await ingest(igMessage({ user: "story-user", text: "Класна історія!", id: "m-story" }));
+    const msg = (await db.select().from(schema.messages).where(eq(schema.messages.clientId, r.clientId!)))[0]!;
+    await db.update(schema.messages).set({ meta: { story: "reply" } }).where(eq(schema.messages.id, msg.id));
+    const [a] = await db.insert(schema.attachments).values({ messageId: msg.id, clientId: r.clientId, kind: "image", mime: "image/png", status: "stored",
+      storageKey: await storage().put(png, { ext: "png" }) }).returning();
+    const p = await ensurePreview(db, `att:${a!.id}`);
+    expect(p.status).toBe("ok");
+    expect(p.mime).toBe("image/webp");
+    const meta = await sharp(await storage().get(p.storageKey!)).metadata();
+    expect(meta.width).toBe(480);
+    expect(p.sizeBytes!).toBeLessThan(60 * 1024);
+    const again = await ensurePreview(db, `att:${a!.id}`);
+    expect(again.storageKey).toBe(p.storageKey);
+  });
+
+  it("117: коннектор для Claude - список інструментів і кожен інструмент відповідає без помилок", async () => {
+    const { mcpHandle } = await import("../src/domain/mcp");
+    const r = await ingest(igMessage({ user: "mcp-user", username: "mcp.user", name: "Ірина", text: "Хочу в Ісландію у березні", id: "m-mcp" }));
+    const init = await mcpHandle(db, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) as any;
+    expect(init.result.serverInfo.name).toBe("crm-21way");
+    expect(await mcpHandle(db, { jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
+    const list = await mcpHandle(db, { jsonrpc: "2.0", id: 2, method: "tools/list" }) as any;
+    const names: string[] = list.result.tools.map((t: any) => t.name);
+    expect(names).toContain("get_deal");
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const res = await mcpHandle(db, { jsonrpc: "2.0", id: name, method: "tools/call", params: { name, arguments: args } }) as any;
+      expect(res.result.isError, `${name}: ${res.result.content[0].text}`).toBe(false);
+      return JSON.parse(res.result.content[0].text);
+    };
+    const deals = await call("search_deals", { query: "Ірина" });
+    expect(deals[0].client_id).toBe(r.clientId);
+    const full = await call("get_deal", { deal_id: deals[0].id });
+    expect(full.messages.map((m: any) => m.text)).toContain("Хочу в Ісландію у березні");
+    expect((await call("get_client", { query: "mcp.user" })).client.id).toBe(r.clientId);
+    expect((await call("search_messages", { query: "Ісландію" })).length).toBe(1);
+    for (const t of names.filter((x) => !["search_deals", "get_deal", "get_client", "search_messages"].includes(x))) await call(t);
+  });
 });

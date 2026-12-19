@@ -33,6 +33,7 @@ export function catalogRow(a: any) {
     permalink, shortcode: shortcodeOf(permalink), thumbnailUrl: s(c.thumbnailUrl ?? c.imageUrl),
     metrics: a.metrics ?? null, syncedAt: new Date(),
     zernioId: s(a._id ?? a.id), currency: s(a.currency ?? a.metrics?.currency ?? a.adAccountCurrency ?? a.platformAdAccountCurrency),
+    zernioAccountId: s(a.accountId),
   };
 }
 
@@ -104,7 +105,7 @@ export async function runAdSpendSync(limit = 15) {
       const daily = (ad.zernioId ? await remote.zernioAdDaily(ad.zernioId) : null) ?? await remote.zernioAdDaily(ad.adId);
       await db.transaction(async (tx) => {
         for (const d of daily ?? []) {
-          const v = { spend: d.spend.toFixed(2), impressions: d.impressions, clicks: d.clicks, reach: d.reach, updatedAt: new Date() };
+          const v = { spend: d.spend.toFixed(2), impressions: d.impressions, clicks: d.clicks, reach: d.reach, conversations: d.conversations ?? 0, updatedAt: new Date() };
           await tx.insert(schema.adSpendDaily).values({ adId: ad.adId, day: d.date, ...v }).onConflictDoUpdate({ target: [schema.adSpendDaily.adId, schema.adSpendDaily.day], set: v });
         }
         await tx.update(schema.adCatalog).set({ dailySyncedAt: new Date() }).where(eq(schema.adCatalog.adId, ad.adId));
