@@ -789,6 +789,8 @@ export const guides = pgTable("guides", {
   tagId: uuid("tag_id").references(() => tags.id),
   /** Акаунт Instagram, з якого ManyChat надсилає гайд (за ним людина склеюється з перепискою) */
   channelAccountId: uuid("channel_account_id").references(() => channelAccounts.id),
+  /** Кодові слова (запис 127): людина пише одне з них у Direct, у відповідь на історію чи в коментарі - CRM рахує запит гайду */
+  keywords: text("keywords").array(),
   storageKey: text("storage_key"),
   mime: text("mime"),
   fileName: text("file_name"),
@@ -803,7 +805,7 @@ export const guideEvents = pgTable("guide_events", {
   id: id(),
   guideId: uuid("guide_id").notNull().references(() => guides.id, { onDelete: "cascade" }),
   clientId: uuid("client_id").references(() => clients.id),
-  /** sent - ManyChat надіслав, opened - людина відкрила посилання */
+  /** requested - людина написала кодове слово, sent - у переписці пішло посилання на гайд, opened - людина відкрила посилання */
   kind: text("kind").notNull(),
   username: text("username"),
   externalId: text("external_id"),

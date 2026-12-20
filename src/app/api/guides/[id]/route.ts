@@ -6,14 +6,14 @@ import { storage } from "../../../../lib/storage";
 import { actorOf, handle, requireUser, type Ctx } from "../../../../server/http";
 import { guideFile, str } from "../_file";
 
-/** Змінити гайд (форма): країна, назва, напрямок, акаунт, новий PDF - посилання лишається тим самим */
+/** Змінити гайд (форма): країна, назва, кодові слова, напрямок, акаунт, новий PDF - посилання лишається тим самим */
 export const POST = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
   const u = await requireUser(req, "settings", "edit");
   const { id } = await ctx.params;
   const fd = await req.formData().catch(() => null);
   const { guide, oldKey } = await updateGuide(db, id, {
     country: str(fd, "country") ?? undefined, title: str(fd, "title"), directionId: str(fd, "directionId"),
-    channelAccountId: str(fd, "channelAccountId"), file: await guideFile(fd),
+    channelAccountId: str(fd, "channelAccountId"), keywords: str(fd, "keywords"), file: await guideFile(fd),
   });
   if (oldKey) await storage().remove(oldKey);
   await audit(db, actorOf(u, req), "guide.updated", "guide", id);

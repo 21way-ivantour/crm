@@ -16,7 +16,7 @@ export const GET = handle(async (req: NextRequest) => {
   return { base, hook: `${base}/api/hooks/manychat?secret=${secret}`, guides: await listGuides(db) };
 });
 
-/** Новий гайд: форма з полями country, title, directionId, channelAccountId і файлом file (PDF) */
+/** Новий гайд: форма з полями country, title, keywords (через кому), directionId, channelAccountId і файлом file (PDF) */
 export const POST = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "settings", "edit");
   const fd = await req.formData().catch(() => null);
@@ -24,7 +24,7 @@ export const POST = handle(async (req: NextRequest) => {
   if (!country) throw new AppError("empty", "Вкажіть країну");
   const file = await guideFile(fd);
   if (!file) throw new AppError("empty", "Додайте PDF гайду");
-  const g = await createGuide(db, { country, slug: str(fd, "slug"), title: str(fd, "title"), directionId: str(fd, "directionId"), channelAccountId: str(fd, "channelAccountId"), file });
+  const g = await createGuide(db, { country, slug: str(fd, "slug"), title: str(fd, "title"), directionId: str(fd, "directionId"), channelAccountId: str(fd, "channelAccountId"), keywords: str(fd, "keywords"), file });
   await audit(db, actorOf(u, req), "guide.created", "guide", g.id, { country });
   return g;
 });

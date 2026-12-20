@@ -3,6 +3,7 @@
  * Кожна подія обробляється в одній транзакції; повторна доставка тієї самої події нічого не дублює.
  */
 import { and, desc, eq, gte, isNull, ne, sql } from "drizzle-orm";
+import { guideFromMessage } from "./guides";
 import { db, schema, type Executor } from "../db/client";
 import { extractContacts, normalizeEmail, normalizePhone, normalizeUsername } from "../lib/contacts";
 import type {
@@ -476,6 +477,8 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
     } else if (senderType === "user" || senderType === "native_app") {
       dealId = await dealForOutbound(ex, clientId, account.id, m.sentAt, senderUserId ?? conv.assignedUserId ?? null);
     }
+    // Гайди (запис 127): кодове слово від людини або посилання на гайд у нашому повідомленні (ManyChat, менеджер)
+    await guideFromMessage(ex, { clientId, dealId, direction: m.direction, text: m.text, meta: m.meta ?? null, at: m.sentAt, messageId: msg.id });
   }
   return { status: "done", clientId, dealId, messageId: msg.id };
 }

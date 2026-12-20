@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Empty } from "./components";
 import { usePeriod } from "./DashboardScreen";
 import { FilterButton, PeriodPicker, fq, type Filter } from "./FilterPanel";
+import { GuideStatsPanel } from "./GuideStats";
 import { eur, minutes } from "./format";
 import { INQUIRY } from "./labels";
 import { MarketingPanel } from "./MarketingPanel";
@@ -26,7 +27,7 @@ const pct = (a: number, b: number) => (b && a <= b ? `${Math.round((a / b) * 100
 /** Аналітика: звідки приходять заявки і що з них купують, конверсія підписок, воронка зараз */
 export function AnalyticsScreen() {
   const [period, setPeriod] = usePeriod();
-  const [tab, setTab] = useStored<"marketing" | "path" | "sources">("analytics.tab", "marketing");
+  const [tab, setTab] = useStored<"marketing" | "path" | "sources" | "guides">("analytics.tab", "marketing");
   return (
     <div className="page">
       <div className="page-head">
@@ -35,10 +36,12 @@ export function AnalyticsScreen() {
           <button role="tab" aria-selected={tab === "marketing"} className={`chip ${tab === "marketing" ? "active" : ""}`} onClick={() => setTab("marketing")}>Маркетинг</button>
           <button role="tab" aria-selected={tab === "path"} className={`chip ${tab === "path" ? "active" : ""}`} onClick={() => setTab("path")}>Воронка</button>
           <button role="tab" aria-selected={tab === "sources"} className={`chip ${tab === "sources" ? "active" : ""}`} onClick={() => setTab("sources")}>Джерела</button>
+          <button role="tab" aria-selected={tab === "guides"} className={`chip ${tab === "guides" ? "active" : ""}`} onClick={() => setTab("guides")}>Гайди</button>
         </div>
       </div>
       <div className="period-row"><PeriodPicker from={period.from} to={period.to} onChange={setPeriod} /></div>
-      {tab === "marketing" ? <MarketingPanel from={period.from} to={period.to} /> : tab === "path" ? <PathFunnel from={period.from} to={period.to} /> : <SourcesPanel period={period} />}
+      {tab === "marketing" ? <MarketingPanel from={period.from} to={period.to} /> : tab === "path" ? <PathFunnel from={period.from} to={period.to} />
+        : tab === "guides" ? <GuideStatsPanel from={period.from} to={period.to} /> : <SourcesPanel period={period} />}
     </div>
   );
 }

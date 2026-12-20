@@ -22,6 +22,13 @@ function platformOf(v: unknown): Platform {
   return "instagram";
 }
 
+/** Посилання з кнопок і шаблонів повідомлення (ManyChat кладе посилання на гайд у кнопку, а не в текст) - запис 127 */
+function linksMeta(msg: unknown): { links?: string[] } {
+  const t = JSON.stringify(msg ?? null);
+  const links = [...new Set([...t.matchAll(/https?:\\?\/\\?\/[^\s"'<>\\]+?\/g\/[a-z0-9][a-z0-9-]*/gi)].map((m) => m[0].replace(/\\\//g, "/")))].slice(0, 10);
+  return links.length ? { links } : {};
+}
+
 /** Значення ключа з префіксом у metadata розмови: meta_ad_id, meta_ad_title, ctwa_source_id ... */
 function metaKey(meta: unknown, ...keys: string[]): string | null {
   if (!meta || typeof meta !== "object") return null;
@@ -204,7 +211,8 @@ export function parseZernio(body: any): ParsedWebhook {
         externalId: messageId, direction: out ? "out" : "in", senderType, text: str(pick(msg, "text", "content", "body")), sentAt: at,
         attachments: zernioAttachments({ ...(msg as object), attachments: atts }, conversationExternalId, accountExternalId),
         replyToExternalId: str(pick(msg, "replyTo", "reply_to.mid", "replyToId", "metadata.quotedMessageId")),
-        meta: { ...(zernioShareMeta(msg) ?? {}), ...(str(pick(msg, "platformMessageId")) ? { platformMessageId: str(pick(msg, "platformMessageId")) } : {}) },
+        meta: { ...(zernioShareMeta(msg) ?? {}), ...(str(pick(msg, "platformMessageId")) ? { platformMessageId: str(pick(msg, "platformMessageId")) } : {}),
+          ...linksMeta(msg) },
       },
       referral: out ? null : zernioReferral(d) ?? zernioReferral(msg),
     });

@@ -3,6 +3,7 @@
  * Лише читання. Нейромережа має повний доступ до даних CRM, включно з перепискою всіх каналів (рішення власника 19.12.2026).
  * Ключ - у адресі коннектора (налаштування MCP_TOKEN на «Інтеграціях»).
  */
+import { guideStats } from "./guides";
 import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
 import { clientPath } from "./analytics";
@@ -190,6 +191,15 @@ const TOOLS: Tool[] = [
       const to = dateArg(a.to, new Date());
       const g = (M_GROUPS as string[]).includes(String(a.group)) ? (a.group as MGroup) : "direction";
       return marketingReport(ex, dateArg(a.from, new Date(+to - 30 * 86400_000)), to, g);
+    },
+  },
+  {
+    name: "guide_stats",
+    description: "Гайди за період: по кожному гайду - кодові слова, скільки людей запросили (написали кодове слово), кому надіслано посилання, скільки разів відкрили, угоди й броні після гайду, сума броней (EUR).",
+    inputSchema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } } },
+    run: (ex, a) => {
+      const to = dateArg(a.to, new Date());
+      return guideStats(ex, { from: dateArg(a.from, new Date(+to - 30 * 86400_000)), to });
     },
   },
 ];
