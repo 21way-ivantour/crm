@@ -123,7 +123,7 @@ const TOOLS: Tool[] = [
       ]);
       // Чи вся стара переписка з Kommo вже в CRM - щоб не зробити висновок «раніше не спілкувались» з неповної історії
       const k = kommo.length ? await kommoPeopleStatus(ex) : null;
-      const kommo_history = k && { loaded_messages: k.texts_loaded, chats_left: k.talks_left, access_denied: k.historyDenied, error: k.error };
+      const kommo_history = k && { stage: k.stage, read_back_to: k.messages_from, loaded_messages: k.texts_loaded, chats_left: k.talks_left, access_denied: k.historyDenied, error: k.error };
       return { client, channels, deals, kommo_leads: kommo, kommo_history, bookings, messages };
     },
   },

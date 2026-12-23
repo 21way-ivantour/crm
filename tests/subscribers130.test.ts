@@ -1,10 +1,12 @@
 import { eq, sql } from "drizzle-orm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { kommoUsers } from "../src/connectors/kommoApi";
 import { db, schema } from "../src/db/client";
 import { dedupeConversations } from "../src/domain/dedupe";
 import { fixFirstContact } from "../src/domain/firstContact";
 import { ingest } from "../src/domain/ingest";
 import { linkSubscribers } from "../src/domain/kommoPeople";
+import { setSecret } from "../src/lib/settings";
 import { dealsOf, dealTags, igMessage } from "./helpers";
 
 const MIN = 60_000;
@@ -72,4 +74,16 @@ it("злиття двох розмов: копії з однаковим ID по
   await dedupeConversations(db, { clientId: clientId! });
   const shown = await db.select().from(schema.messages).where(sql`${schema.messages.clientId} = ${clientId} and (${schema.messages.meta}->>'dupOf') is null`);
   expect(shown.map((m) => m.text).sort()).toEqual(["Дякую", "Що далі?"]);
+});
+
+it("Kommo обірвав зʼєднання: запит повторюється сам, у помилці видно причину", async () => {
+  await setSecret("KOMMO_TOKEN", "t", null);
+  const net = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+  const mock = vi.fn().mockRejectedValueOnce(net()).mockResolvedValueOnce(new Response("", { status: 502 })).mockResolvedValue(new Response(JSON.stringify({ _embedded: { users: [{ id: 1, name: "Іван" }] } }), { status: 200 }));
+  vi.stubGlobal("fetch", mock);
+  expect(await kommoUsers()).toHaveLength(1);
+  expect(mock).toHaveBeenCalledTimes(3);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(net()));
+  await expect(kommoUsers()).rejects.toThrow("ECONNRESET");
+  vi.unstubAllGlobals();
 });

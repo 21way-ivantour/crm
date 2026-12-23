@@ -31,13 +31,29 @@ async function base() {
   return `https://${host}/api/v4`;
 }
 
-export async function kommoGet<T>(path: string): Promise<T | null> {
-  const token = await getSecret("KOMMO_TOKEN");
-  if (!token) throw new Error("Не задано токен Kommo (сторінка «Інтеграції»)");
+/** Обрив зʼєднання чи тимчасова помилка сервера Kommo - повторюємо одразу, а не чекаємо наступного кола */
+async function request(url: string, token: string, attempt = 1): Promise<Response> {
   const wait = last + PAUSE_MS - Date.now();
   if (wait > 0) await sleep(wait);
   last = Date.now();
-  const res = await fetch(`${await base()}${path}`, { headers: { Authorization: `Bearer ${token}`, accept: "application/json" } });
+  let why: string;
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+    if (res.status < 500 || attempt >= 4) return res;
+    why = String(res.status);
+  } catch (e) {
+    const cause = (e as { cause?: { code?: string; message?: string } }).cause;
+    why = cause?.code ?? cause?.message ?? (e as Error).message;
+    if (attempt >= 4) throw new Error(`Kommo не відповідає: ${why}`);
+  }
+  await sleep(PAUSE_MS * 5 * attempt ** 2);
+  return request(url, token, attempt + 1);
+}
+
+export async function kommoGet<T>(path: string): Promise<T | null> {
+  const token = await getSecret("KOMMO_TOKEN");
+  if (!token) throw new Error("Не задано токен Kommo (сторінка «Інтеграції»)");
+  const res = await request(`${await base()}${path}`, token);
   if (res.status === 204) return null;
   if (res.status === 429) { await sleep(2000); return kommoGet<T>(path); }
   if (res.status === 401) throw new Error("Kommo не прийняв токен (401) - перевірте, що токен довгостроковий і не відкликаний");

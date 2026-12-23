@@ -33,7 +33,7 @@ const EMPTY_DAYS = 60;
 /** Звʼязок часто склеює картки - за один крок не більше, щоб черга повідомлень не чекала */
 const LINK_LIMIT = 150;
 const LIVE_EVERY_MS = 2 * 60_000;
-const RETRY_MS = 5 * 60_000;
+const RETRY_MS = 60_000;
 const DENIED_RETRY_MS = 60 * 60_000;
 
 type State = {
