@@ -16,7 +16,8 @@ import { SYSTEM } from "./audit";
 import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManagerReply, tagDeal } from "./deals";
 import { ctaReferral } from "./cta";
 import { fixFirstContact } from "./firstContact";
-import { detectMailing, repliedToMailing } from "./mailing";
+import { detectMailing, mailedWithoutDeal, repliedToMailing } from "./mailing";
+import { loadState, saveState } from "./syncState";
 import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
 import {
@@ -339,10 +340,8 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
  */
 export async function dealForOutbound(ex: Executor, clientId: string, accountId: string, at: Date, userId: string | null, text: string | null = null): Promise<string | null> {
   if (await isExcluded(ex, clientId)) return null;
-  // Розсилка (запис 128) - не відповідь людині: угоди не створює і етап відкритої не змінює
   const mailing = await detectMailing(ex, { clientId, text, at });
   const open = await findOpenDeal(ex, clientId);
-  if (mailing) return open?.id ?? null;
   if (open) { await onManagerReply(ex, open.id, at, userId); return open.id; }
   const repeat = await hasEarlierDeals(ex, clientId);
   const tp = await recordTouchpoint(ex, { clientId, occurredAt: at, channelAccountId: accountId, inquiryType: "outbound", referral: null });
@@ -351,8 +350,19 @@ export async function dealForOutbound(ex: Executor, clientId: string, accountId:
   });
   await ex.update(schema.touchpoints).set({ dealId: deal.id }).where(eq(schema.touchpoints.id, tp.id));
   await ex.update(schema.deals).set({ firstResponseAt: at }).where(eq(schema.deals.id, deal.id));
+  if (mailing) await tagDeal(ex, deal.id, "mailing");
   await fixFirstContact(ex, clientId);
   return deal.id;
+}
+
+/** Угоди отримувачам розсилок, які залишились без неї 23.12 (запис 131) */
+export async function runMissedMailings(): Promise<number> {
+  const st = await loadState<{ done?: boolean }>(db, "missed_mailings");
+  if (st.done) return 0;
+  const rows = await mailedWithoutDeal(db);
+  for (const r of rows) await db.transaction((tx) => dealForOutbound(tx, r.client_id, r.account, new Date(r.at), null, r.text));
+  if (!rows.length) await saveState(db, "missed_mailings", { done: true });
+  return rows.length;
 }
 
 /**

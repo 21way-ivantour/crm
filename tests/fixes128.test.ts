@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../src/db/client";
-import { ingest } from "../src/domain/ingest";
+import { ingest, runMissedMailings } from "../src/domain/ingest";
 import { dedupeConversations } from "../src/domain/dedupe";
 import { assertClientAccess, assertConversationAccess, assertDealAccess, clientScope } from "../src/domain/access";
 import { boardDeals, updateDeal } from "../src/domain/deals";
@@ -89,19 +89,41 @@ describe("запис 128: повідомлення не задвоюються",
   });
 });
 
-describe("запис 128: розсилки", () => {
+describe("записи 128, 131: розсилки", () => {
   const text = "Привіт, майбутня пташко! Хочемо першими познайомити вас з розкладом турів на 2027 рік. Куди плануєте поїхати?";
   const open = async (clientId: string) => (await dealsOf(clientId)).filter((x) => !x.d.deletedAt);
 
-  it("однаковий текст різним людям угод не створює; відповідь людини створює угоду з міткою «Розсилка»", async () => {
-    const people = [];
+  it("кожен отримувач розсилки одразу стає угодою «В роботі»: мітка «Розсилка», тип «Повторне»; відповідь людини другої угоди не створює", async () => {
+    const people: string[] = [];
     for (const u of ["m1", "m2", "m3"]) people.push((await ingest(igMessage({ user: u, out: true, text }))).clientId!);
-    for (const c of people) expect(await open(c)).toHaveLength(0);
     await ingest(igMessage({ user: "m2", text: "Цікаво, розкажіть про Японію" }));
-    const [deal] = await open(people[1]!);
+    for (const c of people) {
+      const deals = await open(c);
+      expect(deals.map((x) => x.stage)).toEqual(["in_work"]);
+      expect(deals[0]!.d.inquiryType).toBe("repeat");
+      expect(await dealTags(deals[0]!.d.id)).toContain("mailing");
+    }
+  });
+
+  it("отримувачі, які залишились без угоди, отримують її з датою повідомлення; видалену менеджером угоду не повертаємо", async () => {
+    const at = new Date(Date.now() - 3600_000);
+    const people: string[] = [];
+    for (const u of ["n1", "n2", "n3"]) people.push((await ingest(igMessage({ user: u, out: true, text, at }))).clientId!);
+    await db.update(schema.touchpoints).set({ dealId: null }).where(eq(schema.touchpoints.clientId, people[0]!));
+    const [lost] = await open(people[0]!);
+    await db.delete(schema.dealStageHistory).where(eq(schema.dealStageHistory.dealId, lost!.d.id));
+    await db.delete(schema.dealTags).where(eq(schema.dealTags.dealId, lost!.d.id));
+    await db.delete(schema.deals).where(eq(schema.deals.id, lost!.d.id));
+    await db.update(schema.deals).set({ deletedAt: new Date(), deleteReason: "Помилка" }).where(eq(schema.deals.clientId, people[1]!));
+    expect(await runMissedMailings()).toBe(1);
+    expect(await runMissedMailings()).toBe(0);
+    const [deal] = await open(people[0]!);
+    expect(deal!.stage).toBe("in_work");
+    expect(deal!.d.createdAt.getTime()).toBe(at.getTime());
     expect(deal!.d.inquiryType).toBe("repeat");
     expect(await dealTags(deal!.d.id)).toContain("mailing");
-    expect(await open(people[0]!)).toHaveLength(0);
+    expect(await open(people[1]!)).toHaveLength(0);
+    expect(await open(people[2]!)).toHaveLength(1);
   });
 
   it("той самий шаблон у відповідь на звернення - не розсилка; особисте повідомлення менеджера створює угоду", async () => {

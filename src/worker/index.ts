@@ -21,6 +21,7 @@ import { archiveSplitDone, linkArchive, runArchiveSplit } from "../domain/archiv
 import { autoLinkClients } from "../domain/autolink";
 import { fixFirstContact } from "../domain/firstContact";
 import { runKommoPeople } from "../domain/kommoPeople";
+import { runMissedMailings } from "../domain/ingest";
 import { runOldMailings } from "../domain/mailing";
 import { dedupeConversations } from "../domain/dedupe";
 import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
@@ -59,6 +60,7 @@ async function tick(n: number) {
     }
   }
   if (n % 5 === 3) history += await runOldMailings(db).catch((e) => { console.error("Минулі розсилки:", e); return 0; });
+  if (n % 5 === 1) history += await runMissedMailings().catch((e) => { console.error("Розсилки без угод:", e); return 0; });
   // Дублі переписки (записи 80-81): розмови-дублі - раз на ~10 хв; повний прохід по повідомленнях - після запуску і раз на ~5 год
   if (n % 300 === 45 || n === 20) await dedupeConversations(db, { messages: n === 20 || n % 9000 === 45 })
     .then((r) => { if (r.conversations || r.messages) console.log("Дублі переписки:", r); }).catch((e) => console.error("Дублі переписки:", e));

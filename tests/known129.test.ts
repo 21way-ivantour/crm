@@ -197,7 +197,7 @@ it("минулі розсилки: угода лишається на місці
   await db.update(schema.messages).set({ text });
   while (await runOldMailings(db)) { /* порціями */ }
   const { fixFirstContact } = await import("../src/domain/firstContact");
-  expect(await fixFirstContact(db)).toBe(2);
+  await fixFirstContact(db);
   for (const id of ids) {
     const [d] = await dealsOf(id);
     expect(d!.d.inquiryType).toBe("repeat");

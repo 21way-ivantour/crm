@@ -179,12 +179,7 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
   const anyOut = await ex.query.messages.findFirst({ where: and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "out"), sql`${schema.messages.senderType} <> 'automation'`,
     ...(since ? [sql`${schema.messages.sentAt} > ${since.toISOString()}::timestamptz`] : [])) });
   let inquiryType: InquiryType = firstNew.direction === "in" ? (repeat ? "repeat" : "organic") : "outbound";
-  // Розсилка без відповіді (запис 128): угода зʼявиться, коли людина напише
-  if (inquiryType === "outbound") {
-    const [reply] = await ex.select({ id: schema.messages.id }).from(schema.messages)
-      .where(and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "in"), sql`${schema.messages.sentAt} > ${firstNew.sentAt.toISOString()}::timestamptz`)).limit(1);
-    if (!reply && await detectMailing(ex, { clientId, text: firstNew.text, at: firstNew.sentAt })) return;
-  }
+  const mailing = inquiryType === "outbound" && await detectMailing(ex, { clientId, text: firstNew.text, at: firstNew.sentAt });
   let tp;
   if (ad && firstNew.direction === "in" && !since) {
     const cls = await classifyAd(ex, ad);
@@ -202,6 +197,7 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
   await ex.update(schema.touchpoints).set({ dealId: deal.id }).where(eq(schema.touchpoints.id, tp.id));
   await ex.update(schema.deals).set({ lastActivityAt: last, ...(anyOut ? { firstResponseAt: anyOut.sentAt } : {}) }).where(eq(schema.deals.id, deal.id));
   if (isAdInquiry(inquiryType) || inquiryType === "organic" || inquiryType === "outbound") await tagDeal(ex, deal.id, tagForInquiry(inquiryType));
+  if (mailing) { await tagDeal(ex, deal.id, "mailing"); await fixFirstContact(ex, clientId); }
 }
 
 /** Фонова догрузка нових розмов: невеликими порціями, свіжі - першими */

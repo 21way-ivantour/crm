@@ -183,6 +183,13 @@
       "when": 1798047246266,
       "tag": "0025_kommo_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798050846266,
+      "tag": "0026_mailing_deals",
+      "breakpoints": true
     }
   ]
 }

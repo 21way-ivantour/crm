@@ -57,7 +57,7 @@ async function fixSubscribers(ex: Executor, clientId?: string): Promise<number> 
   const waiting = await ex.execute(sql`select d.id from deals d join stages s on s.id = d.stage_id and s.code = ${STAGE.inWork}
     where d.inquiry_type in ('subscription', 'repeat') and d.status = 'open' and d.deleted_at is null and d.responsible_user_id is null ${one} and ${BY_WELCOME}
       and (select count(*) from deal_stage_history h where h.deal_id = d.id) = 1
-      and not exists (select 1 from messages m where m.client_id = d.client_id and m.sent_at > d.created_at - interval '1 minute' and coalesce(m.meta->>'mailing', '') <> 'true'
+      and not exists (select 1 from messages m where m.client_id = d.client_id and m.sent_at > d.created_at - interval '1 minute'
         and (m.direction = 'in' or m.sent_at > d.created_at + interval '15 minutes'))`) as unknown as { id: string }[];
   const to = waiting.length ? await stageId(ex, PIPELINES.main, STAGE.subscribed) : null;
   for (const w of waiting) await moveDeal(ex, SYSTEM, w.id, to!, { reason: "kommo_subscription" });
