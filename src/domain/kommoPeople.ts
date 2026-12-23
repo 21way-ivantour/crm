@@ -40,7 +40,7 @@ type State = {
   liveTo?: number; liveAt?: number;
   back?: { to: number; page: number; empty: number; done?: boolean };
   pipes?: { i: number; page: number; done?: boolean; tags?: boolean };
-  leadsTo?: number;
+  leadsTo?: number; turn?: number;
   clientsDone?: boolean; linkedAt?: number;
   historyDeniedAt?: number | null; historyDone?: number;
   error?: string | null; errorAt?: number;
@@ -83,7 +83,10 @@ async function step(st: State, now: number): Promise<number> {
   // 2. Минуле: день за днем назад
   const b = st.back!;
   if (!b.done) {
-    for (let i = 0; i < 4 && !b.done; i++) {
+    // Минуле читається кілька годин, тому через раз догружаємо тексти вже впізнаних чатів - найсвіжіші першими
+    st.turn = (st.turn ?? 0) + 1;
+    if (st.turn % 2 === 0) { const n = await textsStep(st, now, { linkedOnly: true, loadedFrom: new Date(b.to * 1000) }); if (n) return n; }
+    for (let i = 0; i < 8 && !b.done; i++) {
       const from = b.to - DAY;
       const r = await kommoChatEvents(from, b.to - 1, b.page);
       await storeEvents(r.events);
@@ -123,10 +126,14 @@ async function step(st: State, now: number): Promise<number> {
     if (await linkAll() < LINK_LIMIT) { st.linkedAt = now; st.clientsDone = false; }
     return 1;
   }
-  // 4. Тексти: лише якщо в інтеграції Kommo дозволено історію чатів
+  return textsStep(st, now, { linkedOnly: false, loadedFrom: new Date(b.to * 1000) });
+}
+
+/** 4. Тексти: лише якщо в інтеграції Kommo дозволено історію чатів */
+async function textsStep(st: State, now: number, o: { linkedOnly: boolean; loadedFrom: Date }): Promise<number> {
   if (st.historyDeniedAt && now - st.historyDeniedAt < DENIED_RETRY_MS) return 0;
   try {
-    const n = await loadKommoTexts(10);
+    const n = await loadKommoTexts(10, o);
     st.historyDeniedAt = null;
     st.historyDone = (st.historyDone ?? 0) + n;
     return n;
@@ -388,15 +395,15 @@ async function attachKommoContacts(limit: number): Promise<number> {
 type TalkRow = { talk_id: number; chat_id: string; contact_id: number | null; source_id: number | null; origin: string | null; conv: string | null; client_id: string | null; name: string | null; gap: boolean };
 
 /** Догружає з Kommo тексти, яких у CRM немає: спершу звʼязані чати, де останнім часом писали (зокрема розсилки), потім чати, яких у CRM не було зовсім */
-async function loadKommoTexts(limit: number): Promise<number> {
+async function loadKommoTexts(limit: number, o: { linkedOnly: boolean; loadedFrom: Date }): Promise<number> {
   const rows = await db.execute(sql`with next as (
       select t.*, c.id as conv, c.last_message_at as active from kommo_talks t left join lateral (select c.id, c.last_message_at from kommo_chat_links l join conversations c on c.id = l.conversation_id and c.merged_into_id is null
         where l.chat_id = t.chat_id order by (c.external_id ~ '^(archive|kommo):'), c.created_at limit 1) c on true
       where t.history_at is null and t.talk_id > 0 and t.created_at < now() - interval '1 hour' and (c.id is not null or t.origin ilike '%instagram%' or t.origin ilike '%facebook%' or t.origin = 'waba')
-        and (c.id is not null or exists (select 1 from kommo_contacts kc where kc.contact_id = t.contact_id and kc.client_id is not null))
+        and (c.id is not null or ${!o.linkedOnly} and exists (select 1 from kommo_contacts kc where kc.contact_id = t.contact_id and kc.client_id is not null))
       order by (c.id is null), c.last_message_at desc nulls last, t.created_at desc limit 200)
     select n.talk_id, n.chat_id, n.contact_id, n.source_id, n.origin, n.conv, kc.client_id, kc.name,
-      n.conv is null or exists (select 1 from kommo_messages k where k.talk_id = n.talk_id and k.at < now() - interval '1 hour' and not exists (
+      n.conv is null or n.created_at < ${o.loadedFrom.toISOString()}::timestamptz or exists (select 1 from kommo_messages k where k.talk_id = n.talk_id and k.at < now() - interval '1 hour' and not exists (
         select 1 from messages m where m.conversation_id = n.conv and m.direction = k.direction and m.sent_at >= k.at - interval '1 second' and m.sent_at < k.at + interval '2 seconds')) as gap
     from next n left join kommo_contacts kc on kc.contact_id = n.contact_id order by (n.conv is null), n.active desc nulls last, n.created_at desc`) as unknown as TalkRow[];
   const full = rows.filter((r) => !r.gap).map((r) => r.talk_id);

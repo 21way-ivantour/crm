@@ -124,6 +124,21 @@ describe("свої контакти з Kommo (запис 129)", () => {
     expect(await alive()).toHaveLength(2);
   });
 
+  it("тексти впізнаного чату приходять, не чекаючи, доки прочитається все минуле Kommo", async () => {
+    await setSecret("KOMMO_TOKEN", "t", null);
+    const at = new Date((Math.floor(Date.now() / 1000) - 3600) * 1000);
+    await ingest(igMessage({ user: "early", username: "early", out: true, text: "Розсилка", at }));
+    fakeKommo({
+      events: [{ id: "n1", lead: 1, talk: 1, dir: "out", at: sec(at) }, { id: "o1", lead: 1, talk: 1, dir: "in", at: old }],
+      talks: [{ id: 1, chat: "c", contact: 1, lead: 1, at: old }], leads: [{ id: 1, contact: 1, pipeline: 11845971, status: 1, at: old }], contacts: [{ id: 1, name: "early" }],
+      texts: { 1: [{ id: "t0", type: "incoming", text: "Цікавить Грузія", created_at: old }, { id: "t1", type: "outgoing", text: "Розсилка", created_at: sec(at) }] },
+    });
+    for (let i = 0; i < 4; i++) await runKommoPeople();
+    expect(await kommoPeopleStatus(db)).toMatchObject({ stage: "messages", texts_loaded: 1 });
+    await runAll();
+    expect(await kommoPeopleStatus(db)).toMatchObject({ stage: "ready", texts_loaded: 1 });
+  });
+
   it("два чати з повідомленнями в ту саму секунду не звʼязуються навмання", async () => {
     await setSecret("KOMMO_TOKEN", "t", null);
     const at = new Date((Math.floor(Date.now() / 1000) - 3600) * 1000);
