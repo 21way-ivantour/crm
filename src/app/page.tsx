@@ -6,9 +6,9 @@ import { SESSION_COOKIE } from "../server/http";
 
 export const dynamic = "force-dynamic";
 
-/** Стартова сторінка: дашборд для тих, хто бачить аналітику, решта - у «Чати» (рішення 13) */
+/** Стартова сторінка: хто веде переписку - «Сьогодні» (запис 133), хто лише дивиться цифри - дашборд */
 export default async function Home() {
   const u = await getSessionUser((await cookies()).get(SESSION_COOKIE)?.value);
   if (!u) redirect("/login");
-  redirect(can(u.permissions, "analytics", "view") ? "/dashboard" : "/deals");
+  redirect(can(u.permissions, "deals", "view") && can(u.permissions, "chats", "create") ? "/today" : can(u.permissions, "analytics", "view") ? "/dashboard" : "/deals");
 }

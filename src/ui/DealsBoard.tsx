@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type DragEvent, type MouseEvent as RMouseE
 import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, Modal, SourcePill, toast } from "./components";
 import { LostReasonModal } from "./ClientDealPanel";
+import { stepDay, stepLate } from "./StepField";
 import { ActivitySelect, FilterButton, fq, type Filter } from "./FilterPanel";
 import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
 import { dateTime, eur, num, timeShort } from "./format";
@@ -14,6 +15,7 @@ type Card = {
   id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
   inquiryType: string | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
+  askedAt: string | null; nextStepAt: string | null; nextStepText: string | null; nextStepAuto: boolean;
 };
 type Column = { stageId: string; total: number; sum: number; cards: Card[] };
 type Board = { columns: Column[]; stamp: string };
@@ -34,10 +36,10 @@ export function DealsBoard() {
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   // Швидкі фільтри, що переїхали з «Чатів» (запис 26)
-  const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean }>("crm.deals.quick", {});
+  const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean; step?: boolean }>("crm.deals.quick", {});
   const fullFilter: Filter = {
     ...filter, q: term || undefined,
-    ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}),
+    ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}), ...(quick.step ? { stepDue: true } : {}),
   };
   const query = `pipeline=${pipe}&f=${fq(fullFilter)}`;
   // Скільки карток показано в колонках, які менеджер догорнув; нова воронка чи фільтр - знову з першої порції
@@ -169,6 +171,7 @@ export function DealsBoard() {
             <button className={`chip ${quick.mine ? "active" : ""}`} onClick={() => setQuick({ ...quick, mine: !quick.mine })}>Мої</button>
             <button className={`chip ${quick.unread ? "active" : ""}`} onClick={() => setQuick({ ...quick, unread: !quick.unread })}>Непрочитані</button>
             <button className={`chip ${quick.waiting ? "active" : ""}`} onClick={() => setQuick({ ...quick, waiting: !quick.waiting })}>Чекають відповіді</button>
+            <button className={`chip ${quick.step ? "active" : ""}`} onClick={() => setQuick({ ...quick, step: !quick.step })}>Крок на сьогодні</button>
           </>}
           footerExtra={isAdmin(me) ? <button className="btn btn-ghost" onClick={() => setTrash(true)}><Icon name="trash" size={14} /> Видалені угоди</button> : null}
           fields={["responsible", "stages", "source", "direction", "tags", "status", "created", "messages", "utm", "platforms", "unread"]} />
@@ -225,7 +228,10 @@ export function DealsBoard() {
                           </div>
                           {r.unreadCount > 0 && <span className="unread">{r.unreadCount}</span>}
                         </div>
-                        {r.lastText && <div className={`deal-last ${r.lastDir === "in" ? "waiting" : ""}`} title={r.lastDir === "in" ? "Клієнт чекає відповіді" : undefined}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
+                        {r.lastText && <div className={`deal-last ${r.askedAt ? "waiting" : ""}`} title={r.askedAt ? "Клієнт чекає відповіді" : undefined}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
+                        {r.nextStepAt && (!r.nextStepAuto || stepDay(r.nextStepAt) === "сьогодні" || stepLate(r.nextStepAt)) && (
+                          <div className={`deal-step ${stepLate(r.nextStepAt) ? "late" : ""}`}><Icon name="clock" size={14} /><span className="ellipsis">{stepDay(r.nextStepAt)}{r.nextStepText ? ` · ${r.nextStepText}` : " · нагадати"}</span></div>
+                        )}
                         <div className="deal-foot">
                           <SourcePill type={r.inquiryType} />
                           {r.amountEur && r.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.amountEur)}</span>}

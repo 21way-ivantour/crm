@@ -15,6 +15,8 @@ import { dateTime, dayLabel, eur } from "./format";
 import { INQUIRY, PLATFORM } from "./labels";
 import { canDo, canExtra, useMe, useTabs } from "./Shell";
 import type { ClientCard, Deal, Duplicate, Message, Passport, UserLite } from "./types";
+import { emptySlots } from "../lib/quickFill";
+import { QuickReplies } from "./QuickReplies";
 import { useData, useRef0 } from "./useData";
 
 type Conv = {
@@ -555,6 +557,8 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
   const [assignee, setAssignee] = useState(me.id);
   const [file, setFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const [quick, setQuick] = useState(false);
 
   // Куди піде повідомлення: вибраний канал або (в «Уся переписка») - вибраний вручну, інакше канал з останнім вхідним
   const directs = convs.filter((c) => (c.conversation.kind === "direct" || c.account.platform === "telegram") && !isComments(c));
@@ -571,6 +575,8 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
     if (busy) return;
     setBusy(true);
     try {
+      const empty = mode === "msg" ? emptySlots(t) : [];
+      if (empty.length) return toast(`Заповніть у тексті: ${empty.join(", ")}`, true);
       if (mode === "msg" && file) {
         if (msgOff) return;
         // Файл іде одразу через посередника і в CRM не зберігається (запис 64)
@@ -618,7 +624,11 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
         <button className={`chip ${mode === "msg" ? "active" : ""}`} onClick={() => setMode("msg")}>Повідомлення</button>
         <button className={`chip ${mode === "note" ? "active" : ""}`} onClick={() => setMode("note")}>Нотатка</button>
         {canDo(me, "tasks", "create") && <button className={`chip ${mode === "task" ? "active" : ""}`} onClick={() => setMode("task")}>Задача</button>}
+        {mode === "msg" && canSend && <button className={`chip quick-toggle ${quick ? "active" : ""}`} aria-expanded={quick} onClick={() => setQuick(!quick)}>Швидкі відповіді</button>}
       </div>
+      {mode === "msg" && canSend && quick && (
+        <QuickReplies clientId={clientId} dealId={dealId} onInsert={msgOff ? null : (v) => { setText(text.trim() ? `${text.trimEnd()}\n${v}` : v); setQuick(false); setTimeout(() => textRef.current?.focus(), 0); }} />
+      )}
       {/* Куди піде відповідь - окремим рядком, щоб перемикач не зсував поле вводу (запис 25) */}
       {mode === "msg" && !sel && directs.length > 0 && (
         <div className="composer-target">
@@ -664,7 +674,7 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
               <button className="link-muted" onClick={() => setFile(null)} aria-label="Прибрати файл">×</button>
             </span>
           )}
-          <textarea rows={mode === "task" ? 2 : 1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
+          <textarea ref={textRef} rows={mode === "task" ? 2 : Math.min(6, Math.max(1, text.split("\n").length, Math.ceil(text.length / 90)))} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
             placeholder={mode === "msg" ? (file ? "Підпис до файлу (необовʼязково)…" : "Повідомлення…") : mode === "note" ? "Нотатка (бачать лише менеджери)…" : "Що зробити…"}
             title={mode === "task" ? undefined : "Enter - відправити, Shift+Enter - новий рядок"} />
           <button className="send" onClick={submit} disabled={(!text.trim() && !(mode === "msg" && file)) || busy} aria-label={mode === "msg" ? "Відправити" : "Зберегти"}>

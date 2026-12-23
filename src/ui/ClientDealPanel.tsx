@@ -11,6 +11,7 @@ import type { Client, ClientCard, Deal, Direction, Passport, Pipeline, Touchpoin
 import { COUNTRIES, countryByPhone } from "../lib/country";
 import { useData, useRef0 } from "./useData";
 import { PreviewCard } from "./PreviewCard";
+import { StepField } from "./StepField";
 
 const AUDIENCE: Record<string, string> = { cold: "холодна", retarget: "ретаргет", lookalike: "схожа", other: "інша" };
 
@@ -45,7 +46,7 @@ export function ClientDealPanel({ card, reload, focusDealId, onFocusDeal }: { ca
     }
   }
 
-  async function patchDeal(d: Deal, field: keyof Deal, value: string | null) {
+  async function patchDeal(d: Deal, field: keyof Deal, value: string | number | null) {
     try {
       await api(`/api/deals/${d.id}`, { method: "PATCH", body: { patch: { [field]: value }, expected: { [field]: d[field] } } });
       reload();
@@ -76,6 +77,7 @@ export function ClientDealPanel({ card, reload, focusDealId, onFocusDeal }: { ca
             </select>
           </div>
           {!isLead && <AdvanceBox deal={deal} />}
+          {deal.status === "open" && <StepField deal={deal} canEdit={canEdit} onSaved={reload} />}
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="field">
               <label className="label">Напрямок</label>
@@ -94,8 +96,9 @@ export function ClientDealPanel({ card, reload, focusDealId, onFocusDeal }: { ca
           </div>
           <CountryField client={c} canEdit={canDo(me, "clients", "edit")} onSaved={reload} />
           {/* Запис 114: ліду ставлять одну дату заїзду, яка йому підходить - так видно, скільки людей цікавляться кожним виїздом */}
-          {isLead && departures && (
-            <div className="field">
+          {isLead && (
+            <div className="grid-people">
+            {departures && <div className="field">
               <label className="label">Цікавить заїзд</label>
               <select className="select" disabled={!canEdit} value={deal.departureId ?? ""} onChange={(e) => patchDeal(deal, "departureId", e.target.value || null)}>
                 <option value="">— дата ще не обрана —</option>
@@ -103,6 +106,12 @@ export function ClientDealPanel({ card, reload, focusDealId, onFocusDeal }: { ca
                   <option key={d.departure.id} value={d.departure.id}>{d.departure.title}{d.departure.seatLimit ? ` · вільно ${Math.max(0, d.departure.seatLimit - (d.booked ?? 0))}` : ""}</option>
                 ))}
               </select>
+            </div>}
+            <div className="field">
+              <label className="label">Скільки людей</label>
+              <input className="input" type="number" min={1} max={50} disabled={!canEdit} defaultValue={deal.peopleCount ?? ""} key={`${deal.id}:${deal.peopleCount ?? ""}`}
+                onBlur={(e) => { const v = e.target.value ? Math.round(Number(e.target.value)) : null; if (v !== (deal.peopleCount ?? null) && (v == null || (v >= 1 && v <= 50))) patchDeal(deal, "peopleCount", v); }} />
+            </div>
             </div>
           )}
           {!isLead && departures && (

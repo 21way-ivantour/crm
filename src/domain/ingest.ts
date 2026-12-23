@@ -17,6 +17,7 @@ import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManager
 import { ctaReferral } from "./cta";
 import { fixFirstContact } from "./firstContact";
 import { detectMailing, mailedWithoutDeal, repliedToMailing } from "./mailing";
+import { refreshSignals } from "./signals";
 import { loadState, saveState } from "./syncState";
 import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
@@ -541,6 +542,7 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
     }
     // Гайди (запис 127): кодове слово від людини або посилання на гайд у нашому повідомленні (ManyChat, менеджер)
     await guideFromMessage(ex, { clientId, dealId, direction: m.direction, text: m.text, meta: m.meta ?? null, at: m.sentAt, messageId: msg.id });
+    await refreshSignals(ex, [clientId]);
   }
   return { status: "done", clientId, dealId, messageId: msg.id };
 }

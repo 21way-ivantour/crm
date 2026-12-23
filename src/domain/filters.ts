@@ -38,6 +38,8 @@ export const filterSchema = z.object({
   customersOnly: z.boolean().optional(),
   /** Клієнт написав останнім і чекає відповіді */
   waitingOnly: z.boolean().optional(),
+  /** Наступний крок - сьогодні або прострочений (запис 133) */
+  stepDue: z.boolean().optional(),
   /**
    * Швидкий фільтр переписки (запис 105): today / yesterday - клієнт писав сьогодні / вчора (за київським часом);
    * 5d / 7d / 14d / 30d - була переписка (будь-хто писав) за останні N днів
@@ -75,10 +77,9 @@ export function dealLevel(f: Filter, opts: { withResponsible?: boolean } = { wit
   if (f.createdFrom) out.push(sql`${D.createdAt} >= ${ts(f.createdFrom)}`);
   if (f.createdTo) out.push(sql`${D.createdAt} <= ${ts(f.createdTo)}`);
   if (f.unreadOnly) out.push(sql`${D.unreadCount} > 0`);
-  if (f.waitingOnly) {
-    out.push(sql`exists (select 1 from conversations cv where cv.client_id = ${D.clientId} and cv.kind = 'direct' and cv.last_inbound_at is not null
-      and (cv.last_outbound_at is null or cv.last_outbound_at < cv.last_inbound_at))`);
-  }
+  // «Дякую» і смайлики відповіді не чекають (запис 133), відповідь в іншому месенджері - теж відповідь
+  if (f.waitingOnly) out.push(sql`${D.askedAt} is not null`);
+  if (f.stepDue) out.push(sql`${D.nextStepAt} < (date_trunc('day', now() at time zone ${ACTIVITY_TZ}::text) + interval '1 day') at time zone ${ACTIVITY_TZ}::text`);
   if (f.departureId) out.push(sql`${D.departureId} = ${f.departureId}`);
   const tp: SQL[] = [];
   if (f.utmSource) tp.push(sql`tp.utm_source ilike ${"%" + f.utmSource + "%"}`);
@@ -132,7 +133,7 @@ export function clientLevel(f: Filter, opts: { responsibleOnClient?: boolean } =
   return out;
 }
 
-const DEAL_KEYS: (keyof Filter)[] = ["pipelineCode", "stageIds", "inquiryTypes", "directionIds", "status", "createdFrom", "createdTo", "unreadOnly", "waitingOnly", "departureId", "utmSource", "utmMedium", "utmCampaign", "campaign", "geo"];
+const DEAL_KEYS: (keyof Filter)[] = ["pipelineCode", "stageIds", "inquiryTypes", "directionIds", "status", "createdFrom", "createdTo", "unreadOnly", "waitingOnly", "stepDue", "departureId", "utmSource", "utmMedium", "utmCampaign", "campaign", "geo"];
 
 /** Для списку клієнтів і кластерів: умови по угодах загортаються в «є угода, що…» */
 export function clientFilterConds(f: Filter, opts: { customersDefault?: boolean } = {}): SQL[] {

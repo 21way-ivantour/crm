@@ -13,7 +13,8 @@ type Account = { id: string; provider: string; platform: string; externalId: str
 type Job = { id: string; channelAccountId: string; status: "queued" | "running" | "done" | "failed"; chatsFound: number; error: string | null; createdAt: string; finishedAt: string | null };
 type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
 type KommoJob = { id: string; status: "queued" | "running" | "done" | "failed"; total: number; leads: number; contacts: number; clientsCreated: number; clientsLinked: number; deals: number; error: string | null; createdAt: string; finishedAt: string | null };
-type Data = { kommo?: KommoJob | null; kommoPeople?: KommoPeople; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
+type Backup = { okAt?: string | null; failedAt?: string | null; error?: string | null; running?: boolean; requestedAt?: string | null; dbBytes?: number; filesBytes?: number; deals?: number; messages?: number; canDownload: boolean };
+type Data = { backup: Backup; kommo?: KommoJob | null; kommoPeople?: KommoPeople; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
 const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
@@ -93,11 +94,32 @@ export function IntegrationsScreen() {
 
       <ArchiveImport accounts={data.accounts.filter((a) => a.platform === "instagram")} />
 
+      <BackupCard b={data.backup} reload={reload} />
+
       <IntCard title="Claude">
         <CopyRow label="Адреса коннектора" value={data.webhooks.mcp} />
         <SecretRow k={k("MCP_TOKEN")} onDone={reload} hidden />
       </IntCard>
     </div>
+  );
+}
+
+const size = (n: number | undefined) => (!n ? "0 МБ" : n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} КБ` : n < 1073741824 ? `${Math.round(n / 1048576)} МБ` : `${(n / 1073741824).toFixed(1).replace(".", ",")} ГБ`);
+
+/** Нічна копія бази і файлів (запис 133): щоночі нова замінює стару */
+function BackupCard({ b, reload }: { b: Backup; reload: () => void }) {
+  const waiting = !!b.running || !!b.requestedAt;
+  useEffect(() => { if (!waiting) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [waiting, reload]);
+  return (
+    <IntCard title="Нічна копія" state={b.failedAt ? "Помилка" : b.okAt ? dateTime(b.okAt) : "Копії ще немає"} ok={!!b.okAt && !b.failedAt}>
+      {b.failedAt && <div className="int-row"><div className="label">{dateTime(b.failedAt)}</div><div className="int-main error-text" style={{ margin: 0 }}>{b.error}</div></div>}
+      <div className="int-row">
+        <div className="label">Остання копія</div>
+        <div className="int-main small">{b.okAt ? `${dateTime(b.okAt)} · угод ${num(b.deals)}, повідомлень ${num(b.messages)} · база ${size(b.dbBytes)}, файли ${size(b.filesBytes)}` : "—"}</div>
+        <button className="btn btn-sm" disabled={waiting} onClick={async () => { try { await api("/api/admin/backup", { method: "POST", body: {} }); toast("Копія буде готова за кілька хвилин"); reload(); } catch (e) { toast((e as ApiError).message, true); } }}>{waiting ? "Роблю копію…" : "Зробити зараз"}</button>
+        {b.canDownload && b.okAt && <a className="btn btn-sm btn-ghost" href="/api/admin/backup" download>Завантажити базу</a>}
+      </div>
+    </IntCard>
   );
 }
 

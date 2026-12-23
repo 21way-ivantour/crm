@@ -10,6 +10,7 @@ import { canUseChannel, type Permissions } from "../lib/permissions";
 import { fileKind, sender } from "../connectors/send";
 import type { Provider } from "../connectors/types";
 import { dealForOutbound } from "./ingest";
+import { refreshSignals } from "./signals";
 import { audit } from "./audit";
 
 export async function queueMessage(ex: Executor, user: { id: string; permissions: Permissions }, conversationId: string, text: string, idempotencyKey: string) {
@@ -59,7 +60,7 @@ export async function sendOne(outboundId: string) {
     });
     await tx.update(schema.conversations).set({ lastOutboundAt: now, lastMessageAt: now, unreadCount: 0, assignedUserId: sql`coalesce(${schema.conversations.assignedUserId}, ${ob.userId})` })
       .where(eq(schema.conversations.id, conv.id));
-    if (conv.clientId && conv.kind === "direct") await dealForOutbound(tx, conv.clientId, acc.id, now, ob.userId, ob.text);
+    if (conv.clientId && conv.kind === "direct") { await dealForOutbound(tx, conv.clientId, acc.id, now, ob.userId, ob.text); await refreshSignals(tx, [conv.clientId]); }
     return u;
   });
 }
@@ -121,7 +122,7 @@ export async function replyToComment(user: { id: string; permissions: Permission
       await tx.update(schema.messages).set({ meta: { ...meta, privateReplyAt: now.toISOString() } }).where(eq(schema.messages.id, msg.id));
     }
     await tx.update(schema.conversations).set({ lastOutboundAt: now, lastMessageAt: now, unreadCount: 0 }).where(eq(schema.conversations.id, conv.id));
-    if (conv.clientId) await dealForOutbound(tx, conv.clientId, acc.id, now, user.id);
+    if (conv.clientId) { await dealForOutbound(tx, conv.clientId, acc.id, now, user.id); await refreshSignals(tx, [conv.clientId]); }
     await audit(tx, { userId: user.id }, "comment.reply", "conversation", conv.id, { mode: input.mode });
     return u;
   });
@@ -158,7 +159,7 @@ export async function sendFileNow(user: { id: string; permissions: Permissions }
       });
     }
     await tx.update(schema.conversations).set({ lastOutboundAt: now, lastMessageAt: now, unreadCount: 0 }).where(eq(schema.conversations.id, conv.id));
-    if (conv.clientId && conv.kind === "direct") await dealForOutbound(tx, conv.clientId, acc.id, now, user.id);
+    if (conv.clientId && conv.kind === "direct") { await dealForOutbound(tx, conv.clientId, acc.id, now, user.id); await refreshSignals(tx, [conv.clientId]); }
     await audit(tx, { userId: user.id }, "message.file", "conversation", conv.id, { name: file.name, size: file.data.length });
     return m!;
   });

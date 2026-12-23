@@ -172,6 +172,8 @@ describe("записи 108-119", () => {
     expect(full.messages.map((m: any) => m.text)).toContain("Хочу в Ісландію у березні");
     expect((await call("get_client", { query: "mcp.user" })).client.id).toBe(r.clientId);
     expect((await call("search_messages", { query: "Ісландію" })).length).toBe(1);
-    for (const t of names.filter((x) => !["search_deals", "get_deal", "get_client", "search_messages"].includes(x))) await call(t);
+    for (const t of names.filter((x) => !["search_deals", "get_deal", "get_client", "search_messages", "who_to_invite"].includes(x))) await call(t);
+    const [dep] = await db.select({ id: schema.departures.id }).from(schema.departures).limit(1);
+    if (dep) await call("who_to_invite", { departure_id: dep.id });
   });
 });

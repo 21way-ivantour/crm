@@ -36,7 +36,7 @@ describe("записи 97-107", () => {
   it("воронки: «Продажі» до консультації і «База клієнтів», «Продукт» Оплата → В турі → Відгук, повторні - один етап; індивідуальні й B2B прибрано", async () => {
     const ps = await getPipelinesWithStages(db, {});
     const names = (code: string) => ps.find((p) => p.code === code)!.stages.filter((s) => s.kind === "open").map((s) => s.name);
-    expect(names("main")).toEqual(["Підписався", "Нове звернення", "В роботі", "Кваліфікація", "Переписка / консультація", "База клієнтів"]);
+    expect(names("main")).toEqual(["Підписався", "Нове звернення", "В роботі", "Кваліфікація", "Переписка / консультація", "Сплячі", "База клієнтів"]);
     expect(names("product")).toEqual(["Оплата", "В турі", "Відгук"]);
     expect(names("retention")).toEqual(["База клієнтів"]);
     expect(ps.map((p) => p.code)).not.toContain("individual");

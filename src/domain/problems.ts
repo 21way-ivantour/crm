@@ -4,6 +4,7 @@
  */
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
+import { backupState, backupTrouble } from "./backup";
 import { MAX_ATTEMPTS } from "./events";
 
 export type Target = { clientId: string; dealId: string | null; name: string; dealTitle?: string | null; stage?: string | null; responsible?: string | null; lastAt?: string | null };
@@ -25,6 +26,9 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
   const out: Problem[] = [];
   const count = async (q: Promise<{ n: number }[]>) => (await q)[0]?.n ?? 0;
 
+  const backup = backupTrouble(await backupState(ex), now);
+  if (backup) out.push({ code: "backup", severity: "high", title: backup, count: 1 });
+
   const failedEvents = await ex.select({ id: schema.inboundEvents.id, provider: schema.inboundEvents.provider, error: schema.inboundEvents.error })
     .from(schema.inboundEvents).where(and(eq(schema.inboundEvents.status, "error"), gte(schema.inboundEvents.attempts, MAX_ATTEMPTS))).limit(20);
   if (failedEvents.length) out.push({ code: "events_failed", severity: "high", title: "Вхідні події не вдалося обробити (повідомлення могли не потрапити в CRM)", count: failedEvents.length, sample: failedEvents });
@@ -40,18 +44,11 @@ export async function getProblems(ex: Executor, now = new Date()): Promise<Probl
     .where(and(eq(schema.channelAccounts.isActive, true), sql`(${schema.channelAccounts.lastEventAt} is null or ${schema.channelAccounts.lastEventAt} < ${new Date(now.getTime() - 24 * 3600_000).toISOString()}::timestamptz)`));
   if (silent.length) out.push({ code: "channel_silent", severity: "medium", title: "Канали без жодної події понад добу (можливо, відʼєднався акаунт)", count: silent.length, sample: silent });
 
-  const unanswered = await count(ex.select({ n: sql<number>`count(*)::int` }).from(schema.conversations).where(and(
-    eq(schema.conversations.kind, "direct"),
-    lt(schema.conversations.lastInboundAt, new Date(now.getTime() - 60 * 60_000)),
-    sql`(${schema.conversations.lastOutboundAt} is null or ${schema.conversations.lastOutboundAt} < ${schema.conversations.lastInboundAt})`,
-    gte(schema.conversations.lastInboundAt, new Date(now.getTime() - 7 * 86400_000)),
-    sql`not exists (select 1 from clients c where c.id = ${schema.conversations.clientId} and c.excluded_at is not null)`,
-  )));
+  const asked = sql`exists (select 1 from deals d where d.client_id = c.id and d.status = 'open' and d.deleted_at is null
+    and d.asked_at < ${new Date(now.getTime() - 60 * 60_000).toISOString()}::timestamptz and d.asked_at >= ${new Date(now.getTime() - 7 * 86400_000).toISOString()}::timestamptz) and c.excluded_at is null`;
+  const unanswered = (await ex.execute(sql`select count(*)::int as n from clients c where ${asked}`) as unknown as { n: number }[])[0]!.n;
   if (unanswered) out.push({ code: "unanswered", severity: "medium", title: "Клієнти чекають відповіді понад годину", count: unanswered,
-    targets: await targetsFor(ex, sql`exists (select 1 from conversations cv where cv.client_id = c.id and cv.kind = 'direct'
-      and cv.last_inbound_at < ${new Date(now.getTime() - 60 * 60_000).toISOString()}::timestamptz
-      and cv.last_inbound_at >= ${new Date(now.getTime() - 7 * 86400_000).toISOString()}::timestamptz
-      and (cv.last_outbound_at is null or cv.last_outbound_at < cv.last_inbound_at)) and c.excluded_at is null`) });
+    targets: await targetsFor(ex, asked) });
 
   const dups = await count(ex.select({ n: sql<number>`count(*)::int` }).from(schema.duplicateSuggestions).where(eq(schema.duplicateSuggestions.status, "open")));
   if (dups) out.push({ code: "duplicates", severity: "low", title: "Можливі дублі клієнтів - перевірте й обʼєднайте", count: dups,

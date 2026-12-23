@@ -11,7 +11,7 @@ export type Filter = {
   directionIds?: string[]; tagCodes?: string[]; status?: ("open" | "won" | "lost")[];
   createdFrom?: string; createdTo?: string; msgFrom?: string; msgTo?: string; msgClientOnly?: boolean;
   utmSource?: string; utmMedium?: string; utmCampaign?: string; campaign?: string; geo?: string;
-  platforms?: string[]; unreadOnly?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
+  platforms?: string[]; unreadOnly?: boolean; stepDue?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
   activity?: Activity;
 };
 export type Activity = "today" | "yesterday" | "5d" | "7d" | "14d" | "30d";

@@ -253,6 +253,7 @@ export const messages = pgTable("messages", {
   index("messages_conv_time_idx").on(t.conversationId, t.sentAt),
   index("messages_client_time_idx").on(t.clientId, t.sentAt),
   index("messages_sent_idx").on(t.sentAt),
+  index("messages_created_idx").on(t.createdAt),
 ]);
 
 export const attachments = pgTable("attachments", {
@@ -387,7 +388,22 @@ export const deals = pgTable("deals", {
   advanceAmountEur: numeric("advance_amount_eur", { precision: 12, scale: 2 }),
   /** Порядок картки в колонці дошки, який менеджер задав перетягуванням (запис 85); порожньо - зверху за активністю */
   boardPosition: doublePrecision("board_position"),
+  /** Наступний крок (запис 133): коли і що зробити. auto - дату поставила CRM після нашого повідомлення без відповіді */
+  nextStepAt: ts("next_step_at"),
+  nextStepText: text("next_step_text"),
+  nextStepAuto: boolean("next_step_auto").notNull().default(false),
+  /** Скільки людей їде - з переписки або від менеджера */
+  peopleCount: integer("people_count"),
+  /** Клієнт чекає відповіді з цього часу («Дякую» і смайлики не рахуються); порожньо - не чекає */
+  askedAt: ts("asked_at"),
+  /** Коли востаннє надіслали ціну або дати (розсилки не рахуються) */
+  offeredAt: ts("offered_at"),
+  /** Остання репліка в розмові (наша або клієнта, без розсилок) і коли переписку востаннє розібрано */
+  talkedAt: ts("talked_at"),
+  signalsAt: ts("signals_at"),
 }, (t) => [
+  index("deals_asked_idx").on(t.askedAt).where(sql`asked_at is not null`),
+  index("deals_step_idx").on(t.nextStepAt).where(sql`next_step_at is not null`),
   index("deals_client_idx").on(t.clientId),
   index("deals_created_idx").on(t.createdAt),
   index("deals_updated_idx").on(t.updatedAt),
@@ -636,6 +652,26 @@ export const taskTemplates = pgTable("task_templates", {
   isActive: boolean("is_active").notNull().default(true),
   createdAt: createdAt(),
 });
+
+/** Швидкі відповіді (запис 120): заготовлені повідомлення. ownerUserId - особиста, порожньо - спільна; directionId порожньо - для всіх напрямків */
+export const quickReplies = pgTable("quick_replies", {
+  id: id(),
+  title: text("title").notNull(),
+  text: text("text").notNull(),
+  directionId: uuid("direction_id").references(() => directions.id),
+  ownerUserId: uuid("owner_user_id").references(() => users.id),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("quick_replies_owner_idx").on(t.ownerUserId)]);
+
+/** «Кого запросити» (запис 133): кого вже запросили на виїзд */
+export const departureInvites = pgTable("departure_invites", {
+  departureId: uuid("departure_id").notNull().references(() => departures.id, { onDelete: "cascade" }),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  byUserId: uuid("by_user_id").references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.departureId, t.clientId] }), index("departure_invites_client_idx").on(t.clientId)]);
 
 /** Хто зараз відкрив угоду (запис 31): одна строка на користувача, оновлюється кожні ~10 секунд */
 export const presence = pgTable("presence", {

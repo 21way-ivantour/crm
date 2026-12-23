@@ -149,7 +149,7 @@ export function DupRow({ d, onDone }: { d: Duplicate; onDone: () => void }) {
       <a href={`/clients/${d.clientA}`}><b>{d.nameA}</b></a>
       <Icon name="merge" size={16} />
       <a href={`/clients/${d.clientB}`}><b>{d.nameB}</b></a>
-      <span className="small muted" style={{ flex: 1 }}>{d.reason}</span>
+      <span className="small muted" style={{ flex: "1 1 240px" }}>{d.reason}</span>
       <button className="btn btn-sm" disabled={busy} onClick={merge}>Обʼєднати</button>
       <button className="btn btn-sm btn-ghost" disabled={busy} onClick={dismiss}>Це різні люди</button>
     </div>

@@ -164,8 +164,14 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
 
   const snapshot = { identities, conversations, touchpoints, tasks, attachments, notes, bookings, reviews, documents, kommoContacts, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, filled: Object.keys(fill), before: p };
   const [rec] = await ex.insert(schema.clientMerges).values({ primaryClientId: primaryId, mergedClientId: mergedId, reason, byUserId: actor.userId, snapshot }).returning();
+  await rereadChats(ex, [primaryId]);
   await audit(ex, actor, "client.merge", "client", primaryId, { mergedId, reason, mergeId: rec!.id });
   return rec!;
+}
+
+/** Переписка картки змінилась (обʼєднали або розділили) - обробник заново розбере її угоди (signals.ts) */
+async function rereadChats(ex: Executor, clientIds: string[]) {
+  await ex.update(schema.deals).set({ signalsAt: null }).where(and(inArray(schema.deals.clientId, clientIds), eq(schema.deals.status, "open")));
 }
 
 type MergeSnapshot = {
@@ -209,6 +215,7 @@ export async function undoMerge(ex: Executor, actor: Actor, mergeId: string) {
   }
   await ex.update(schema.clients).set({ mergedIntoId: null, deletedAt: null }).where(eq(schema.clients.id, back));
   await ex.update(schema.clientMerges).set({ undoneAt: new Date() }).where(eq(schema.clientMerges.id, mergeId));
+  await rereadChats(ex, [rec.primaryClientId, back]);
   await audit(ex, actor, "client.merge_undo", "client", rec.primaryClientId, { mergeId, restoredClientId: back });
 }
 

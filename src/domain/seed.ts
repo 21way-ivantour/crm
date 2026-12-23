@@ -24,6 +24,7 @@ export const PIPELINE_DEFS: { code: string; name: string; active?: boolean; stag
       { code: "in_work", name: "В роботі", color: "#6366F1" },
       { code: "qualification", name: "Кваліфікація", color: "#8B5CF6" },
       { code: "followup", name: "Переписка / консультація", color: "#F59E0B" },
+      { code: "sleeping", name: "Сплячі", color: "#A8A29E" },
       { code: "no_answer", name: "База клієнтів", color: "#94A3B8" },
       { code: "booking", name: "Бронь", color: "#14B8A6", active: false },
       { code: "won", name: "Успішно", kind: "won", color: "#22C55E", active: false },

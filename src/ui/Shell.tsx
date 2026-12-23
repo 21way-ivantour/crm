@@ -21,7 +21,8 @@ export const canDo = (me: Me, s: Section, a: Action = "view"): boolean => {
 export const isAdmin = (me: Me) => canDo(me, "users", "edit");
 export const canExtra = (me: Me, k: Extra) => me.permissions.extra?.[k] === true || isAdmin(me);
 
-const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; section: Section; badge?: "deals" | "tasks" | "problems"; system?: boolean }[] = [
+const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; section: Section; badge?: "today" | "deals" | "tasks" | "problems"; system?: boolean }[] = [
+  { href: "/today", label: "Сьогодні", icon: "clock", section: "deals", badge: "today" },
   { href: "/dashboard", label: "Головна", icon: "home", section: "analytics" },
   // Розділу «Чати» немає (запис 26): переписка - всередині угоди; значок на «Угодах» - угоди з непрочитаним
   { href: "/deals", label: "Угоди", icon: "board", section: "deals", badge: "deals" },

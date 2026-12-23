@@ -6,7 +6,7 @@ import type { Pipeline } from "./types";
 
 type StageEdit = { id: string | null; code: string | null; name: string; color: string; kind: "open" | "won" | "lost" };
 const KIND: Record<StageEdit["kind"], string> = { open: "Робочий", won: "Успішно", lost: "Відмова" };
-const MAIN_PROTECTED = ["subscribed", "new_inquiry", "in_work", "qualification", "followup", "no_answer", "won", "lost"];
+const MAIN_PROTECTED = ["subscribed", "new_inquiry", "in_work", "qualification", "followup", "sleeping", "no_answer", "won", "lost"];
 const isProtected = (pipelineCode: string, code: string | null) =>
   !!code && (code === "won" || code === "lost" || (pipelineCode === "main" && MAIN_PROTECTED.includes(code)));
 const PALETTE = ["#9CA3AF", "#3B82F6", "#6366F1", "#8B5CF6", "#14B8A6", "#1F9D55", "#F28C28", "#F59E0B", "#EF4444", "#EC4899"];

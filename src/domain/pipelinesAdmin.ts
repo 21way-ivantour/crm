@@ -10,7 +10,7 @@ import { audit, type Actor } from "./audit";
 import { PIPELINES, PRODUCT_STAGE, RETENTION_FIRST_STAGE, STAGE, clearRefCache } from "./refs";
 
 /** Етапи, на які спирається автоматика: перейменувати й перефарбувати можна, видалити - ні */
-export const PROTECTED_STAGES: string[] = [STAGE.subscribed, STAGE.newInquiry, STAGE.inWork, STAGE.qualification, STAGE.conversation, STAGE.clientBase, STAGE.won, STAGE.lost];
+export const PROTECTED_STAGES: string[] = [STAGE.subscribed, STAGE.newInquiry, STAGE.inWork, STAGE.qualification, STAGE.conversation, STAGE.sleeping, STAGE.clientBase, STAGE.won, STAGE.lost];
 export const isProtectedStage = (pipelineCode: string, stageCode: string) =>
   stageCode === STAGE.won || stageCode === STAGE.lost || (pipelineCode === PIPELINES.main && PROTECTED_STAGES.includes(stageCode))
   || (pipelineCode === PIPELINES.product && (Object.values(PRODUCT_STAGE) as string[]).includes(stageCode))

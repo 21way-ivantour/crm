@@ -133,7 +133,17 @@ export async function bumpDealOnInbound(ex: Executor, dealId: string, at: Date) 
   if (st.code === STAGE.subscribed) {
     return moveDeal(ex, SYSTEM, dealId, await stageId(ex, PIPELINES.main, STAGE.newInquiry), { reason: "client_wrote_after_subscription", at });
   }
+  if (st.code === STAGE.sleeping) return moveDeal(ex, SYSTEM, dealId, await stageBeforeSleep(ex, dealId, d.stageId), { reason: "woke_client", at });
   return d;
+}
+
+/** Етап, з якого угода пішла у «Сплячі» (запис 133): туди вона й повертається, коли людина написала. Невідомо - «В роботі» */
+export async function stageBeforeSleep(ex: Executor, dealId: string, sleepingId: string): Promise<string> {
+  const [h] = await ex.select({ from: schema.dealStageHistory.fromStageId }).from(schema.dealStageHistory)
+    .innerJoin(schema.stages, eq(schema.stages.id, schema.dealStageHistory.fromStageId))
+    .where(and(eq(schema.dealStageHistory.dealId, dealId), eq(schema.dealStageHistory.toStageId, sleepingId), eq(schema.stages.isActive, true)))
+    .orderBy(desc(schema.dealStageHistory.at)).limit(1);
+  return h?.from ?? stageId(ex, PIPELINES.main, STAGE.inWork);
 }
 
 /** Відповідь менеджера (з CRM або з телефону) */
@@ -146,16 +156,16 @@ export async function onManagerReply(ex: Executor, dealId: string, at: Date, use
     responsibleUserId: d.responsibleUserId ?? userId, updatedAt: new Date(),
   }).where(eq(schema.deals.id, dealId));
   const st = await stageById(ex, d.stageId);
-  if (st.code === STAGE.newInquiry || st.code === STAGE.subscribed) {
+  if (st.code === STAGE.newInquiry || st.code === STAGE.subscribed || st.code === STAGE.sleeping) {
     const pipe = await ex.query.pipelines.findFirst({ where: eq(schema.pipelines.id, d.pipelineId) });
     if (pipe?.code === PIPELINES.main) {
-      return moveDeal(ex, { userId }, dealId, await stageId(ex, PIPELINES.main, STAGE.inWork), { reason: "manager_replied", at });
+      return moveDeal(ex, { userId }, dealId, await stageId(ex, PIPELINES.main, STAGE.inWork), { reason: st.code === STAGE.sleeping ? "woke_us" : "manager_replied", at });
     }
   }
   return d;
 }
 
-const DEAL_EDITABLE = ["title", "responsibleUserId", "amountEur", "directionId", "departureId", "inquiryType", "customFields", "lostReason"] as const;
+const DEAL_EDITABLE = ["title", "responsibleUserId", "amountEur", "directionId", "departureId", "inquiryType", "customFields", "lostReason", "peopleCount"] as const;
 type DealPatch = Partial<Record<(typeof DEAL_EDITABLE)[number], unknown>>;
 
 export async function updateDeal(ex: Executor, actor: Actor, dealId: string, patch: DealPatch, expected?: DealPatch) {
@@ -225,6 +235,7 @@ export type BoardCard = {
   id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
   inquiryType: InquiryType | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
+  askedAt: string | null; nextStepAt: string | null; nextStepText: string | null; nextStepAuto: boolean;
 };
 export type BoardColumn = { stageId: string; total: number; sum: number; cards: BoardCard[] };
 
@@ -246,6 +257,7 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
         ${schema.clients.avatarUrl} as client_avatar, ${schema.deals.directionId} as direction_id, ${schema.deals.title} as title, ${schema.deals.inquiryType}::text as inquiry_type,
         ${schema.deals.amountEur} as amount_eur, ${schema.deals.advancePaidAt} as advance_paid_at, ${schema.deals.lastActivityAt} as last_activity_at,
         ${schema.deals.unreadCount} as unread_count, ${schema.deals.responsibleUserId} as responsible_user_id,
+        ${schema.deals.askedAt} as asked_at, ${schema.deals.nextStepAt} as next_step_at, ${schema.deals.nextStepText} as next_step_text, ${schema.deals.nextStepAuto} as next_step_auto,
         row_number() over (partition by ${schema.deals.stageId} order by ${BOARD_ORDER}) as rn,
         count(*) over (partition by ${schema.deals.stageId}) as total,
         coalesce(sum(${schema.deals.amountEur}) filter (where ${schema.deals.advancePaidAt} is not null) over (partition by ${schema.deals.stageId}), 0) as sum
@@ -254,6 +266,7 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
     select x.id, x.stage_id as "stageId", x.client_id as "clientId", x.client_name as "clientName", x.client_avatar as "clientAvatar", dir.name as direction, x.title,
       x.inquiry_type as "inquiryType", x.amount_eur as "amountEur", x.advance_paid_at as "advancePaidAt", x.last_activity_at as "lastActivityAt",
       x.unread_count as "unreadCount", x.responsible_user_id as "responsibleUserId", lm.text as "lastText", lm.direction as "lastDir",
+      x.asked_at as "askedAt", x.next_step_at as "nextStepAt", x.next_step_text as "nextStepText", x.next_step_auto as "nextStepAuto",
       x.total::int as total, x.sum::float as sum
     from x left join directions dir on dir.id = x.direction_id
     left join lateral (

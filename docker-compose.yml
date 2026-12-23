@@ -36,6 +36,7 @@ services:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     volumes:
       - files:/app/storage
+      - backups:/app/backups:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -52,6 +53,25 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  # Нічна копія бази і файлів: щоночі нова замінює стару (scripts/backup.sh)
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: sh /backup.sh
+    environment:
+      PGHOST: db
+      PGUSER: crm
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: crm
+    volumes:
+      - backups:/backups
+      - files:/files
+      - ./scripts/backup.sh:/backup.sh:ro
+      - ./scripts/restore.sh:/restore.sh:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
 volumes:
   pgdata:
   files:
+  backups:

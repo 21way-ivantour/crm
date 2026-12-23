@@ -12,6 +12,8 @@ export const STAGE = {
   followup: "followup", noAnswer: "no_answer", booking: "booking", won: "won", lost: "lost",
   /** Запис 100: «Переписка / консультація» (код лишився від «Фоллоуап») і «База клієнтів» (код від «Не відповідає») */
   conversation: "followup", clientBase: "no_answer",
+  /** Запис 133: 30 днів тиші */
+  sleeping: "sleeping",
 } as const;
 
 /** Етапи воронки «Продукт» (записи 34, 100): Оплата (код booking) → В турі → Відгук. paidFull, inGroup, won - лише історія */

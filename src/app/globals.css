@@ -328,6 +328,17 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 .composer textarea { flex: 1; resize: none; border: 1px solid var(--hairline); border-radius: var(--r-lg); padding: 9px 16px; min-height: var(--h); max-height: 160px; outline: none; }
 .composer textarea:focus { border-color: var(--ink); }
 .composer.note-mode textarea { background: var(--note); }
+.quick-toggle { margin-left: auto; }
+.quick { border: 1px solid var(--hairline); border-radius: var(--r-md); overflow: hidden; }
+.quick-head { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; padding: 10px; border-bottom: 1px solid var(--hairline-soft); }
+.quick-list { max-height: 300px; overflow: auto; padding: 4px 10px 10px; }
+.quick-group { font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 10px 4px 4px; }
+.quick-row { display: flex; align-items: center; gap: 8px; padding: 8px 4px; border-top: 1px solid var(--hairline-soft); }
+.quick-group + .quick-row { border-top: 0; }
+.quick-body { flex: 1; min-width: 0; }
+.quick-body b { font-weight: 600; }
+.quick-body .pill { margin-left: 8px; }
+.quick-text { font-size: var(--fs-13); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .send, .attach { width: var(--h); height: var(--h); border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; padding: 0; }
 .send { border: 0; background: var(--accent); color: #fff; }
 .send:hover:not(:disabled) { background: var(--accent-active); }
@@ -462,6 +473,36 @@ a.ig-card:hover { border-color: var(--border-strong); }
 .tpl-row { display: grid; grid-template-columns: 1fr 230px 32px; gap: 10px; align-items: center; margin-bottom: 8px; }
 .tpl-due { display: grid; grid-template-columns: auto 64px 1fr; gap: 6px; align-items: center; }
 
+/* ---------- «Сьогодні» і наступний крок (запис 133) ---------- */
+.today-list { padding: 0; margin-bottom: 20px; }
+.today-list > header { display: flex; align-items: center; gap: 10px; padding: 16px 20px 12px; }
+.today-none { padding: 0 20px 16px; color: var(--muted); }
+.today-more { margin: 8px 12px 12px; }
+.today-row { display: grid; grid-template-columns: 32px 220px minmax(0, 1fr) 96px 56px auto; gap: 14px; align-items: center; padding: 10px 20px; border-top: 1px solid var(--hairline-soft); cursor: pointer; }
+.today-row:hover { background: var(--surface-soft); }
+.today-row.task { grid-template-columns: 22px minmax(0, 1fr) 96px 56px; }
+.today-row.plain { cursor: default; }
+.today-who { min-width: 0; }
+.today-name { display: block; font-weight: 600; color: var(--ink); text-decoration: none; }
+.today-text { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.today-text b { font-weight: 600; margin-right: 8px; }
+.today-when { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.today-user { display: grid; place-items: center; }
+.today-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 178px; }
+.today-row .check { color: transparent; }
+.today-row .check:hover:not(:disabled) { color: var(--ink); }
+.late { color: var(--error); font-weight: 600; }
+.invite-bar { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; min-height: var(--h-sm); }
+.today-row.invite { grid-template-columns: 16px 32px 220px minmax(0, 1fr) 170px 80px 32px auto; }
+.today-row.invite:first-child { border-top: 0; }
+.today-row.invite.off { opacity: .55; }
+.step-line { display: grid; grid-template-columns: minmax(0, 1fr) 148px; gap: 8px; }
+.step-chips { margin-top: 8px; gap: 6px; }
+.step-chips .chip { padding: 0 10px; }
+.grid-people { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 10px; }
+.deal-step { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--fs-13); color: var(--body); min-width: 0; }
+.deal-step.late { color: var(--error); }
+
 /* ---------- Виїзди: колір рядка - заповнення або стан оплати (записи 102-103) ---------- */
 .page-wide { max-width: none; }
 .zone-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin: 0 0 12px; color: var(--muted); }
@@ -479,7 +520,7 @@ a.ig-card:hover { border-color: var(--border-strong); }
 .table tr.pay-cancelled > td { color: var(--muted); text-decoration: line-through; }
 .dep-title { font-weight: 600; }
 .dep-title:hover { text-decoration: underline; }
-.dep-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.dep-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .dep-stats > div { border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
 .dep-stats b { font-size: var(--fs-18); font-weight: 600; font-variant-numeric: tabular-nums; }
 .sheet-wrap { overflow: auto; border: 1px solid var(--hairline); border-radius: var(--r-sm); max-height: calc(100vh - 260px); }

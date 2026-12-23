@@ -17,7 +17,7 @@ export const SENSITIVE = ["passport", "contacts", "payments", "health"] as const
 export type Sensitive = (typeof SENSITIVE)[number];
 
 /** Окремі галочки в картці користувача (не прив'язані до розділу) */
-export const EXTRA = ["pipelines_setup", "task_templates", "exclude_contacts"] as const;
+export const EXTRA = ["pipelines_setup", "task_templates", "exclude_contacts", "quick_replies"] as const;
 export type Extra = (typeof EXTRA)[number];
 
 export const permissionsSchema = z.object({
@@ -113,7 +113,7 @@ export const DEFAULT_ROLES: { code: string; name: string; permissions: Permissio
     code: "sales_head", name: "Керівник відділу продажу",
     permissions: {
       sections: { ...allSections(all), settings: viewOnly, users: viewOnly, automations: viewOnly },
-      scope: "all", pipelines: "*", channels: "*", sensitive: sens(true), extra: { task_templates: true, exclude_contacts: true, pipelines_setup: true },
+      scope: "all", pipelines: "*", channels: "*", sensitive: sens(true), extra: { task_templates: true, exclude_contacts: true, pipelines_setup: true, quick_replies: true },
     },
   },
   {

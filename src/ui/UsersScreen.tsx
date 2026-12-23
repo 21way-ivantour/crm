@@ -9,7 +9,7 @@ import type { UserLite } from "./types";
 import { useData } from "./useData";
 
 type Perms = { sections: Record<string, string[]>; scope: string; pipelines: "*" | string[]; channels: "*" | string[]; sensitive: Record<string, boolean>; extra?: Record<string, boolean> };
-const EXTRA_LABEL: Record<string, string> = { pipelines_setup: "Налаштування воронок", task_templates: "Шаблони задач", exclude_contacts: "Позначати «Поза воронкою»" };
+const EXTRA_LABEL: Record<string, string> = { pipelines_setup: "Налаштування воронок", task_templates: "Шаблони задач", exclude_contacts: "Позначати «Поза воронкою»", quick_replies: "Спільні швидкі відповіді" };
 type Role = { id: string; code: string; name: string; permissions: Perms; isSystem: boolean; usersCount: number };
 type RolesRef = { roles: Role[]; sections: string[]; actions: string[]; sensitive: string[] };
 type User = {

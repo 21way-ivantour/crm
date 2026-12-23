@@ -3,6 +3,10 @@
  * Лише читання. Нейромережа має повний доступ до даних CRM, включно з перепискою всіх каналів (рішення власника 19.12.2026).
  * Ключ - у адресі коннектора (налаштування MCP_TOKEN на «Інтеграціях»).
  */
+import { DEFAULT_ROLES, permissionsSchema } from "../lib/permissions";
+import { backupState } from "./backup";
+import { inviteList } from "./invite";
+import { todayData } from "./today";
 import { guideStats } from "./guides";
 import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
@@ -40,7 +44,8 @@ async function findDeals(ex: Executor, a: Json) {
   const silent = Number(a.silent_days) || 0;
   return ex.execute(sql`select d.id, d.title, d.status, p.name as pipeline, st.name as stage, dir.name as direction, dep.title as departure, dep.start_date,
       cl.id as client_id, cl.display_name as client, cl.primary_phone as phone, u.full_name as responsible, d.inquiry_type as source,
-      d.amount_eur, d.advance_paid_at, d.created_at, d.last_activity_at, d.lost_reason,
+      d.amount_eur, d.advance_paid_at, d.created_at, d.last_activity_at, d.lost_reason, d.people_count,
+      d.asked_at as waiting_reply_since, d.offered_at as price_or_dates_sent_at, d.next_step_at, d.next_step_text, d.next_step_auto,
       (select max(c.last_inbound_at) from conversations c where c.client_id = cl.id) as last_inbound_at,
       (select max(c.last_outbound_at) from conversations c where c.client_id = cl.id) as last_outbound_at,
       (select string_agg(t.name, ', ') from deal_tags dt join tags t on t.id = dt.tag_id where dt.deal_id = d.id) as tags
@@ -58,6 +63,9 @@ async function findDeals(ex: Executor, a: Json) {
       ${silent ? sql`and coalesce((select max(c.last_inbound_at) from conversations c where c.client_id = cl.id), d.created_at) < now() - make_interval(days => ${silent})` : sql``}
     order by d.last_activity_at desc limit ${limit}`);
 }
+
+/** Коннектор читає всі дані CRM (рішення власника 19.12) */
+const ALL = { id: "00000000-0000-0000-0000-000000000000", permissions: permissionsSchema.parse(DEFAULT_ROLES[0]!.permissions) };
 
 const TOOLS: Tool[] = [
   {
@@ -158,6 +166,33 @@ const TOOLS: Tool[] = [
     description: "Стан звʼязку з Kommo: скільки людей і чатів знайдено, звʼязано, догружено повідомлень; чи є доступ до історії чатів і помилки.",
     inputSchema: { type: "object", properties: {} },
     run: (ex) => kommoPeopleStatus(ex),
+  },
+  {
+    name: "today",
+    description: "Екран «Сьогодні»: хто чекає відповіді, хто отримав ціну або дати й замовк, чий наступний крок настав, задачі на сьогодні.",
+    inputSchema: { type: "object", properties: { limit: { type: "number", description: "Скільки рядків у кожному списку (типово 50)" } } },
+    run: (ex, a) => { const l = n(a.limit, 50, 300); return todayData(ex, ALL, { mine: false, tasks: true, limits: { asked: l, offered: l, steps: l, tasks: l } }); },
+  },
+  {
+    name: "who_to_invite",
+    description: "Кого запросити у виїзд: люди, які питали про цей напрямок і не купили (угоди, реклама, турові воронки Kommo), з останнім повідомленням.",
+    inputSchema: { type: "object", properties: { departure_id: { type: "string", description: "ID виїзду з list_departures" }, limit: { type: "number" } }, required: ["departure_id"] },
+    run: async (ex, a) => { const r = await inviteList(ex, ALL, String(a.departure_id)); return { ...r, rows: r.rows.slice(0, n(a.limit, 100, 1500)) }; },
+  },
+  {
+    name: "crm_status",
+    description: "Стан CRM: нічна копія бази, скільки угод уже розібрано за перепискою, скільки чекають відповіді, з наступним кроком і «Сплячих», підказки «та сама людина».",
+    inputSchema: { type: "object", properties: {} },
+    run: async (ex) => {
+      const [deals] = await ex.execute(sql`select count(*)::int as open_deals, count(*) filter (where d.signals_at is null)::int as not_read_yet, count(*) filter (where d.asked_at is not null)::int as waiting_reply,
+          count(*) filter (where d.offered_at is not null)::int as got_price_or_dates, count(*) filter (where d.next_step_at is not null)::int as with_next_step, count(*) filter (where d.next_step_at is not null and not d.next_step_auto)::int as with_manager_step,
+          count(*) filter (where d.direction_id is not null)::int as with_direction, count(*) filter (where d.departure_id is not null)::int as with_departure, count(*) filter (where d.people_count is not null)::int as with_people_count,
+          count(*) filter (where s.code = 'sleeping')::int as sleeping
+        from deals d join stages s on s.id = d.stage_id where d.status = 'open' and d.deleted_at is null`) as unknown as object[];
+      const twins = await ex.execute(sql`select status, count(*)::int as n from duplicate_suggestions where reason like '%домовились про Telegram%' group by 1`);
+      const [quick] = await ex.execute(sql`select count(*)::int as n from quick_replies`) as unknown as { n: number }[];
+      return { backup: await backupState(ex), deals, telegram_pairs: twins, quick_replies: quick?.n ?? 0 };
+    },
   },
   {
     name: "pipeline_summary",

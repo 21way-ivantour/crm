@@ -10,6 +10,7 @@ import { api, ApiError } from "./api";
 import { toast } from "./components";
 import { useData } from "./useData";
 import { useStored } from "./useData";
+import { InviteList } from "./InviteList";
 
 type Dep = {
   departure: { id: string; title: string; startDate: string | null; endDate: string | null; seatLimit: number | null; priceEur: string | null };
@@ -108,10 +109,12 @@ export function DepartureScreen({ id }: { id: string }) {
   const tabs = useTabs();
   const { data: deps } = useData<Dep[]>("/api/departures");
   const { data, reload } = useData<Member[]>(`/api/departures/${id}/travellers`, 60000);
-  const canEdit = canDo(useMe(), "bookings", "edit");
+  const me = useMe();
+  const canEdit = canDo(me, "bookings", "edit");
   const [sort, setSort] = useStored<{ key: string; dir: 1 | -1 }>("crm.dep.sort", { key: "contractNo", dir: 1 });
   const [showCancelled, setShowCancelled] = useState(false);
   const [deals, setDeals] = useState(false);
+  const [view, setView] = useState<"people" | "invite">("people");
   const dep = deps?.find((d) => d.departure.id === id);
   const rows = useMemo(() => {
     const col = COLS.find((c) => c.key === sort.key) ?? COLS[0]!;
@@ -134,12 +137,19 @@ export function DepartureScreen({ id }: { id: string }) {
           <div className="crumbs"><Link href="/departures">Виїзди</Link>{dep?.direction ? ` / ${dep.direction}` : ""}</div>
           <h1 className="ellipsis">{title}</h1>
         </div>
+        {canDo(me, "deals") && (
+          <div className="seg">
+            <button className={view === "people" ? "on" : ""} onClick={() => setView("people")}>Туристи</button>
+            <button className={view === "invite" ? "on" : ""} onClick={() => setView("invite")}>Кого запросити</button>
+          </div>
+        )}
         <button className="btn btn-ghost" onClick={() => setDeals(true)}>Угоди виїзду</button>
         <button className="btn" disabled={!rows.length} onClick={() => download(title, rows)}>Завантажити для Excel</button>
       </div>
       {dep && (
         <div className="dep-stats">
           <div><span className="small muted">Людей</span><b>{people.length}{dep.departure.seatLimit ? <span className="muted"> з {dep.departure.seatLimit}</span> : null}</b></div>
+          {dep.departure.seatLimit ? <div><span className="small muted">Вільно місць</span><b>{Math.max(0, dep.departure.seatLimit - dep.booked)}</b></div> : null}
           <div><span className="small muted">Дітей</span><b>{people.filter((m) => m.status === "Дитина").length}</b></div>
           <div><span className="small muted">Сплачено</span><b>{eur(dep.paidEur)}</b></div>
           <div><span className="small muted">{Number(dep.expectedEur) < 0 ? "Переплата" : "Ще очікуємо"}</span><b>{eur(Math.abs(Number(dep.expectedEur)))}</b></div>
@@ -147,6 +157,7 @@ export function DepartureScreen({ id }: { id: string }) {
           <div><span className="small muted">Цікавляться</span><b>{dep.openDeals}</b></div>
         </div>
       )}
+      {view === "invite" ? <InviteList departureId={id} /> : <>
       <div className="zone-legend small">
         <span><i className="zone-dot pay-overdue" />прострочено</span><span><i className="zone-dot pay-waiting" />очікує оплати</span>
         <span><i className="zone-dot pay-paid" />сплачено</span><span><i className="zone-dot pay-cancelled" />відміна</span>
@@ -190,6 +201,7 @@ export function DepartureScreen({ id }: { id: string }) {
           </table>
         </div>
       )}
+      </>}
       {deals && <DepartureDealsModal id={id} title={title} onClose={() => setDeals(false)} />}
     </div>
   );

@@ -25,10 +25,14 @@ import { runMissedMailings } from "../domain/ingest";
 import { runOldMailings } from "../domain/mailing";
 import { dedupeConversations } from "../domain/dedupe";
 import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
+import { runSignals, runSleeping } from "../domain/signals";
+import { runTelegramTwins } from "../domain/telegramTwins";
 
 let stopping = false;
 /** Архів ще має що звʼязувати - не чекаємо наступних 10 хвилин */
 let archiveMore = false;
+/** Порція «Сплячих» була повна - продовжуємо одразу */
+let asleepMore = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function tick(n: number) {
@@ -67,6 +71,11 @@ async function tick(n: number) {
   // Реклама за заготовленими текстами і напрямки угод (записи 83-84) - порціями, поки є що перевіряти
   if (n % 10 === 6) history += await runCtaBackfill(db).then((r) => r.checked).catch((e) => { console.error("Заготовлені тексти реклами:", e); return 0; });
   if (n % 10 === 9) history += await runDirectionBackfill(db).then((r) => r.checked).catch((e) => { console.error("Напрямки угод:", e); return 0; });
+  // Хто чекає відповіді, наступний крок, поля угоди з переписки; угоди без переписки 30 днів - у «Сплячі» (запис 133)
+  if (n % 3 === 0) history += await runSignals(db).catch((e) => { console.error("Переписка угод:", e); return 0; });
+  if (asleepMore || n % 600 === 350 || n === 90) asleepMore = (await runSleeping(db).catch((e) => { console.error("Сплячі угоди:", e); return 0; })) >= 200;
+  // Instagram і Telegram однієї людини - підказка менеджеру (запис 134), приблизно раз на 5 хв
+  if (n % 150 === 75) await runTelegramTwins(db).catch((e) => console.error("Telegram і Instagram однієї людини:", e));
   if (n % 30 === 17) await runKommoNameMatch().catch((e) => console.error("Kommo: збіг імен", e));
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
