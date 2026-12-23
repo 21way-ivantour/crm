@@ -5,7 +5,7 @@
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
-import { datesIn, hasOffer, isNoise, mentionsNewYear, peopleIn } from "../lib/chatFacts";
+import { datesIn, hasOffer, isNoise, isRefusal, mentionsNewYear, peopleIn } from "../lib/chatFacts";
 import { countriesIn, sameCountry } from "../lib/countries";
 import { addDays, kyivDay, kyivTime } from "../lib/kyiv";
 import { matchCta } from "./cta";
@@ -18,6 +18,8 @@ import { loadDirections, matchDirection } from "./touchpoints";
 const DAY = 86400_000;
 /** Через скільки днів нагадати, якщо людина мовчить: після 1-го, 2-го і кожного наступного нашого повідомлення поспіль */
 const GAPS = [2, 5, 14];
+/** Хто відмовився чи відклав, тому нагадуємо не раніше */
+const REFUSED_GAP = 14;
 /** Тиша, після якої угода переходить у «Сплячі» */
 export const SLEEP_DAYS = 30;
 /** Скільки останніх повідомлень людини читаємо */
@@ -48,7 +50,7 @@ export async function chatOf(ex: Executor, clientIds: string[], depth = DEPTH): 
   return out;
 }
 
-export type Reading = { askedAt: Date | null; asked: ChatMsg | null; offeredAt: Date | null; talkedAt: Date | null; lastIn: Date | null; lastOut: Date | null; followUps: number };
+export type Reading = { askedAt: Date | null; asked: ChatMsg | null; offeredAt: Date | null; talkedAt: Date | null; lastIn: Date | null; lastOut: Date | null; followUps: number; refused: boolean };
 
 /** Розбір розмови. Розсилки й відповіді ботів не рахуються: на них людина не відповідала, і запитання вони не закривають */
 export function readChat(msgs: ChatMsg[], ignoredAt: Date | null = null): Reading {
@@ -62,6 +64,7 @@ export function readChat(msgs: ChatMsg[], ignoredAt: Date | null = null): Readin
     askedAt: waiting[0]?.at ?? null, asked: waiting.at(-1) ?? null,
     offeredAt: talk.filter((m) => m.direction === "out" && hasOffer(m.text)).at(-1)?.at ?? null,
     talkedAt: talk.at(-1)?.at ?? null, lastIn, lastOut, followUps: Math.max(0, new Set(after.map((m) => kyivDay(m.at))).size - 1),
+    refused: isRefusal(ins.filter((m) => !isNoise(m)).at(-1)?.text),
   };
 }
 
@@ -69,7 +72,7 @@ export function readChat(msgs: ChatMsg[], ignoredAt: Date | null = null): Readin
 export function autoStep(r: Reading, now = new Date()): Date | null {
   if (r.askedAt || !r.lastOut || !r.lastIn || !r.talkedAt) return null;
   if (+now - +r.talkedAt > SLEEP_DAYS * DAY || +r.talkedAt - +r.lastIn > 60 * DAY) return null;
-  return kyivTime(addDays(kyivDay(r.talkedAt), GAPS[Math.min(r.followUps, GAPS.length - 1)]!), STEP_HOUR);
+  return kyivTime(addDays(kyivDay(r.talkedAt), r.refused ? REFUSED_GAP : GAPS[Math.min(r.followUps, GAPS.length - 1)]!), STEP_HOUR);
 }
 
 type Dir = { id: string; name: string; aliases: string[] };

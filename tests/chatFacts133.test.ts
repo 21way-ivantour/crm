@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { datesIn, hasOffer, isNoise, mentionsNewYear, peopleIn } from "../src/lib/chatFacts";
+import { datesIn, hasOffer, isNoise, isRefusal, mentionsNewYear, peopleIn } from "../src/lib/chatFacts";
 
 describe("Що видно з тексту повідомлення (запис 133)", () => {
   it("подяка і смайлики відповіді не чекають, запитання - чекає", () => {
@@ -11,6 +11,11 @@ describe("Що видно з тексту повідомлення (запис 1
     expect(isNoise({ text: null, type: "reaction" })).toBe(true);
     expect(isNoise({ text: null, story: "mention", files: 1 })).toBe(true);
     expect(isNoise({ text: null, files: 1 })).toBe(false); // голосове чи фото може бути запитанням
+  });
+
+  it("відмова або «пізніше»", () => {
+    for (const t of ["Дякую, але поки що ні🫶", "Ні, поки дякую за інформацію", "Нажаль в ці дати не можу", "Дякую, нажаль, я пасс", "На жаль, не зможу", "Наразі ні", "Поки не планую", "Іншим разом"]) expect(isRefusal(t), t).toBe(true);
+    for (const t of ["Ні, вперше", "Не можу відкрити посилання", "А якщо в ці дати не можу?", "Ніколи не була в Ісландії", "Дякую", "Поки думаю", "Так, хочу", null]) expect(isRefusal(t), String(t)).toBe(false);
   });
 
   it("дати", () => {

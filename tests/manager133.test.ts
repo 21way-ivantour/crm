@@ -6,7 +6,7 @@ import { mergeClients } from "../src/domain/clients";
 import { moveDeal, updateDeal } from "../src/domain/deals";
 import { ingest } from "../src/domain/ingest";
 import { stageId } from "../src/domain/refs";
-import { refreshSignals, runSignals, runSleeping } from "../src/domain/signals";
+import { autoStep, readChat, refreshSignals, runSignals, runSleeping } from "../src/domain/signals";
 import { generateAutoTasks } from "../src/domain/tasks";
 import { askedCount, setStep, todayData } from "../src/domain/today";
 import { addDays, kyivDay, kyivTime } from "../src/lib/kyiv";
@@ -21,6 +21,14 @@ const deal = async (clientId: string) => (await dealsOf(clientId))[0]!;
 const direction = async (code: string) => (await db.query.directions.findFirst({ where: eq(schema.directions.code, code) }))!;
 
 describe("хто чекає відповіді", () => {
+  it("хто відмовився, тому нагадати через 14 днів, а не через 2", () => {
+    const at = (h: number) => new Date(Date.now() - h * 3600_000);
+    const m = (direction: "in" | "out", text: string, h: number) => ({ id: text, clientId: "c", direction, auto: false, mailing: false, text, at: at(h), type: null, story: null, post: null, files: 0 });
+    const days = (last: string) => { const r = readChat([m("in", "Скільки коштує?", 9), m("out", "2 690 €", 8), m("in", last, 7), m("out", "Гарного дня!", 6), m("in", "Дякую", 5)]); return Math.round((+autoStep(r)! - +at(5)) / 86400_000); };
+    expect(days("Подумаю ще")).toBeLessThanOrEqual(3);
+    expect(days("Дякую, але поки що ні")).toBeGreaterThanOrEqual(13);
+  });
+
   it("питання чекає, подяка і смайлик - ні; відповідь закриває питання", async () => {
     const c = await say("a", "Скільки коштує тур?", ago(0, -60));
     expect((await deal(c)).d.askedAt).not.toBeNull();
