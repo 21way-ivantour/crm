@@ -745,14 +745,27 @@ function MarketingCard({ card, deal, analytics, onOpenDeal }: { card: ClientCard
 }
 
 function JourneyCard({ card, onOpenDeal }: { card: ClientCard; onOpenDeal: (id: string) => void }) {
-  const steps = [...card.touchpoints].sort((a, b) => +new Date(a.occurredAt) - +new Date(b.occurredAt));
+  const steps = [...card.touchpoints.map((t) => ({ at: t.occurredAt, t, k: null })), ...(card.kommo ?? []).map((k) => ({ at: k.createdAt, t: null, k }))]
+    .sort((a, b) => +new Date(a.at) - +new Date(b.at));
   const dealTitle = (id: string | null) => card.deals.find((d) => d.id === id)?.title ?? null;
   return (
     <div>
       <div className="fold-sub">Шлях клієнта</div>
       {steps.length === 0 && <div className="small muted">Кроків ще немає</div>}
       <ol className="journey">
-        {steps.map((t) => {
+        {steps.map(({ t, k }) => {
+          if (!t) return (
+            <li key={`k${k!.id}`}>
+              <span className="journey-dot" />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <b className="small">Kommo · {k!.pipeline.replace(/_/g, " ")}</b>
+                  <span className="small muted">{new Date(k!.createdAt).toLocaleDateString("uk-UA")}</span>
+                </div>
+                {k!.status && <div className="small muted ellipsis" title={k!.status}>{k!.status}</div>}
+              </div>
+            </li>
+          );
           const extra = [t.audience && t.audience !== "other" ? AUDIENCE_UA[t.audience] : null, t.campaignName, t.adTitle].filter(Boolean).join(" · ");
           return (
             <li key={t.id}>

@@ -164,6 +164,8 @@ export const channelIdentities = pgTable("channel_identities", {
   /** true, якщо externalUserId тимчасовий (наприклад, з ChatPlace до першого повідомлення) */
   isProvisional: boolean("is_provisional").notNull().default(false),
   username: text("username"),
+  /** Архів Instagram: назва папки розмови - транслітероване імʼя, а не нік. Для пошуку збігів, на екрані не показуємо (запис 129) */
+  folderName: text("folder_name"),
   displayName: text("display_name"),
   phone: text("phone"),
   avatarUrl: text("avatar_url"),
@@ -693,6 +695,66 @@ export const kommoJobs = pgTable("kommo_jobs", {
   startedByUserId: uuid("started_by_user_id").references(() => users.id),
   createdAt: createdAt(),
   finishedAt: ts("finished_at"),
+});
+
+// ---------- Звʼязок з Kommo (запис 129): люди й чати всіх воронок, щоб CRM упізнавала своїх контактів ----------
+export const kommoContactsTable = pgTable("kommo_contacts", {
+  contactId: integer("contact_id").primaryKey(),
+  name: text("name"),
+  phones: jsonb("phones").$type<string[]>().notNull().default([]),
+  emails: jsonb("emails").$type<string[]>().notNull().default([]),
+  telegram: text("telegram"),
+  instagram: text("instagram"),
+  clientId: uuid("client_id").references(() => clients.id),
+  createdAt: ts("created_at"),
+  /** Коли перевірено, чи є ця людина в CRM */
+  checkedAt: ts("checked_at"),
+}, (t) => [index("kommo_contacts_client_idx").on(t.clientId)]);
+
+export const kommoLeadsTable = pgTable("kommo_leads", {
+  leadId: integer("lead_id").primaryKey(),
+  contactId: integer("contact_id"),
+  pipelineId: integer("pipeline_id").notNull(),
+  pipeline: text("pipeline").notNull(),
+  status: text("status").notNull(),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+}, (t) => [index("kommo_leads_contact_idx").on(t.contactId)]);
+
+/** Розмови Kommo: один чат (chatId) з часом ділиться на кілька розмов (talkId) */
+export const kommoTalks = pgTable("kommo_talks", {
+  talkId: integer("talk_id").primaryKey(),
+  chatId: text("chat_id").notNull(),
+  contactId: integer("contact_id"),
+  leadId: integer("lead_id"),
+  origin: text("origin"),
+  sourceId: integer("source_id"),
+  createdAt: ts("created_at"),
+  /** Коли тексти цієї розмови звірено з CRM і догружено */
+  historyAt: ts("history_at"),
+}, (t) => [index("kommo_talks_chat_idx").on(t.chatId), index("kommo_talks_contact_idx").on(t.contactId)]);
+
+/** Час кожного повідомлення в Kommo (до секунди) - за ним чат Kommo збігається з чатом месенджера */
+export const kommoMessages = pgTable("kommo_messages", {
+  eventId: text("event_id").primaryKey(),
+  talkId: integer("talk_id").notNull(),
+  direction: directionEnum("direction").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [index("kommo_messages_at_idx").on(t.at), index("kommo_messages_talk_idx").on(t.talkId, t.at)]);
+
+/** Той самий чат у CRM і в Kommo - знайдено за часом повідомлень. Після злиття розмов дивимось на conversations.merged_into_id */
+export const kommoChatLinks = pgTable("kommo_chat_links", {
+  chatId: text("chat_id").notNull(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id),
+  hits: integer("hits").notNull(),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.chatId, t.conversationId] }), index("kommo_chat_links_conv_idx").on(t.conversationId)]);
+
+/** Стан фонових процесів, які йдуть частинами */
+export const syncState = pgTable("sync_state", {
+  key: text("key").primaryKey(),
+  data: jsonb("data").notNull().default({}),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const importItems = pgTable("import_items", {

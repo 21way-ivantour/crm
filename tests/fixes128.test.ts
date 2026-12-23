@@ -99,7 +99,7 @@ describe("запис 128: розсилки", () => {
     for (const c of people) expect(await open(c)).toHaveLength(0);
     await ingest(igMessage({ user: "m2", text: "Цікаво, розкажіть про Японію" }));
     const [deal] = await open(people[1]!);
-    expect(deal!.d.inquiryType).toBe("organic");
+    expect(deal!.d.inquiryType).toBe("repeat");
     expect(await dealTags(deal!.d.id)).toContain("mailing");
     expect(await open(people[0]!)).toHaveLength(0);
   });

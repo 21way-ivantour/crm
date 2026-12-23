@@ -17,6 +17,7 @@ import { pick, str, toDate } from "../connectors/util";
 import { aliasConversation, applyAdToDeal, applyEvent, isAdInquiry, resolveIdentity } from "./ingest";
 import { createDeal, findOpenDeal, hasEarlierDeals, tagDeal } from "./deals";
 import { SYSTEM } from "./audit";
+import { fixFirstContact } from "./firstContact";
 import { detectMailing } from "./mailing";
 import { STAGE } from "./refs";
 import { adForShare } from "./adMatch";
@@ -105,6 +106,7 @@ export async function backfillConversation(conv: Conv, account: Account) {
   // Псевдонім чату (запис 128): повідомлення лягли в основну розмову - угоду й рекламу перевіряємо по ній
   if (conv.mergedIntoId) await db.update(schema.conversations).set({ historySyncedAt: new Date(), historyAttempts: 0 }).where(eq(schema.conversations.id, conv.id));
   await db.transaction((tx) => afterHistory(tx, conv.mergedIntoId ?? conv.id, account, referral));
+  if (conv.clientId) await fixFirstContact(db, conv.clientId);
   return count;
 }
 

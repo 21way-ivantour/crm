@@ -28,6 +28,7 @@ export type ClientCard = {
   deals: Deal[]; touchpoints: Touchpoint[]; tags: { code: string; name: string; color: string | null }[];
   merges: { id: string; mergedClientId: string; mergedName: string; reason: string; createdAt: string }[];
   passport?: Passport | null; hasPassport?: boolean;
+  kommo?: { id: number; pipeline: string; status: string; createdAt: string }[];
 };
 export type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
 export type Duplicate = { id: string; clientA: string; clientB: string; nameA: string; nameB: string; reason: string; createdAt: string };

@@ -1,15 +1,17 @@
 /**
  * Автозвʼязка людей (запис 62): клієнт з таблиці бронювань / Kommo і його переписка з Telegram, Instagram
  * - одна картка, якщо збігається сильний ключ: нік Telegram, нік Instagram або телефон.
- * Імена не використовуються (однакові ПІБ у різних людей). Не склеюємо: двох людей з різними кодами таблиці
- * або різними контактами Kommo, дітей (у них телефон батьків), картки «Поза воронкою».
+ * Імена не використовуються (однакові ПІБ у різних людей). Не склеюємо: двох людей з різними кодами таблиці,
+ * дітей (у них телефон батьків), картки «Поза воронкою».
  * Кожне склеювання записується в історію обʼєднань і його можна скасувати в картці клієнта.
  */
 import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
 import { SYSTEM } from "./audit";
-import { mergeClients } from "./clients";
+import { mergeClients, suggestDuplicate } from "./clients";
+import { isPlaceholderName } from "./ingest";
 
+const PHONE = "однаковий телефон";
 type Pair = { a: string; b: string; why: string };
 
 export async function autoLinkClients(ex: Executor, limit = 200) {
@@ -32,29 +34,47 @@ export async function autoLinkClients(ex: Executor, limit = 200) {
     join clients cx on cx.id = x.client_id join clients cy on cy.id = y.client_id
     where x.kind = 'phone' and x.origin <> 'text' and y.origin <> 'text' and cx.deleted_at is null and cy.deleted_at is null
     limit ${limit}`) as unknown as { a: string; b: string }[];
-  pairs.push(...phones.map((r) => ({ ...r, why: "однаковий телефон" })));
+  pairs.push(...phones.map((r) => ({ ...r, why: PHONE })));
 
   let merged = 0, skipped = 0;
   const gone = new Set<string>();
   for (const p of pairs) {
     if (merged >= limit) break;
     if (gone.has(p.a) || gone.has(p.b)) continue;
-    const info = await ex.execute(sql`select c.id, c.created_at, c.excluded_at, c.custom_fields->>'sheetClientId' as sheet, c.custom_fields->>'kommoContactId' as kommo,
-        (select count(*) from bookings b where b.client_id = c.id)::int as bookings,
-        exists (select 1 from bookings b where b.client_id = c.id and (b.status = 'Дитина' or b.role in ('Син','Донька','Дитина'))) as child
-      from clients c where c.id in (${p.a}, ${p.b}) and c.deleted_at is null`) as unknown as
-      { id: string; created_at: string; excluded_at: string | null; sheet: string | null; kommo: string | null; bookings: number; child: boolean }[];
-    if (info.length !== 2) continue;
-    const [x, y] = info as [typeof info[0], typeof info[0]];
-    const conflict = (x.sheet && y.sheet && x.sheet !== y.sheet) || (x.kommo && y.kommo && x.kommo !== y.kommo) || x.child || y.child || x.excluded_at || y.excluded_at;
-    if (conflict) { skipped++; continue; }
-    // Головна - картка з бронями, кодом таблиці або Kommo; інакше старша
-    const score = (c: typeof x) => c.bookings * 100 + (c.sheet ? 10 : 0) + (c.kommo ? 5 : 0);
-    const [main, other] = score(x) !== score(y) ? (score(x) > score(y) ? [x, y] : [y, x]) : (x.created_at <= y.created_at ? [x, y] : [y, x]);
-    try {
-      await ex.transaction(async (tx) => { await mergeClients(tx, SYSTEM, main.id, other.id, `Автозвʼязка: ${p.why}`); });
-      gone.add(other.id); merged++;
-    } catch { skipped++; }
+    const main = await ex.transaction((tx) => tryAutoMerge(tx, p.a, p.b, p.why)).catch(() => null);
+    if (main) { gone.add(main === p.a ? p.b : p.a); merged++; } else skipped++;
   }
   return { merged, skipped };
+}
+
+const words = (name: string) => name.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
+/** Імена не суперечать: спільне слово або в однієї з карток замість імені нік чи телефон */
+const sameName = (x: string, y: string) => isPlaceholderName(x) || isPlaceholderName(y) || !words(x).length || !words(y).length || words(x).some((w) => words(y).includes(w));
+
+/**
+ * Склеює дві картки однієї людини, якщо це безпечно; повертає головну або null. Не чіпаємо: різні коди таблиці, дітей, «Поза воронкою»
+ * і пари, які менеджер уже розʼєднав. Різні контакти Kommo - часто одна людина (Instagram і Telegram там окремо), тому заважають лише
+ * збігу за телефоном, коли й імена різні (один номер на двох) - тоді пропонуємо менеджеру.
+ */
+export async function tryAutoMerge(ex: Executor, a: string, b: string, why: string): Promise<string | null> {
+  if (a === b) return a;
+  const info = await ex.execute(sql`select c.id, c.created_at, c.display_name as name, c.excluded_at, c.custom_fields->>'sheetClientId' as sheet, c.custom_fields->>'kommoContactId' as kommo,
+      (select count(*) from bookings b where b.client_id = c.id)::int as bookings,
+      exists (select 1 from deals d where d.client_id = c.id and d.deleted_at is null) as deals,
+      exists (select 1 from bookings b where b.client_id = c.id and (b.status = 'Дитина' or b.role in ('Син','Донька','Дитина'))) as child,
+      exists (select 1 from client_merges g where g.undone_at is not null and ((g.primary_client_id = ${a} and g.merged_client_id = ${b}) or (g.primary_client_id = ${b} and g.merged_client_id = ${a}))) as undone
+    from clients c where c.id in (${a}, ${b}) and c.deleted_at is null`) as unknown as
+    { id: string; created_at: string; name: string; excluded_at: string | null; sheet: string | null; kommo: string | null; bookings: number; deals: boolean; child: boolean; undone: boolean }[];
+  if (info.length !== 2) return null;
+  const [x, y] = info as [typeof info[0], typeof info[0]];
+  if (x.undone || x.child || y.child || x.excluded_at || y.excluded_at || (x.sheet && y.sheet && x.sheet !== y.sheet)) return null;
+  if (why === PHONE && x.kommo && y.kommo && x.kommo !== y.kommo && !sameName(x.name, y.name)) {
+    await suggestDuplicate(ex, x.id, y.id, "Однаковий телефон, але імена різні");
+    return null;
+  }
+  // Головна - картка з бронями, кодом таблиці, угодами; інакше старша
+  const score = (c: typeof x) => c.bookings * 100 + (c.sheet ? 10 : 0) + (c.deals ? (c.kommo ? 5 : 1) : 0);
+  const [main, other] = score(x) !== score(y) ? (score(x) > score(y) ? [x, y] : [y, x]) : (x.created_at <= y.created_at ? [x, y] : [y, x]);
+  await mergeClients(ex, SYSTEM, main.id, other.id, `Автозвʼязка: ${why}`);
+  return main.id;
 }

@@ -75,12 +75,13 @@ export async function clientFeed(ex: Executor, user: U, rawClientId: string, con
 }
 
 /**
- * Угоди з Kommo без переписки в CRM (запис 95): тексти чатів Kommo іншим системам не віддає, тому даємо посилання
- * на угоду в Kommo, де ця переписка лишилась.
+ * Клієнт з Kommo без переписки в CRM (записи 95, 129): посилання на його угоди в Kommo, де ця переписка лишилась.
  */
 async function kommoLeadLinks(ex: Executor, clientId: string) {
-  const rows = await ex.execute(sql`select custom_fields->'kommo'->>'leadId' as id from deals
-    where client_id = ${clientId} and deleted_at is null and custom_fields->'kommo'->>'leadId' is not null order by created_at desc limit 5`) as unknown as { id: string }[];
+  const rows = await ex.execute(sql`select id from (select custom_fields->'kommo'->>'leadId' as id, created_at from deals
+      where client_id = ${clientId} and deleted_at is null and custom_fields->'kommo'->>'leadId' is not null
+      union all select l.lead_id::text, l.created_at from kommo_contacts k join kommo_leads l on l.contact_id = k.contact_id where k.client_id = ${clientId}) x
+    group by id order by max(created_at) desc limit 5`) as unknown as { id: string }[];
   if (!rows.length) return [];
   const raw = (await getSecret("KOMMO_DOMAIN")) || "ivantour.kommo.com";
   const host = raw.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim();

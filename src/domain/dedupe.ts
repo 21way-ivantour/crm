@@ -8,7 +8,7 @@
  * 4) Вебхук і список чатів/історія посередника: те саме повідомлення під ID різного виду (запис 93).
  * 5) Те саме для фото, відео, дописів та історій без тексту: збіг ID платформи або пара за часом (запис 128).
  */
-import { sql, type SQL } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
 import { FREE_FILE } from "./ingest";
 
@@ -64,21 +64,22 @@ async function markMessageDups(ex: Executor, conversationId?: string) {
       order by b.id, a.created_at)
     update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', p.keep::text)
     from pairs p where m.id = p.dup returning m.id`) as unknown as R[];
-  return echoes.length + archive.length + twins.length + exact.length + await markFileTwins(ex, conv);
+  return echoes.length + archive.length + twins.length + exact.length + await markFileTwins(ex, conversationId);
 }
 
 /**
  * Файли без тексту з двох джерел: у пару стають найближчі за часом (до 2 с) повідомлення з ID різного виду, кожне - лише раз,
  * тому альбом із кількох фото не злипається. За прохід знаходиться по одній парі на повідомлення, далі - решта альбому.
  */
-async function markFileTwins(ex: Executor, conv: SQL) {
+async function markFileTwins(ex: Executor, conversationId?: string) {
+  const conv = conversationId ? sql`and m.conversation_id = ${conversationId}` : sql``;
   let total = 0;
   for (let i = 0; i < 12; i++) {
     const rows = await ex.execute(sql`with free as (
         select m.id, m.conversation_id, m.direction, m.sent_at, m.created_at, m.external_id, m.sender_type, m.external_id ~ '^[0-9a-f]+$' as internal,
           coalesce(m.meta->>'platformMessageId', '') as pmid
         from messages m join channel_accounts ca on ca.provider = 'zernio' join conversations c on c.id = m.conversation_id and c.channel_account_id = ca.id
-        where coalesce(btrim(m.text), '') = '' and ${FREE_FILE}
+        where coalesce(btrim(m.text), '') = '' and ${FREE_FILE} ${conv}
       ), pairs as (
         select a.id as keep, b.id as dup, b.external_id as ext,
           row_number() over (partition by a.id order by abs(extract(epoch from b.sent_at - a.sent_at)), b.created_at, b.id) as ra,
@@ -86,7 +87,7 @@ async function markFileTwins(ex: Executor, conv: SQL) {
         from free a join free b on b.conversation_id = a.conversation_id and b.direction = a.direction and a.internal and not b.internal
           and b.sent_at between a.sent_at - interval '2 seconds' and a.sent_at + interval '2 seconds'
           and (a.pmid in ('', b.external_id) or abs(extract(epoch from b.sent_at - a.sent_at)) < 0.05)
-        where b.sender_type <> 'user' ${conv}
+        where b.sender_type <> 'user'
       ), marked as (
         update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', p.keep::text) from pairs p where m.id = p.dup and p.ra = 1 and p.rb = 1 returning m.id
       )
@@ -102,7 +103,7 @@ async function markFileTwins(ex: Executor, conv: SQL) {
 async function mergeDuplicateConversations(ex: Executor, clientId?: string) {
   const cl = clientId ? sql`and client_id = ${clientId}` : sql``;
   const groups = await ex.execute(sql`select client_id, channel_account_id,
-      array_agg(id::text order by (external_id like 'archive:%'), (select count(*) from messages m where m.conversation_id = c.id) desc, created_at) as ids
+      array_agg(id::text order by (external_id ~ '^(archive|kommo):'), (select count(*) from messages m where m.conversation_id = c.id) desc, created_at) as ids
     from conversations c where kind = 'direct' and client_id is not null and merged_into_id is null and external_id not like 'comments:%' and external_id not like 'lead:%' ${cl}
     group by client_id, channel_account_id having count(*) > 1`) as unknown as { client_id: string; channel_account_id: string; ids: string[] }[];
   let merged = 0;
@@ -118,6 +119,7 @@ async function mergeDuplicateConversations(ex: Executor, clientId?: string) {
           last_message_at = greatest(k.last_message_at, o.last_message_at), last_inbound_at = greatest(k.last_inbound_at, o.last_inbound_at),
           last_outbound_at = greatest(k.last_outbound_at, o.last_outbound_at), unread_count = k.unread_count + o.unread_count
         from conversations o where k.id = ${keep} and o.id = ${other}`);
+      await ex.execute(sql`insert into kommo_chat_links (chat_id, conversation_id, hits) select chat_id, ${keep}, hits from kommo_chat_links where conversation_id = ${other} on conflict do nothing`);
       await ex.execute(sql`update conversations set merged_into_id = ${keep}, unread_count = 0 where id = ${other}`);
       merged++;
     }

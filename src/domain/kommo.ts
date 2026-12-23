@@ -10,7 +10,7 @@ import { contactFields, kommoContacts, kommoLeadsPage, kommoPipelineStatuses, ko
 import { normalizeEmail, normalizePhone, normalizeUsername } from "../lib/contacts";
 import { SYSTEM } from "./audit";
 import { clientByUsername } from "./bookings";
-import { addContact, createClient, suggestDuplicate } from "./clients";
+import { addContact, createClient, resolveClientId, suggestDuplicate } from "./clients";
 import { createDeal } from "./deals";
 import { pipelineId, PIPELINES, STAGE, stageId } from "./refs";
 
@@ -80,10 +80,17 @@ export async function runKommoImport(): Promise<number> {
   }
 }
 
-async function findClient(ex: Executor, kc: KommoContact | undefined, f: ReturnType<typeof contactFields>) {
-  if (kc) {
+/** Картка CRM для контакту Kommo: уже звʼязана, за телефоном або за ніком */
+export async function findKommoClient(ex: Executor, contactId: number | null, f: { phones: string[]; telegram: string | null; instagram: string | null }) {
+  if (contactId) {
+    const known = await ex.query.kommoContactsTable.findFirst({ where: eq(schema.kommoContactsTable.contactId, contactId) });
+    if (known?.clientId) {
+      const id = await resolveClientId(ex, known.clientId);
+      const c = await ex.query.clients.findFirst({ where: eq(schema.clients.id, id), columns: { deletedAt: true } });
+      if (c && !c.deletedAt) return id;
+    }
     const r = await ex.select({ id: schema.clients.id }).from(schema.clients)
-      .where(and(sql`${schema.clients.customFields}->>'kommoContactId' = ${String(kc.id)}`, isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId))).limit(1);
+      .where(and(sql`${schema.clients.customFields}->>'kommoContactId' = ${String(contactId)}`, isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId))).limit(1);
     if (r[0]) return r[0].id;
   }
   for (const raw of f.phones) {
@@ -111,7 +118,7 @@ async function importLead(ex: Executor, lead: KommoLead, contacts: Map<number, K
   const kc = contacts.get((link.find((c) => c.is_main) ?? link[0])?.id ?? -1);
   const f = kc ? contactFields(kc) : { phones: [], emails: [], telegram: null, instagram: null };
   const created = new Date(lead.created_at * 1000);
-  let clientId = await findClient(ex, kc, f);
+  let clientId = await findKommoClient(ex, kc?.id ?? null, f);
   let client: "created" | "linked" | "kept" = "kept";
   if (!clientId) {
     const name = kc?.name?.trim() || lead.name?.trim() || "Клієнт з Kommo";

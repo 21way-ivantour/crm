@@ -7,6 +7,8 @@ import { guideStats } from "./guides";
 import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
 import { clientPath } from "./analytics";
+import { kommoLeadsOf } from "./clients";
+import { kommoPeopleStatus } from "./kommoPeople";
 import { marketingReport, M_GROUPS, type MGroup } from "./marketing";
 
 type Json = Record<string, unknown>;
@@ -98,7 +100,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_client",
-    description: "Клієнт за ID або пошуком (ім'я, телефон, нік): контакти, усі угоди, броні й оплати, вся переписка.",
+    description: "Клієнт за ID або пошуком (ім'я, телефон, нік): контакти, профілі в месенджерах, усі угоди CRM, угоди в інших воронках Kommo, броні й оплати, вся переписка.",
     inputSchema: { type: "object", properties: { client_id: { type: "string" }, query: { type: "string" }, messages: { type: "number" } } },
     run: async (ex, a) => {
       let id = s(a.client_id);
@@ -110,13 +112,16 @@ const TOOLS: Tool[] = [
         id = c?.id ?? null;
       }
       if (!id || !uuidRe.test(id)) throw new Error("Клієнта не знайдено");
-      const [client, deals, bookings, messages] = await Promise.all([
+      const [client, kommo, channels, deals, bookings, messages] = await Promise.all([
         clientInfo(ex, id),
+        kommoLeadsOf(ex, id),
+        ex.execute(sql`select a.platform::text as channel, a.name as account, i.username, i.display_name as name, i.external_user_id like 'archive:%' as from_archive
+          from channel_identities i join channel_accounts a on a.id = i.channel_account_id where i.client_id = ${id}::uuid`),
         ex.execute(sql`select d.id, d.title, d.status, p.name as pipeline, st.name as stage, d.created_at, d.advance_paid_at from deals d join pipelines p on p.id = d.pipeline_id join stages st on st.id = d.stage_id where d.client_id = ${id}::uuid and d.deleted_at is null order by d.created_at`),
         bookingsOf(ex, id),
         messagesOf(ex, id, n(a.messages, 300, 1000)),
       ]);
-      return { client, deals, bookings, messages };
+      return { client, channels, deals, kommo_leads: kommo, bookings, messages };
     },
   },
   {
@@ -144,6 +149,12 @@ const TOOLS: Tool[] = [
       const per = n(a.per_deal, 8, 30);
       return Promise.all(deals.map(async (d) => ({ ...d, messages: await messagesOf(ex, String(d.client_id), per) })));
     },
+  },
+  {
+    name: "kommo_sync_status",
+    description: "Стан звʼязку з Kommo: скільки людей і чатів знайдено, звʼязано, догружено повідомлень; чи є доступ до історії чатів і помилки.",
+    inputSchema: { type: "object", properties: {} },
+    run: (ex) => kommoPeopleStatus(ex),
   },
   {
     name: "pipeline_summary",

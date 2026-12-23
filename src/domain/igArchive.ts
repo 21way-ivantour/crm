@@ -2,14 +2,15 @@
  * Імпорт архіву переписок Instagram (запис 42, 58): файл, який готує scripts/ig-archive-pack.mjs з «Завантажити інформацію».
  * Беремо все без відбору: усі розмови (вхідні, запити, приховані), групи, усі повідомлення. Медіа не зберігаємо -
  * лише позначку «Фото/Відео з архіву» і посилання на пересланий пост.
- * Склейка: якщо в цьому акаунті вже є людина з тим самим ніком (прийшла через Zernio) - повідомлення лягають у її розмову
- * (дублікати з Zernio відсіюються за текстом і часом). Інакше - нова особа «з архіву» з ніком і імʼям.
+ * Склейка: назва папки розмови - нік або транслітероване імʼя. Якщо це нік і в акаунті вже є чат з таким ніком, повідомлення лягають
+ * у нього (дублікати відсіюються за текстом і часом). Інакше - нова особа «з архіву»; звʼязок з живим чатом далі шукає archiveLinks.
  * Угод з архіву не створюємо: минула переписка лише зберігається; клієнти шукаються в «Клієнти».
  */
 import { gunzipSync } from "node:zlib";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import type { ContactInfo, MessageEvent } from "../connectors/types";
+import { looksLikeName, nickKey } from "./igNick";
 import { applyEvent } from "./ingest";
 
 export type ArchiveMsg = { s: string | null; t: number; c: string | null; l?: string; st?: string; m?: string[]; r?: { e: string; a: string }[] };
@@ -33,8 +34,6 @@ export async function createArchiveJob(channelAccountId: string, file: ArchiveFi
   return job!;
 }
 
-const norm = (u: string | null | undefined) => (u ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
-
 function shareMeta(link: string | undefined) {
   if (!link) return {};
   if (/\/stories\//.test(link)) return { story: "reply", shareUrl: link };
@@ -52,22 +51,19 @@ export async function importThread(job: typeof schema.importJobs.$inferSelect, a
   let contact: ContactInfo | null = null;
   let matched = false;
   if (!group) {
-    const n = norm(t.username);
-    const found = n ? (await db.select({ i: schema.channelIdentities, c: schema.conversations }).from(schema.channelIdentities)
+    const name = others[0] && others[0] !== "Користувач Instagram" ? others[0] : t.title ?? null;
+    const n = looksLikeName(t.username, name) ? "" : nickKey(t.username);
+    const live = n ? await db.select({ i: schema.channelIdentities, c: schema.conversations }).from(schema.channelIdentities)
       .leftJoin(schema.conversations, and(eq(schema.conversations.identityId, schema.channelIdentities.id), eq(schema.conversations.channelAccountId, account.id)))
-      .where(and(eq(schema.channelIdentities.channelAccountId, account.id), sql`regexp_replace(lower(coalesce(${schema.channelIdentities.username}, '')), '[^a-z0-9]', '', 'g') = ${n}`))
-      .limit(1))[0] : undefined;
+      .where(and(eq(schema.channelIdentities.channelAccountId, account.id), sql`regexp_replace(lower(coalesce(${schema.channelIdentities.username}, '')), '[^a-z0-9]', '', 'g') = ${n}`,
+        sql`${schema.channelIdentities.externalUserId} !~ '^(archive|kommo):'`)) : [];
+    const found = new Set(live.map((r) => r.i.id)).size === 1 ? live.find((r) => r.c && !r.c.mergedIntoId) ?? live[0] : undefined;
     if (found) {
       matched = true;
       contact = { externalUserId: found.i.externalUserId };
       if (found.c) convExt = found.c.externalId;
     } else {
-      const name = others[0] ?? t.title;
-      const isNick = !!name && norm(name) === norm(t.username);
-      contact = {
-        externalUserId: `archive:${t.threadId}`, username: t.username,
-        displayName: name && !isNick && name !== "Користувач Instagram" ? name : null,
-      };
+      contact = { externalUserId: `archive:${t.threadId}`, displayName: name ?? t.username };
     }
   }
   let count = 0;
@@ -96,6 +92,8 @@ export async function importThread(job: typeof schema.importJobs.$inferSelect, a
       const r = await applyEvent(tx, ev);
       if (r.status === "done") count++;
     }
+    await tx.update(schema.channelIdentities).set({ folderName: t.username })
+      .where(and(eq(schema.channelIdentities.channelAccountId, account.id), eq(schema.channelIdentities.externalUserId, `archive:${t.threadId}`)));
     // Розмова лише з архіву - у Zernio її немає, догружати нічого
     await tx.update(schema.conversations).set({ historySyncedAt: new Date() })
       .where(and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, `archive:${t.threadId}`)));

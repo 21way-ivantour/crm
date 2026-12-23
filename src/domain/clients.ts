@@ -95,6 +95,8 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
   const reviews = await ids(ex.select({ id: schema.clientReviews.id }).from(schema.clientReviews).where(eq(schema.clientReviews.clientId, mergedId)));
   const documents = await ids(ex.select({ id: schema.clientDocuments.id }).from(schema.clientDocuments).where(eq(schema.clientDocuments.clientId, mergedId)));
 
+  const kommoContacts = (await ex.update(schema.kommoContactsTable).set({ clientId: primaryId }).where(eq(schema.kommoContactsTable.clientId, mergedId)).returning({ id: schema.kommoContactsTable.contactId })).map((r) => r.id);
+
   // Контакти: переносимо ті, яких немає в головній картці
   const pContacts = await ex.select().from(schema.clientContacts).where(eq(schema.clientContacts.clientId, primaryId));
   const mContacts = await ex.select().from(schema.clientContacts).where(eq(schema.clientContacts.clientId, mergedId));
@@ -160,14 +162,14 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
     .where(or(and(eq(schema.duplicateSuggestions.clientA, primaryId), eq(schema.duplicateSuggestions.clientB, mergedId)),
       and(eq(schema.duplicateSuggestions.clientA, mergedId), eq(schema.duplicateSuggestions.clientB, primaryId))));
 
-  const snapshot = { identities, conversations, touchpoints, tasks, attachments, notes, bookings, reviews, documents, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, filled: Object.keys(fill), before: p };
+  const snapshot = { identities, conversations, touchpoints, tasks, attachments, notes, bookings, reviews, documents, kommoContacts, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, filled: Object.keys(fill), before: p };
   const [rec] = await ex.insert(schema.clientMerges).values({ primaryClientId: primaryId, mergedClientId: mergedId, reason, byUserId: actor.userId, snapshot }).returning();
   await audit(ex, actor, "client.merge", "client", primaryId, { mergedId, reason, mergeId: rec!.id });
   return rec!;
 }
 
 type MergeSnapshot = {
-  identities: string[]; conversations: string[]; touchpoints: string[]; tasks: string[]; attachments: string[]; notes?: string[]; bookings?: string[]; reviews?: string[]; documents?: string[];
+  identities: string[]; conversations: string[]; touchpoints: string[]; tasks: string[]; attachments: string[]; notes?: string[]; bookings?: string[]; reviews?: string[]; documents?: string[]; kommoContacts?: number[];
   movedContacts: string[]; movedDeals: string[]; hiddenDeals: string[]; relinkedTouchpoints: { id: string; dealId: string }[]; addedTags: string[]; filled: string[];
   before: Record<string, unknown>;
 };
@@ -190,6 +192,7 @@ export async function undoMerge(ex: Executor, actor: Actor, mergeId: string) {
   if (s.notes?.length) await ex.update(schema.notes).set({ clientId: back }).where(inArray(schema.notes.id, s.notes));
   if (s.reviews?.length) await ex.update(schema.clientReviews).set({ clientId: back }).where(inArray(schema.clientReviews.id, s.reviews));
   if (s.documents?.length) await ex.update(schema.clientDocuments).set({ clientId: back }).where(inArray(schema.clientDocuments.id, s.documents));
+  if (s.kommoContacts?.length) await ex.update(schema.kommoContactsTable).set({ clientId: back }).where(inArray(schema.kommoContactsTable.contactId, s.kommoContacts));
   if (s.bookings?.length) await ex.update(schema.bookings).set({ clientId: back }).where(inArray(schema.bookings.id, s.bookings));
   if (s.movedContacts.length) await ex.update(schema.clientContacts).set({ clientId: back }).where(inArray(schema.clientContacts.id, s.movedContacts));
   if (s.movedDeals.length) await ex.update(schema.deals).set({ clientId: back }).where(inArray(schema.deals.id, s.movedDeals));
@@ -276,15 +279,24 @@ export async function getClientCard(ex: Executor, clientId: string) {
   }));
   // Та сама людина в тому самому акаунті двічі (архів Instagram + Zernio) - показуємо один раз (запис 81)
   const nick = (v: string | null | undefined) => (v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const past = (i: { identity: { externalUserId: string } }) => /^(archive|kommo):/.test(i.identity.externalUserId);
   const seen = new Set<string>();
-  const uniq = [...identities].sort((a, b) => Number(a.identity.externalUserId.startsWith("archive:")) - Number(b.identity.externalUserId.startsWith("archive:")))
+  const uniq = [...identities].sort((a, b) => Number(past(a)) - Number(past(b)))
     .filter((i) => {
+      if (past(i) && identities.some((o) => o.account.id === i.account.id && !past(o))) return false;
       const k = `${i.account.id}:${nick(i.identity.username) || i.identity.externalUserId}`;
       if (seen.has(k)) return false;
       seen.add(k);
       return true;
     });
-  return { client: c, contacts, identities: uniq, deals, touchpoints: await withAdNames(ex, touchpoints), tags, merges };
+  return { client: c, contacts, identities: uniq, deals, touchpoints: await withAdNames(ex, touchpoints), tags, merges, kommo: await kommoLeadsOf(ex, id) };
+}
+
+/** Угоди людини в інших воронках Kommo (запис 129): на дошці їх немає, але це її історія з компанією */
+export async function kommoLeadsOf(ex: Executor, clientId: string) {
+  return await ex.execute(sql`select l.lead_id as id, l.pipeline, l.status, l.created_at as "createdAt" from kommo_contacts k join kommo_leads l on l.contact_id = k.contact_id
+    where k.client_id = ${clientId} and not exists (select 1 from deals d where d.client_id = ${clientId} and d.deleted_at is null and d.custom_fields->'kommo'->>'leadId' = l.lead_id::text)
+    order by l.created_at limit 30`) as unknown as { id: number; pipeline: string; status: string; createdAt: string }[];
 }
 
 /** Назви оголошення, кампанії й групи з довідника рекламного кабінету, якщо в дотику лише ID */

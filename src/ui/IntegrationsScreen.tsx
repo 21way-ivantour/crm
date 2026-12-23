@@ -13,7 +13,7 @@ type Account = { id: string; provider: string; platform: string; externalId: str
 type Job = { id: string; channelAccountId: string; status: "queued" | "running" | "done" | "failed"; chatsFound: number; error: string | null; createdAt: string; finishedAt: string | null };
 type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
 type KommoJob = { id: string; status: "queued" | "running" | "done" | "failed"; total: number; leads: number; contacts: number; clientsCreated: number; clientsLinked: number; deals: number; error: string | null; createdAt: string; finishedAt: string | null };
-type Data = { kommo?: KommoJob | null; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
+type Data = { kommo?: KommoJob | null; kommoPeople?: KommoPeople; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
 const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
@@ -310,8 +310,11 @@ function BookingSheetImport() {
 type Mismatch = { id: string; mismatch: string; contractNo: string | null; dealId: string | null; clientId: string; clientName: string; departureTitle: string | null };
 
 /** Kommo (записи 69, 70, 76): адреса акаунта і довгостроковий токен вводяться тут; завантажується лише «Головна воронка» */
+type KommoPeople = { contacts: number; contacts_in_crm: number; messages_from: string | null; chats_linked: number; texts_loaded: number; stage: "waiting" | "messages" | "people" | "ready"; historyDenied: boolean; error: string | null; lastSync: string | null };
+
 function KommoCard({ data, k, reload }: { data: Data; k: (n: string) => Key; reload: () => void }) {
   const j = data.kommo;
+  const people = data.kommoPeople;
   const running = j && (j.status === "queued" || j.status === "running");
   useEffect(() => {
     if (!running) return;
@@ -319,11 +322,11 @@ function KommoCard({ data, k, reload }: { data: Data; k: (n: string) => Key; rel
     return () => clearInterval(t);
   }, [running, reload]);
   return (
-    <IntCard title="Kommo · «Головна воронка»" state={k("KOMMO_TOKEN").source ? (running ? "Завантажується" : "Підключено") : "Немає ключа"} ok={!!k("KOMMO_TOKEN").source}>
+    <IntCard title="Kommo" state={k("KOMMO_TOKEN").source ? (running ? "Завантажується" : "Підключено") : "Немає ключа"} ok={!!k("KOMMO_TOKEN").source}>
       <KeyRow k={k("KOMMO_DOMAIN")} onSaved={reload} placeholder="ivantour.kommo.com" />
       <KeyRow k={k("KOMMO_TOKEN")} onSaved={reload} placeholder="Довгостроковий токен Kommo" />
       <div className="int-row">
-        <div className="label">Завантаження</div>
+        <div className="label">Угоди «Головної воронки»</div>
         <div style={{ flex: 1 }} className="small">
           {!j ? "Ще не запускали." : (
             <>
@@ -337,6 +340,17 @@ function KommoCard({ data, k, reload }: { data: Data; k: (n: string) => Key; rel
           <RunButton label={running ? "Іде…" : "Завантажити"} busyLabel="Запускаю…" run={async () => { await action({ action: "kommo_import" }); toast("Завантаження з Kommo запущено"); reload(); }} />
         </div>
       </div>
+      {people && k("KOMMO_TOKEN").source && (
+        <div className="int-row">
+          <div className="label">Люди й чати всіх воронок</div>
+          <div className="int-main small">
+            {people.error ? <div style={{ color: "var(--error)" }}>Помилка: {people.error}</div>
+              : <div>{people.stage === "ready" ? `Оновлено ${people.lastSync ? dateTime(people.lastSync) : ""}` : people.stage === "people" ? "Завантажую людей" : `Читаю чати${people.messages_from ? `, дійшли до ${new Date(people.messages_from).toLocaleDateString("uk-UA")}` : ""}`}</div>}
+            <div>Людей {num(people.contacts)}, у CRM {num(people.contacts_in_crm)} · звʼязано чатів {num(people.chats_linked)} · догружено повідомлень {num(people.texts_loaded)}</div>
+            {people.historyDenied && <div style={{ color: "var(--error)" }}>Токен не має доступу до історії чатів</div>}
+          </div>
+        </div>
+      )}
       <div className="int-row">
         <div className="label">Звʼязати картки</div>
         <div className="int-main small muted">За телефоном і нікнеймами, саме раз на 10 хвилин</div>

@@ -15,6 +15,7 @@ import { addContact, createClient, findClientsByContact, mergeClients, suggestDu
 import { SYSTEM } from "./audit";
 import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManagerReply, tagDeal } from "./deals";
 import { ctaReferral } from "./cta";
+import { fixFirstContact } from "./firstContact";
 import { detectMailing, repliedToMailing } from "./mailing";
 import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
@@ -195,7 +196,7 @@ async function contactsFromText(ex: Executor, clientId: string, text: string | n
 }
 
 /** Особистий чат людини в акаунті один. Службові «розмови» (коментарі, заявки, архів) - окремо */
-const isSpecialChat = (externalId: string) => /^(comments|lead|archive):/.test(externalId);
+const isSpecialChat = (externalId: string) => /^(comments|lead|archive|kommo):/.test(externalId);
 
 /**
  * Другий ID того самого чату (запис 128): вебхук Zernio і список чатів називають одну розмову по-різному, через що кожне
@@ -328,6 +329,7 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
   if (hint === "comment") await tagDeal(ex, deal.id, "comment");
   if (await repliedToMailing(ex, clientId, at)) await tagDeal(ex, deal.id, "mailing");
   await ex.update(schema.deals).set({ unreadCount: 1 }).where(eq(schema.deals.id, deal.id));
+  if (inquiryType === "organic") await fixFirstContact(ex, clientId);
   return deal.id;
 }
 
@@ -349,6 +351,7 @@ export async function dealForOutbound(ex: Executor, clientId: string, accountId:
   });
   await ex.update(schema.touchpoints).set({ dealId: deal.id }).where(eq(schema.touchpoints.id, tp.id));
   await ex.update(schema.deals).set({ firstResponseAt: at }).where(eq(schema.deals.id, deal.id));
+  await fixFirstContact(ex, clientId);
   return deal.id;
 }
 

@@ -17,11 +17,17 @@ import { runPreviewCache } from "../domain/previews";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
 import { runKommoImport, runKommoNameMatch } from "../domain/kommo";
+import { archiveSplitDone, linkArchive, runArchiveSplit } from "../domain/archiveLinks";
 import { autoLinkClients } from "../domain/autolink";
+import { fixFirstContact } from "../domain/firstContact";
+import { runKommoPeople } from "../domain/kommoPeople";
+import { runOldMailings } from "../domain/mailing";
 import { dedupeConversations } from "../domain/dedupe";
 import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
 
 let stopping = false;
+/** Архів ще має що звʼязувати - не чекаємо наступних 10 хвилин */
+let archiveMore = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function tick(n: number) {
@@ -43,6 +49,16 @@ async function tick(n: number) {
   if (n % 5 === 4) history += await runKommoImport().catch((e) => { console.error("Імпорт Kommo:", e); return 0; });
   // Автозвʼязка карток (запис 62): таблиця / Kommo ↔ переписка - приблизно раз на 10 хвилин
   if (n % 300 === 15) await autoLinkClients(db).then((r) => { if (r.merged) console.log("Автозвʼязка:", r); }).catch((e) => console.error("Автозвʼязка:", e));
+  // Свої контакти (запис 129): архів Instagram і всі воронки Kommo ↔ живі чати. Спершу розділяємо людей, склеєних в архіві за імʼям
+  if (n % 3 === 1) history += await runArchiveSplit().catch((e) => { console.error("Архів Instagram, розділення:", e); return 0; });
+  if (await archiveSplitDone(db)) {
+    if (n % 3 === 2) history += await runKommoPeople().catch((e) => { console.error("Люди з Kommo:", (e as Error).message); return 0; });
+    if (archiveMore || n % 300 === 135 || n === 40) {
+      await linkArchive(db).then((r) => { archiveMore = r.linked >= 150; if (r.linked) console.log("Архів Instagram ↔ чати:", r); }).catch((e) => console.error("Архів Instagram ↔ чати:", e));
+      await fixFirstContact(db).then((k) => { if (k) console.log("Повторні звернення замість перших:", k); }).catch((e) => console.error("Повторні звернення:", e));
+    }
+  }
+  if (n % 5 === 3) history += await runOldMailings(db).catch((e) => { console.error("Минулі розсилки:", e); return 0; });
   // Дублі переписки (записи 80-81): розмови-дублі - раз на ~10 хв; повний прохід по повідомленнях - після запуску і раз на ~5 год
   if (n % 300 === 45 || n === 20) await dedupeConversations(db, { messages: n === 20 || n % 9000 === 45 })
     .then((r) => { if (r.conversations || r.messages) console.log("Дублі переписки:", r); }).catch((e) => console.error("Дублі переписки:", e));

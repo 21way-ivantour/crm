@@ -9,6 +9,7 @@ import { AppError } from "../../../../lib/errors";
 import { actorOf, body, handle, requireUser } from "../../../../server/http";
 import { syncStatus } from "../../../../domain/history";
 import { kommoStatus } from "../../../../domain/kommo";
+import { kommoPeopleStatus } from "../../../../domain/kommoPeople";
 import { previewStats } from "../../../../domain/previews";
 
 /** Сторінка «Інтеграції»: ключі посередників, готові адреси вебхуків, підключені акаунти */
@@ -39,7 +40,7 @@ export const GET = handle(async (req: NextRequest) => {
     lastEventAt: schema.channelAccounts.lastEventAt, ownerUserId: schema.channelAccounts.ownerUserId,
   }).from(schema.channelAccounts).orderBy(asc(schema.channelAccounts.platform), asc(schema.channelAccounts.name));
   const [ads] = await db.execute(sql`select count(*)::int as total, count(*) filter (where status = 'active')::int as active, max(synced_at) as synced from ad_catalog where synced_at is not null`) as unknown as { total: number; active: number; synced: string | null }[];
-  return { keys, webhooks, accounts, sync: await syncStatus(), ads, kommo: await kommoStatus(), previews: await previewStats() };
+  return { keys, webhooks, accounts, sync: await syncStatus(), ads, kommo: await kommoStatus(), kommoPeople: await kommoPeopleStatus(db), previews: await previewStats() };
 });
 
 /** Зберегти ключ (value: null - видалити) або створити новий секрет вебхука (regenerate: true) */

@@ -102,7 +102,7 @@ export function clientLevel(f: Filter, opts: { responsibleOnClient?: boolean } =
     const like = `%${term}%`;
     out.push(sql`(${C.displayName} ilike ${like}
       or exists (select 1 from client_contacts cc where cc.client_id = ${C.id} and (cc.value = ${phone ?? term.toLowerCase()} or cc.value ilike ${like}))
-      or exists (select 1 from channel_identities ci where ci.client_id = ${C.id} and ci.username ilike ${term.replace(/^@/, "") + "%"}))`);
+      or exists (select 1 from channel_identities ci where ci.client_id = ${C.id} and coalesce(ci.username, ci.folder_name) ilike ${term.replace(/^@/, "") + "%"}))`);
   }
   if (opts.responsibleOnClient && nonEmpty(f.responsibleUserIds)) out.push(sql`${C.responsibleUserId} in (${inList(f.responsibleUserIds!)})`);
   if (nonEmpty(f.tagCodes)) {
