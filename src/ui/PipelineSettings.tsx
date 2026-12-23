@@ -56,7 +56,6 @@ export function PipelineSettingsModal({ pipeline, onClose, onSaved }: { pipeline
         <h3 style={{ flex: 1 }}>Етапи</h3>
         <button className="btn btn-sm" onClick={add}><Icon name="plus" size={14} /> Етап</button>
       </div>
-      <div className="small muted" style={{ marginBottom: 8 }}>Перетягніть рядок, щоб змінити порядок. Етапи із замком використовує автоматика: їх можна перейменувати й перефарбувати, але не видалити. Етап з угодами видалити не вийде - спершу перенесіть угоди.</div>
       {stages.map((s, i) => {
         const prot = isProtected(pipeline.code, s.code);
         return (
@@ -72,7 +71,7 @@ export function PipelineSettingsModal({ pipeline, onClose, onSaved }: { pipeline
               {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
             <button className="icon-btn" title="Вище" aria-label="Вище" onClick={() => moveTo(i, i - 1)} disabled={i === 0}><span style={{ display: "inline-flex", transform: "rotate(90deg)" }}><Icon name="back" size={14} /></span></button>
-            {prot ? <span className="icon-btn" title="Системний етап" aria-label="Системний етап" style={{ background: "transparent" }}>🔒</span>
+            {prot ? <span className="icon-btn" title="Етап потрібен автоматиці: видалити не можна" aria-label="Системний етап" style={{ background: "transparent", cursor: "default" }}><Icon name="lock" size={14} /></span>
               : <button className="icon-btn" title="Видалити етап" aria-label="Видалити етап" onClick={() => setStages(stages.filter((_, j) => j !== i))}><Icon name="trash" size={14} /></button>}
           </div>
         );
@@ -99,7 +98,6 @@ export function NewPipelineModal({ pipelines, onClose, onCreated }: { pipelines:
           {pipelines.map((p) => <option key={p.code} value={p.code}>Скопіювати з «{p.name}»</option>)}
         </select>
       </div>
-      <div className="small muted">Нові звернення автоматично падають у «Продажі». У нову воронку угоди додаються вручну.</div>
     </Modal>
   );
 }

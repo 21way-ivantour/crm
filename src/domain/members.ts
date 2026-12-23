@@ -15,8 +15,6 @@ import { readPassport, savePassport, type Passport } from "./workspace";
 
 export const ROLES = ["Сам", "Дружина", "Чоловік", "Син", "Донька", "Мама", "Тато", "Друг", "Подруга", "Інше", "Дитина"] as const;
 export const CHILD_ROLES = new Set(["Син", "Донька", "Дитина"]);
-export const VISA_OPTIONS = ["Ми подали", "Подався сам", "Не потрібна"] as const;
-
 const num = (v: string | number | null | undefined) => Number(v ?? 0) || 0;
 
 export type Member = Awaited<ReturnType<typeof bookingRows>>[number];

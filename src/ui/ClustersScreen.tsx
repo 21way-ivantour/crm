@@ -32,7 +32,6 @@ export function ClustersScreen() {
         <div className="spacer" />
         {canEdit && <button className="btn btn-primary" onClick={() => setEdit("new")}><Icon name="plus" size={18} /> Новий кластер</button>}
       </div>
-      <p className="small muted" style={{ marginTop: -12, marginBottom: 20 }}>Списки людей з усієї CRM - і лідів, і клієнтів - за етапами, напрямками, мітками, джерелами, датами й UTM. Склад оновлюється автоматично.</p>
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Кластерів ще немає. Створіть тут або збережіть фільтр у розділі «Клієнти».</Empty> : (
         <table className="table">
           <thead><tr><th>Назва</th><th>Людей</th><th>Створено</th><th /></tr></thead>
@@ -66,9 +65,9 @@ function ClusterClients({ c, onClose }: { c: Cluster; onClose: () => void }) {
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Під умови зараз ніхто не підходить</Empty> : (
         <div style={{ maxHeight: "60vh", overflow: "auto" }}>
           {data.map((x) => (
-            <div key={x.id} className="conv" onClick={() => { tabs.open(x.id, x.displayName); onClose(); }}>
+            <div key={x.id} className="pick-row" onClick={() => { tabs.open(x.id, x.displayName); onClose(); }}>
               <Avatar name={x.displayName} size="sm" />
-              <div className="conv-body"><div className="conv-name">{x.displayName}</div><div className="small muted">{x.primaryPhone ?? x.primaryEmail ?? ""}</div></div>
+              <div className="pick-body"><div className="pick-name">{x.displayName}</div><div className="small muted">{x.primaryPhone ?? x.primaryEmail ?? ""}</div></div>
             </div>
           ))}
         </div>

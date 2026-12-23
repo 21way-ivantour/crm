@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { num } from "./format";
+import { num, percent } from "./format";
 import type { Direction } from "./types";
 import { useData, useRef0, useStored } from "./useData";
 
@@ -19,26 +19,19 @@ export function PathFunnel({ from, to }: { from: string; to: string }) {
   const url = `/api/analytics/path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${dir ? `&direction=${dir}` : ""}${source ? `&source=${source}` : ""}`;
   const { data } = useData<Path>(url);
   const steps = data?.steps ?? [];
-  const h = hover != null ? steps[hover] : null;
 
   return (
-    <div className="card path-card">
-      <div className="path-head">
-        <div style={{ flex: 1, minWidth: 200 }}>
-          <h3>Шлях клієнта</h3>
-          <div className="small muted">
-            {h ? <>{h.name}: <b style={{ color: "var(--ink)" }}>{num(h.reached)}</b> {h.fromStart != null ? `· ${h.fromStart}% від звернень` : ""} · зараз на етапі {num(h.now)}</>
-              : "Угоди, створені за період: скільки дійшло до кожного кроку"}
-          </div>
-        </div>
-        <select className="select" style={{ width: 200 }} value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Напрямок">
+    <div className="card">
+      <div className="card-head">
+        <h3>Шлях клієнта</h3>
+        <select className="select sm" style={{ width: 200 }} value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Напрямок">
           <option value="">Усі напрямки</option>
           {directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           <option value="none">Без напрямку</option>
         </select>
-        <div className="mode-tabs" role="tablist" aria-label="Джерело">
+        <div className="seg" role="tablist" aria-label="Джерело">
           {[["", "Усі"], ["ads", "Реклама"], ["organic", "Органіка"]].map(([k, v]) => (
-            <button key={k} role="tab" aria-selected={source === k} className={`chip ${source === k ? "active" : ""}`} onClick={() => setSource(k!)}>{v}</button>
+            <button key={k} role="tab" aria-selected={source === k} className={source === k ? "on" : ""} onClick={() => setSource(k!)}>{v}</button>
           ))}
         </div>
       </div>
@@ -53,7 +46,7 @@ export function PathFunnel({ from, to }: { from: string; to: string }) {
               <li key={s.code} className={`path-row ${hover === i ? "on" : ""}`} onMouseEnter={() => setHover(i)}>
                 {i > 0 && (
                   <div className="path-conv small muted" aria-hidden={s.fromPrev == null}>
-                    {s.fromPrev != null ? `${s.fromPrev}% перейшли далі` : ""}
+                    {s.fromPrev != null ? `↓ ${percent(s.fromPrev)}` : ""}
                   </div>
                 )}
                 <div className="path-line">
@@ -66,7 +59,7 @@ export function PathFunnel({ from, to }: { from: string; to: string }) {
                   </div>
                   <div className="path-val">
                     <b>{num(s.reached)}</b>
-                    <span className="small muted">{s.fromStart == null ? "" : `${s.fromStart}%`}</span>
+                    <span className="small muted">{s.fromStart == null ? "" : percent(s.fromStart)}</span>
                   </div>
                 </div>
               </li>
@@ -76,7 +69,7 @@ export function PathFunnel({ from, to }: { from: string; to: string }) {
       )}
       {data && (data.base > 0 || data.subscribedNow > 0) && (
         <div className="small muted" style={{ marginTop: 12 }}>
-          Окремо зараз: у «Базі клієнтів» {num(data.base)}, підписалися і ще не написали {num(data.subscribedNow)}.
+          Зараз у «Базі клієнтів» {num(data.base)} · підписалися і ще не написали {num(data.subscribedNow)}
         </div>
       )}
     </div>

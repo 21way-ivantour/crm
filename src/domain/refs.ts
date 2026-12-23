@@ -24,11 +24,6 @@ export const RETENTION_FIRST_STAGE = "after_trip";
 /** Етапи, з яких нове повідомлення клієнта повертає угоду «В роботу»: «База клієнтів» (перестав відповідати, а тепер написав) */
 export const REVIVE_STAGES: string[] = [STAGE.clientBase];
 
-export const SYSTEM_TAGS = {
-  cold: "cold", retarget: "retarget", lookalike: "lookalike", repeat: "repeat",
-  subscription: "subscription", organic: "organic", site: "site",
-} as const;
-
 const cache = new Map<string, string>();
 export function clearRefCache() { cache.clear(); }
 

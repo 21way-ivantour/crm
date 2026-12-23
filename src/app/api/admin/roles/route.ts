@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "../../../../db/client";
 import { audit } from "../../../../domain/audit";
 import { AppError, notFound } from "../../../../lib/errors";
@@ -10,8 +10,9 @@ import { actorOf, body, handle, requireUser } from "../../../../server/http";
 /** Ролі (пресети прав) і довідник прав для екранів «Користувачі» і «Ролі» */
 export const GET = handle(async (req: NextRequest) => {
   await requireUser(req, "users", "view");
-  const usersCount = sql<number>`(select count(*)::int from users u where u.role_id = ${schema.roles.id} and u.is_active)`;
-  const rows = await db.select({ role: schema.roles, usersCount }).from(schema.roles).orderBy(asc(schema.roles.name));
+  const rows = await db.select({ role: schema.roles, usersCount: sql<number>`count(${schema.users.id})::int` }).from(schema.roles)
+    .leftJoin(schema.users, and(eq(schema.users.roleId, schema.roles.id), eq(schema.users.isActive, true)))
+    .groupBy(schema.roles.id).orderBy(asc(schema.roles.name));
   return { roles: rows.map((r) => ({ ...r.role, usersCount: r.usersCount })), sections: SECTIONS, actions: ACTIONS, sensitive: SENSITIVE };
 });
 

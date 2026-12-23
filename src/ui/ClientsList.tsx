@@ -34,9 +34,9 @@ export function ClientsList() {
     <div className="page">
       <div className="page-head">
         <h1>Клієнти</h1>
-        <div className="chips">
-          <button className={`chip ${!all ? "active" : ""}`} onClick={() => setAll(false)}>Внесли аванс</button>
-          <button className={`chip ${all ? "active" : ""}`} onClick={() => setAll(true)}>Усі контакти</button>
+        <div className="seg" role="group" aria-label="Кого показати">
+          <button className={!all ? "on" : ""} aria-pressed={!all} onClick={() => setAll(false)}>Внесли аванс</button>
+          <button className={all ? "on" : ""} aria-pressed={all} onClick={() => setAll(true)}>Усі контакти</button>
         </div>
         <div className="spacer" />
         <FilterButton value={filter} onChange={setFilter} fields={CLIENT_FIELDS} search={{ value: q, onChange: setQ, placeholder: "Пошук по всіх контактах: імʼя, телефон, @нік" }} />
@@ -48,15 +48,15 @@ export function ClientsList() {
 
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Нікого не знайдено</Empty> : (
         <table className="table">
-          <thead><tr><th>Клієнт</th><th>Телефон</th><th className="hide-sm">Email</th><th className="hide-sm">Відповідальний</th><th className="hide-sm">Остання активність</th></tr></thead>
+          <thead><tr><th>Клієнт</th><th>Телефон</th><th>Email</th><th>Відповідальний</th><th>Остання активність</th></tr></thead>
           <tbody>
             {data.map((c) => (
               <tr key={c.id} className="clickable" onClick={() => tabs.open(c.id, c.displayName)}>
                 <td><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={c.displayName} src={c.avatarUrl} size="sm" /><b>{c.displayName}</b>{c.excludedAt && <span className="pill">Поза воронкою</span>}</span></td>
                 <td>{c.primaryPhone ?? <span className="muted">—</span>}</td>
-                <td className="ellipsis hide-sm" style={{ maxWidth: 220 }}>{c.primaryEmail ?? <span className="muted">—</span>}</td>
-                <td className="hide-sm">{userName(c.responsibleUserId)}</td>
-                <td className="muted hide-sm">{c.lastActivityAt ? dateTime(c.lastActivityAt) : "—"}</td>
+                <td className="ellipsis" style={{ maxWidth: 220 }}>{c.primaryEmail ?? <span className="muted">—</span>}</td>
+                <td className={c.responsibleUserId ? undefined : "muted"}>{userName(c.responsibleUserId)}</td>
+                <td className="muted">{c.lastActivityAt ? dateTime(c.lastActivityAt) : "—"}</td>
               </tr>
             ))}
           </tbody>
@@ -98,14 +98,13 @@ function DuplicatesCard({ dups, onDone }: { dups: Duplicate[]; onDone: () => voi
     setBusy(false);
   }
   return (
-    <div className="card dups-card" style={{ marginBottom: 20 }}>
+    <div className="card" style={{ marginBottom: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <h3 style={{ flex: 1 }}>Можливі дублі · {dups.length}</h3>
         <button className="btn btn-sm" disabled={busy} onClick={() => run("merge", ids)}>Обʼєднати всі</button>
         <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => run("dismiss", ids)}>Не обʼєднувати жодну</button>
         <button className="btn btn-sm btn-ghost" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Згорнути" : "Переглянути список"}</button>
       </div>
-      <div className="small muted" style={{ marginTop: 4 }}>Одна людина могла написати з різних месенджерів. Позначте пари галочками й оберіть дію.</div>
       {open && <>
         <div className="dups-bar">
           <label className="small"><input type="checkbox" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(ids))} /> Вибрати всі</label>
@@ -192,7 +191,6 @@ export function SaveClusterModal({ filter, onClose, onSaved }: { filter: Filter;
   return (
     <Modal title="Новий кластер" onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy || !name.trim()} onClick={save}>Зберегти</button></>}>
       <div className="field"><label className="label">Назва</label><input className="input" autoFocus placeholder="Наприклад: Японія, цікавились у 2026" value={name} onChange={(e) => setName(e.target.value)} /></div>
-      <div className="small muted">Кластер - збережений набір фільтрів. Склад оновлюється сам, коли клієнти підходять під умови.</div>
     </Modal>
   );
 }

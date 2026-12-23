@@ -4,7 +4,7 @@ import { Empty } from "./components";
 import { usePeriod } from "./DashboardScreen";
 import { FilterButton, PeriodPicker, fq, type Filter } from "./FilterPanel";
 import { GuideStatsPanel } from "./GuideStats";
-import { eur, minutes } from "./format";
+import { eur, minutes, num, pct } from "./format";
 import { INQUIRY } from "./labels";
 import { MarketingPanel } from "./MarketingPanel";
 import { PathFunnel } from "./PathFunnel";
@@ -22,7 +22,8 @@ const GROUPS: Record<string, string> = {
 };
 const AUD: Record<string, string> = { cold: "Холодна", retarget: "Ретаргет", lookalike: "Схожа", other: "Інша" };
 /** Конверсія; якщо продажів більше, ніж нових угод (продали угоди минулих періодів), відсоток не має сенсу */
-const pct = (a: number, b: number) => (b && a <= b ? `${Math.round((a / b) * 100)}%` : "—");
+
+const TABS = [["marketing", "Маркетинг"], ["path", "Воронка"], ["sources", "Джерела"], ["guides", "Гайди"]] as const;
 
 /** Аналітика: звідки приходять заявки і що з них купують, конверсія підписок, воронка зараз */
 export function AnalyticsScreen() {
@@ -32,14 +33,12 @@ export function AnalyticsScreen() {
     <div className="page">
       <div className="page-head">
         <h1>Аналітика</h1>
-        <div className="mode-tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "marketing"} className={`chip ${tab === "marketing" ? "active" : ""}`} onClick={() => setTab("marketing")}>Маркетинг</button>
-          <button role="tab" aria-selected={tab === "path"} className={`chip ${tab === "path" ? "active" : ""}`} onClick={() => setTab("path")}>Воронка</button>
-          <button role="tab" aria-selected={tab === "sources"} className={`chip ${tab === "sources" ? "active" : ""}`} onClick={() => setTab("sources")}>Джерела</button>
-          <button role="tab" aria-selected={tab === "guides"} className={`chip ${tab === "guides" ? "active" : ""}`} onClick={() => setTab("guides")}>Гайди</button>
-        </div>
+        <div className="spacer" />
+        <PeriodPicker from={period.from} to={period.to} onChange={setPeriod} />
       </div>
-      <div className="period-row"><PeriodPicker from={period.from} to={period.to} onChange={setPeriod} /></div>
+      <div className="tabs" role="tablist">
+        {TABS.map(([k, v]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{v}</button>)}
+      </div>
       {tab === "marketing" ? <MarketingPanel from={period.from} to={period.to} /> : tab === "path" ? <PathFunnel from={period.from} to={period.to} />
         : tab === "guides" ? <GuideStatsPanel from={period.from} to={period.to} /> : <SourcesPanel period={period} />}
     </div>
@@ -66,30 +65,30 @@ function SourcesPanel({ period }: { period: { from: string; to: string } }) {
       </div>
 
       <div className="stats-row">
-        <div className="card"><div className="small muted">Нових угод</div><div className="stat">{total.deals}</div></div>
-        <div className="card"><div className="small muted">Успішних</div><div className="stat">{total.won}</div><div className="small muted">конверсія {pct(total.won, total.deals)}</div></div>
+        <div className="card"><div className="small muted">Нових угод</div><div className="stat">{num(total.deals)}</div></div>
+        <div className="card"><div className="small muted">Успішних</div><div className="stat">{num(total.won)}</div><div className="small muted">конверсія {pct(total.won, total.deals)}</div></div>
         <div className="card"><div className="small muted">Виручка</div><div className="stat">{eur(total.rev)}</div></div>
         <div className="card"><div className="small muted">Підписки → написали → купили</div>
-          <div className="stat">{sub ? `${sub.subscribed} → ${sub.wrote} → ${sub.bought}` : "…"}</div>
+          <div className="stat">{sub ? `${num(sub.subscribed)} → ${num(sub.wrote)} → ${num(sub.bought)}` : "…"}</div>
           {sub && <div className="small muted">написали {pct(sub.wrote, sub.subscribed)}, купили {pct(sub.bought, sub.subscribed)}</div>}
         </div>
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-          <h3 style={{ flex: 1 }}>Джерела заявок</h3>
-          <select className="select" style={{ width: 220 }} value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
+        <div className="card-head">
+          <h3>Джерела заявок</h3>
+          <select className="select sm" style={{ width: 220 }} value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
             {Object.entries(GROUPS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </div>
         {!rows ? <div className="muted">Завантаження…</div> : rows.length === 0 ? <Empty>За цей період заявок немає</Empty> : (
           <table className="table">
-            <thead><tr><th>{GROUPS[groupBy]}</th><th>Угод</th><th>Успішних</th><th>Конверсія</th><th>Відмов</th><th>Повторних</th><th>Виручка</th><th>Перша відповідь</th></tr></thead>
+            <thead><tr><th>{GROUPS[groupBy]}</th><th className="num">Угод</th><th className="num">Успішних</th><th className="num">Конверсія</th><th className="num">Відмов</th><th className="num">Повторних</th><th className="num">Виручка</th><th className="num">Перша відповідь</th></tr></thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={`${r.key}-${i}`}>
-                  <td><b>{label(r.key)}</b></td><td>{r.deals}</td><td>{r.won}</td><td>{pct(r.won, r.deals)}</td><td>{r.lost}</td><td>{r.repeat}</td>
-                  <td>{eur(r.revenue_eur)}</td><td className="muted">{r.avg_first_response_min != null ? minutes(Math.round(r.avg_first_response_min)) : "—"}</td>
+                  <td><b>{label(r.key)}</b></td><td className="num">{num(r.deals)}</td><td className="num">{num(r.won)}</td><td className="num">{pct(r.won, r.deals)}</td><td className="num">{num(r.lost)}</td><td className="num">{num(r.repeat)}</td>
+                  <td className="num">{eur(r.revenue_eur)}</td><td className="num muted">{r.avg_first_response_min != null ? minutes(Math.round(r.avg_first_response_min)) : "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -98,17 +97,17 @@ function SourcesPanel({ period }: { period: { from: string; to: string } }) {
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-          <h3 style={{ flex: 1 }}>Етапи воронки зараз</h3>
-          <select className="select" style={{ width: 220 }} value={pipe} onChange={(e) => setPipe(e.target.value)}>
+        <div className="card-head">
+          <h3>Угоди на етапах зараз</h3>
+          <select className="select sm" style={{ width: 220 }} value={pipe} onChange={(e) => setPipe(e.target.value)}>
             {pipelines?.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
           </select>
         </div>
         {funnel?.map((f) => (
-          <div key={f.code} className="fbar">
-            <span className="small ellipsis">{f.name}</span>
-            <div className="meter" style={{ height: 10 }}><span style={{ width: `${(f.deals / maxF) * 100}%`, background: "var(--accent)" }} /></div>
-            <b className="small">{f.deals}</b>
+          <div key={f.code} className="funnel-row">
+            <span className="ellipsis">{f.name}</span>
+            <div className="bar"><span style={{ width: `${(f.deals / maxF) * 100}%` }} /></div>
+            <b>{num(f.deals)}</b>
           </div>
         ))}
       </div>

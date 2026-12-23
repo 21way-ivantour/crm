@@ -50,12 +50,12 @@ export function UsersScreen() {
     <div className="page">
       <div className="page-head">
         <h1>Користувачі</h1>
-        <div className="chips">
-          <button className={`chip ${tab === "users" ? "active" : ""}`} onClick={() => setTab("users")}>Працівники</button>
-          <button className={`chip ${tab === "roles" ? "active" : ""}`} onClick={() => setTab("roles")}>Ролі</button>
-        </div>
         <div className="spacer" />
         {tab === "users" && canDo(me, "users", "create") && <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Користувач</button>}
+      </div>
+      <div className="tabs" role="tablist">
+        {([["users", "Працівники"], ["roles", "Ролі"]] as const).map(([k, v]) =>
+          <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{v}</button>)}
       </div>
       {tab === "roles" ? (ref ? <RolesTab refs={ref} canEdit={canEdit} onChanged={() => { reloadRoles(); reload(); }} /> : <div className="muted">Завантаження…</div>)
         : !users ? <div className="muted">Завантаження…</div> : users.length === 0 ? <Empty>Нікого немає</Empty> : (
@@ -84,9 +84,9 @@ export function UsersScreen() {
       {secret && (
         <Modal title="Тимчасовий пароль" onClose={() => setSecret(null)} footer={<button className="btn btn-primary" onClick={() => setSecret(null)}>Я переписав</button>}>
           <p>Передайте працівнику окремо від логіна. Пароль показується лише зараз, при першому вході система попросить задати свій.</p>
-          <dl className="kv" style={{ fontSize: 15, marginTop: 16 }}>
+          <dl className="kv" style={{ marginTop: 16 }}>
             <dt>Логін</dt><dd><b>{secret.login}</b></dd>
-            <dt>Пароль</dt><dd><code style={{ fontSize: 16, userSelect: "all" }}>{secret.password}</code></dd>
+            <dt>Пароль</dt><dd><code style={{ fontSize: "var(--fs-16)", userSelect: "all" }}>{secret.password}</code></dd>
           </dl>
         </Modal>
       )}
@@ -140,9 +140,8 @@ function NewUserModal({ roles, onClose, onDone }: { roles: Role[]; onClose: () =
         <div className="field"><label className="label">Telegram</label><input className="input" value={f.telegram} onChange={(e) => setF({ ...f, telegram: e.target.value })} /></div>
       </div>
       <PasswordField value={f.password} onChange={(password) => setF({ ...f, password })} label="Пароль (якщо порожньо - система згенерує тимчасовий)" />
-      {f.password && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+      {f.password && <label className="check-line">
         <input type="checkbox" checked={f.mustChange} onChange={(e) => setF({ ...f, mustChange: e.target.checked })} /> попросити змінити пароль при першому вході</label>}
-      <div className="small muted" style={{ marginTop: 10 }}>Аватарку можна додати в картці працівника після створення.</div>
     </Modal>
   );
 }
@@ -163,7 +162,7 @@ function PermEditor({ refs, value, onChange, disabled }: { refs: RolesRef; value
         <div className="h" style={{ justifyContent: "flex-start" }}>Розділ</div>
         {refs.actions.map((a) => <div key={a} className="h">{ACTION[a] ?? a}</div>)}
         {sections.map((s) => (
-          <Row key={s} label={s === "deals" ? "Угоди і воронки" : s === "chats" ? "Переписка (Створення - писати)" : SECTION[s] ?? s}>
+          <Row key={s} label={s === "deals" ? "Угоди і воронки" : s === "chats" ? "Переписка" : SECTION[s] ?? s}>
             {refs.actions.map((a) => (
               <div key={a} className="c"><input type="checkbox" aria-label={`${SECTION[s] ?? s}: ${ACTION[a] ?? a}`} disabled={disabled} checked={value.sections[s]?.includes(a) ?? false} onChange={() => toggle(s, a)} /></div>
             ))}
@@ -179,7 +178,7 @@ function PermEditor({ refs, value, onChange, disabled }: { refs: RolesRef; value
         <div className="field"><label className="label">Чутливі дані</label>
           <div className="chips">
             {refs.sensitive.map((k) => (
-              <label key={k} className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <label key={k} className="check-line">
                 <input type="checkbox" disabled={disabled} checked={value.sensitive[k] === true} onChange={(e) => onChange({ ...value, sensitive: { ...value.sensitive, [k]: e.target.checked } })} />
                 {SENSITIVE[k] ?? k}
               </label>
@@ -190,13 +189,12 @@ function PermEditor({ refs, value, onChange, disabled }: { refs: RolesRef; value
       <div className="field"><label className="label">Окремі права</label>
         <div className="chips">
           {Object.entries(EXTRA_LABEL).map(([k, v]) => (
-            <label key={k} className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <label key={k} className="check-line">
               <input type="checkbox" disabled={disabled} checked={value.extra?.[k] === true} onChange={(e) => onChange({ ...value, extra: { ...(value.extra ?? {}), [k]: e.target.checked } })} />
               {v}
             </label>
           ))}
         </div>
-        <div className="small muted" style={{ marginTop: 6 }}>Видалення угод - галочка «Видалення» в рядку «Угоди». Кластери - рядок «Клієнти» (Перегляд і Зміна).</div>
       </div>
     </>
   );
@@ -286,7 +284,7 @@ function UserCard({ u, refs, isSelf, avatarV, onClose, onChanged, onSecret }: { 
 
       <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "8px 0 12px" }}>
         <h3 style={{ flex: 1 }}>Права</h3>
-        <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <label className="check-line">
           <input type="checkbox" checked={custom} onChange={(e) => { setCustom(e.target.checked); if (e.target.checked) setPerms(perms); }} />
           Особливі права (інакше - як у ролі «{role?.name}»)
         </label>
@@ -307,7 +305,7 @@ function UserCard({ u, refs, isSelf, avatarV, onClose, onChanged, onSecret }: { 
       {pw && (
         <div className="pw-box">
           <PasswordField value={pw.password} onChange={(password) => setPw({ ...pw, password })} label="Новий пароль" />
-          <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <label className="check-line">
             <input type="checkbox" checked={pw.mustChange} onChange={(e) => setPw({ ...pw, mustChange: e.target.checked })} /> попросити змінити при наступному вході</label>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <button className="btn btn-primary btn-sm" onClick={savePassword}>Зберегти пароль</button>
@@ -354,7 +352,6 @@ function RolesTab({ refs, canEdit, onChanged }: { refs: RolesRef; canEdit: boole
   const [edit, setEdit] = useState<Role | "new" | null>(null);
   return (
     <>
-      <p className="small muted" style={{ marginTop: -12, marginBottom: 16 }}>Роль - набір прав. Працівнику обирається роль, а в його картці можна додатково змінити окремі галочки.</p>
       <table className="table">
         <thead><tr><th>Роль</th><th className="num">Працівників</th><th /></tr></thead>
         <tbody>

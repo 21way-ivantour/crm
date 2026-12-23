@@ -31,13 +31,6 @@ export type ClientCard = {
 };
 export type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
 export type Duplicate = { id: string; clientA: string; clientB: string; nameA: string; nameB: string; reason: string; createdAt: string };
-export type TimelineItem = { message: Omit<Message, "attachments"> & { conversationId: string }; platform: string; account: string };
-export type InboxItem = {
-  conversation: { id: string; kind: "direct" | "group"; title: string | null; clientId: string | null; lastMessageAt: string | null; unreadCount: number; assignedUserId: string | null; lastInboundAt: string | null; lastOutboundAt: string | null };
-  account: { id: string; name: string; platform: string; ownerUserId?: string | null };
-  client: { id: string; displayName: string; primaryPhone: string | null } | null;
-  lastText: string | null;
-};
 export type Message = {
   id: string; direction: "in" | "out"; senderType: "client" | "user" | "native_app" | "automation" | "system";
   senderUserId: string | null; senderName: string | null; text: string | null; sentAt: string; editedAt: string | null; deletedAt: string | null;

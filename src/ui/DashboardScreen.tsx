@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Empty, Modal } from "./components";
 import { PeriodPicker } from "./FilterPanel";
-import { eur } from "./format";
+import { eur, num, pct } from "./format";
 import { useTabs } from "./Shell";
 import type { Direction, Pipeline } from "./types";
 import { useData, useRef0 } from "./useData";
@@ -17,7 +17,6 @@ type Dash = {
 type DepDeal = { deal: { id: string; clientId: string; status: string; amountEur: string | null; createdAt: string }; clientName: string; stageName: string; stageColor: string | null };
 
 /** Конверсія; якщо продажів більше, ніж нових угод (продали угоди минулих періодів), відсоток не має сенсу */
-const pct = (a: number, b: number) => (b && a <= b ? `${Math.round((a / b) * 100)}%` : "—");
 
 /** Період за замовчуванням: останні 30 днів, межі - початок і кінець дня в часовому поясі користувача */
 export function usePeriod(days = 30) {
@@ -50,21 +49,21 @@ export function DashboardScreen() {
       </div>
 
       <div className="stats-row">
-        <div className="card"><div className="small muted">Звернень</div><div className="stat">{tot.inq}</div></div>
-        <div className="card"><div className="small muted">Нових угод</div><div className="stat">{tot.deals}</div></div>
-        <div className="card"><div className="small muted">Продажів (аванс отримано)</div><div className="stat">{tot.won}</div></div>
-        <div className="card"><div className="small muted">Виручка</div><div className="stat">{eur(tot.rev)}</div><div className="small muted">відкритих угод зараз: {tot.open}</div></div>
+        <div className="card"><div className="small muted">Звернень</div><div className="stat">{num(tot.inq)}</div></div>
+        <div className="card"><div className="small muted">Нових угод</div><div className="stat">{num(tot.deals)}</div></div>
+        <div className="card"><div className="small muted">Продажів (з авансом)</div><div className="stat">{num(tot.won)}</div></div>
+        <div className="card"><div className="small muted">Виручка</div><div className="stat">{eur(tot.rev)}</div></div>
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>
         <h3 style={{ marginBottom: 12 }}>По напрямках</h3>
         {!data ? <div className="muted">Завантаження…</div> : data.byDirection.length === 0 ? <Empty>За цей період даних немає</Empty> : (
           <table className="table">
-            <thead><tr><th>Напрямок</th><th>Звернень</th><th>Нових угод</th><th>Продажів</th><th>Конверсія</th><th>Виручка</th><th>Відкриті зараз</th></tr></thead>
+            <thead><tr><th>Напрямок</th><th className="num">Звернень</th><th className="num">Нових угод</th><th className="num">Продажів</th><th className="num">Конверсія</th><th className="num">Виручка</th><th className="num">Відкриті зараз</th></tr></thead>
             <tbody>
               {[...data.byDirection].sort((a, b) => Number(!a.id) - Number(!b.id)).map((r) => (
-                <tr key={r.id ?? "none"} className="clickable" onClick={() => setDir(r.id ?? "none")} title="Показати воронку цього напрямку">
-                  <td><b>{r.name}</b></td><td>{r.inquiries}</td><td>{r.deals}</td><td>{r.won}</td><td>{pct(r.won, r.deals)}</td><td>{eur(r.revenue)}</td><td>{r.open_now}</td>
+                <tr key={r.id ?? "none"} className="clickable" onClick={() => setDir(r.id ?? "none")}>
+                  <td><b>{r.name}</b></td><td className="num">{num(r.inquiries)}</td><td className="num">{num(r.deals)}</td><td className="num">{num(r.won)}</td><td className="num">{pct(r.won, r.deals)}</td><td className="num">{eur(r.revenue)}</td><td className="num">{num(r.open_now)}</td>
                 </tr>
               ))}
             </tbody>
@@ -73,33 +72,31 @@ export function DashboardScreen() {
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
-          <h3 style={{ flex: 1 }}>Воронка по етапах</h3>
-          <select className="select" style={{ width: 200 }} value={pipe} onChange={(e) => setPipe(e.target.value)} aria-label="Воронка">
+        <div className="card-head">
+          <h3>Угоди на етапах зараз</h3>
+          <select className="select sm" style={{ width: 200 }} value={pipe} onChange={(e) => setPipe(e.target.value)} aria-label="Воронка">
             {pipelines?.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
           </select>
-          <select className="select" style={{ width: 200 }} value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Напрямок">
+          <select className="select sm" style={{ width: 200 }} value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Напрямок">
             <option value="">Усі напрямки</option>
             {directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             <option value="none">Не визначено</option>
           </select>
         </div>
-        {/* Запис 24: одна смуга - скільки угод на етапі зараз; конверсія - окремим зрозумілим блоком */}
-        <div className="small muted" style={{ marginBottom: 8 }}>Скільки угод зараз на кожному етапі.</div>
+        {/* Запис 24: одна смуга - скільки угод на етапі зараз; конверсія - окремим блоком */}
         {data?.funnel.filter((f) => f.kind === "open" || f.now > 0).map((f) => (
-          <div key={f.id} className="funnel-row" style={{ gridTemplateColumns: "200px 1fr 60px" }}>
+          <div key={f.id} className="funnel-row">
             <span className="ellipsis" style={{ display: "flex", gap: 6, alignItems: "center" }}><span className="dot" style={{ background: f.color ?? "var(--muted)" }} />{f.name}</span>
-            <div className="bar"><span style={{ width: `${(f.now / maxNow) * 100}%`, background: f.color ?? "var(--accent)" }} /></div>
-            <b style={{ textAlign: "right" }}>{f.now}</b>
+            <div className="bar"><span style={{ width: `${(f.now / maxNow) * 100}%` }} /></div>
+            <b>{num(f.now)}</b>
           </div>
         ))}
         {data && (
-          <div className="conv-block" style={{ marginTop: 16 }}>
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>Конверсія за період</div>
-            <div className="small muted" style={{ marginBottom: 10 }}>З угод, що зʼявилися за вибраний період, скільки вже внесли аванс.</div>
+          <div className="conv-block">
+            <div style={{ fontWeight: 600, marginBottom: 8 }}>Конверсія в аванс за період</div>
             <div className="conv-row">
-              <span style={{ minWidth: 150 }}>{data.cohortSold ?? 0} з {data.cohort} угод</span>
-              <div className="conv-bar"><div style={{ width: `${data.cohort ? Math.min(100, ((data.cohortSold ?? 0) / data.cohort) * 100) : 0}%` }} /></div>
+              <span style={{ minWidth: 188 }}>{num(data.cohortSold ?? 0)} з {num(data.cohort)} нових угод</span>
+              <div className="bar"><span style={{ width: `${data.cohort ? Math.min(100, ((data.cohortSold ?? 0) / data.cohort) * 100) : 0}%` }} /></div>
               <b style={{ minWidth: 48, textAlign: "right" }}>{pct(data.cohortSold ?? 0, data.cohort)}</b>
             </div>
           </div>
@@ -139,13 +136,13 @@ function DepDealsList({ title, data, onClose, onOpen }: { title: string; data: D
     <Modal title={title} onClose={onClose} wide>
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>До цього виїзду ще не привʼязано угод</Empty> : (
         <table className="table">
-          <thead><tr><th>Клієнт</th><th>Етап</th><th>Стан</th><th>Сума</th></tr></thead>
+          <thead><tr><th>Клієнт</th><th>Етап</th><th>Стан</th><th className="num">Сума</th></tr></thead>
           <tbody>
             {data.map((d) => (
               <tr key={d.deal.id} className="clickable" onClick={() => onOpen(d)}>
                 <td><span className="link-accent">{d.clientName}</span></td>
                 <td><span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><span className="dot" style={{ background: d.stageColor ?? "var(--muted)" }} />{d.stageName}</span></td>
-                <td>{st(d.deal.status)}</td><td>{eur(d.deal.amountEur)}</td>
+                <td>{st(d.deal.status)}</td><td className="num">{eur(d.deal.amountEur)}</td>
               </tr>
             ))}
           </tbody>

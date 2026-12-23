@@ -175,8 +175,7 @@ export function DealsBoard() {
         {canSetup && p && <button className="icon-btn" title="Налаштування воронки" aria-label="Налаштування воронки" onClick={() => setSettings(true)}><Icon name="gear" size={18} /></button>}
       </div>
       {!p ? <Empty>Завантаження…</Empty> : (
-        <div ref={board} className={`board ${grabbing ? "grabbing" : ""}`} onMouseDown={onMouseDown} onDragOver={onBoardDragOver}
-          style={{ flex: 1, height: "auto", minHeight: 0 }}>
+        <div ref={board} className={`board ${grabbing ? "grabbing" : ""}`} onMouseDown={onMouseDown} onDragOver={onBoardDragOver}>
           {p.stages.map((s) => {
             const col = columns.get(s.id);
             const items = col?.cards ?? [];
@@ -231,7 +230,7 @@ export function DealsBoard() {
                           <SourcePill type={r.inquiryType} />
                           {r.amountEur && r.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.amountEur)}</span>}
                           <span className="small muted" style={{ marginLeft: "auto" }}>{timeShort(r.lastActivityAt)}</span>
-                          {r.responsibleUserId && <Avatar name={users?.find((u) => u.id === r.responsibleUserId)?.fullName} size="sm" />}
+                          {r.responsibleUserId && <Avatar name={users?.find((u) => u.id === r.responsibleUserId)?.fullName} size="xs" />}
                         </div>
                       </div>
                     );
@@ -265,7 +264,7 @@ export function DeleteDealModal({ dealId, title, onClose, onDone }: { dealId: st
   return (
     <Modal title="Видалити угоду?" onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-danger" disabled={busy || reason.trim().length < 2} onClick={go}>Видалити</button></>}>
       <p style={{ marginTop: 0 }}><b>{title}</b></p>
-      <p className="muted small">Угода зникне з воронки, списків і аналітики. Клієнт і переписка лишаються. Якщо клієнт напише знову - створиться нова угода.</p>
+      <p className="muted small">Клієнт і переписка лишаться.</p>
       <div className="chips" style={{ marginBottom: 10 }}>{REASONS.map((r) => <button key={r} className={`chip ${reason === r ? "active" : ""}`} onClick={() => setReason(r)}>{r}</button>)}</div>
       <input className="input" placeholder="Причина видалення" value={reason} onChange={(e) => setReason(e.target.value)} />
     </Modal>

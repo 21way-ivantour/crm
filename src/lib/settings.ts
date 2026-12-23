@@ -8,22 +8,22 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 
 export const SECRET_KEYS = {
-  ZERNIO_API_KEY: { label: "Zernio: ключ API", kind: "api" },
-  UNIPILE_DSN: { label: "Unipile: адреса DSN (лише стара версія API)", kind: "api" },
-  UNIPILE_API_KEY: { label: "Unipile: ключ API (версія 2)", kind: "api" },
-  ZERNIO_WEBHOOK_SECRET: { label: "Zernio: секрет вебхука", kind: "webhook" },
+  ZERNIO_API_KEY: { label: "Ключ API", kind: "api" },
+  UNIPILE_DSN: { label: "Адреса DSN (стара версія API)", kind: "api" },
+  UNIPILE_API_KEY: { label: "Ключ API (версія 2)", kind: "api" },
+  ZERNIO_WEBHOOK_SECRET: { label: "Секрет вебхука", kind: "webhook" },
   /** Версія 2: секрет видає сам Unipile при створенні вебхука - CRM записує його кнопкою або його вставляють вручну */
-  UNIPILE_WEBHOOK_SECRET: { label: "Unipile: секрет вебхука (з кабінету Unipile)", kind: "api" },
-  KOMMO_DOMAIN: { label: "Kommo: адреса акаунта (наприклад ivantour.kommo.com)", kind: "api" },
-  KOMMO_TOKEN: { label: "Kommo: довгостроковий токен", kind: "api" },
-  AD_SPEND_EUR_RATE: { label: "Реклама: курс $ до EUR вручну (порожньо - офіційний курс щодня)", kind: "api" },
+  UNIPILE_WEBHOOK_SECRET: { label: "Секрет вебхука з кабінету", kind: "api" },
+  KOMMO_DOMAIN: { label: "Адреса акаунта", kind: "api" },
+  KOMMO_TOKEN: { label: "Довгостроковий токен", kind: "api" },
+  AD_SPEND_EUR_RATE: { label: "Курс $ до EUR вручну", kind: "api" },
   /** Курс, який CRM оновлює сама: «курс|дата|валюта» */
   AD_SPEND_EUR_RATE_AUTO: { label: "Реклама: автоматичний курс", kind: "internal" },
-  CHATPLACE_WEBHOOK_SECRET: { label: "ChatPlace: секрет", kind: "webhook" },
-  TILDA_WEBHOOK_SECRET: { label: "Tilda: секрет", kind: "webhook" },
-  MANYCHAT_WEBHOOK_SECRET: { label: "ManyChat: секрет", kind: "webhook" },
+  CHATPLACE_WEBHOOK_SECRET: { label: "Секрет", kind: "webhook" },
+  TILDA_WEBHOOK_SECRET: { label: "Секрет", kind: "webhook" },
+  MANYCHAT_WEBHOOK_SECRET: { label: "Секрет", kind: "webhook" },
   /** Коннектор CRM для Claude (запис 117): ключ у адресі коннектора, лише читання */
-  MCP_TOKEN: { label: "Коннектор для Claude: ключ", kind: "webhook" },
+  MCP_TOKEN: { label: "Ключ коннектора", kind: "webhook" },
 } as const;
 export type SecretKey = keyof typeof SECRET_KEYS;
 export const isSecretKey = (k: string): k is SecretKey => k in SECRET_KEYS;

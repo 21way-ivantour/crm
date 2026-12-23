@@ -85,9 +85,9 @@ export function PeriodPicker({ from, to, onChange }: { from: string; to: string;
   const same = (a: string, b: string) => toLocal(a) === toLocal(b);
   return (
     <div className="period-picker">
-      <div className="period-chips" role="group" aria-label="Період">
+      <div className="seg" role="group" aria-label="Період">
         {presets.map((p) => (
-          <button key={p.k} type="button" className={`chip ${same(p.from, from) && same(p.to, to) ? "active" : ""}`} onClick={() => onChange(p.from, p.to)}>{p.label}</button>
+          <button key={p.k} type="button" className={same(p.from, from) && same(p.to, to) ? "on" : ""} onClick={() => onChange(p.from, p.to)}>{p.label}</button>
         ))}
       </div>
       <DateRange from={from} to={to} onChange={onChange} />
@@ -131,11 +131,11 @@ export function FilterButton({ value, onChange, fields, pipelineCode, search, qu
           <div className="modal search-modal" role="dialog" aria-label="Пошук і фільтри">
             <div className="modal-head"><h2>{search ? "Пошук і фільтри" : "Фільтри"}</h2><button className="icon-btn" onClick={() => setOpen(false)} aria-label="Закрити"><Icon name="x" size={18} /></button></div>
             {search && (
-              <div className="search" style={{ boxShadow: "none", width: "100%", marginBottom: 16 }}>
+              <div className="search" style={{ marginBottom: 16 }}>
                 <Icon name="search" size={16} />
                 <input autoFocus placeholder={search.placeholder} value={search.value} onChange={(e) => search.onChange(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") setOpen(false); }} />
-                {search.value && <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => search.onChange("")} aria-label="Очистити"><Icon name="x" size={14} /></button>}
+                {search.value && <button className="icon-btn xs" onClick={() => search.onChange("")} aria-label="Очистити"><Icon name="x" size={14} /></button>}
               </div>
             )}
             {quick && <div className="field" style={{ marginBottom: 16 }}><label className="label">Швидко</label><div className="multi">{quick}</div></div>}
@@ -183,7 +183,7 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
         {has("interest") && <InterestSelect value={f.departureId} onChange={(v) => set({ departureId: v })} />}
         {has("stages") && pipe && <div className="field"><label className="label">Етап</label>
           <Multi options={pipe.stages.map((s) => ({ v: s.id, label: s.name }))} value={f.stageIds} onChange={(v) => set({ stageIds: v })} /></div>}
-        {has("source") && <div className="field"><label className="label">Джерело (тип звернення)</label>
+        {has("source") && <div className="field"><label className="label">Джерело</label>
           <Multi options={Object.entries(INQUIRY).map(([v, label]) => ({ v, label }))} value={f.inquiryTypes} onChange={(v) => set({ inquiryTypes: v })} /></div>}
         {has("direction") && <div className="field"><label className="label">Напрямок</label>
           <Multi options={[...(directions ?? []).map((d) => ({ v: d.id, label: d.name })), { v: "none", label: "Не визначено" }]} value={f.directionIds} onChange={(v) => set({ directionIds: v })} /></div>}
@@ -195,14 +195,14 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
           <Multi options={[{ v: "open", label: "Відкрита" }, { v: "won", label: "Успішна" }, { v: "lost", label: "Відмова" }]} value={f.status} onChange={(v) => set({ status: v as Filter["status"] })} /></div>}
         {has("created") && <div className="field"><label className="label">Дата створення угоди</label>
           <DateRange from={f.createdFrom} to={f.createdTo} onChange={(a, b) => set({ createdFrom: a, createdTo: b })} /></div>}
-        {has("messages") && <div className="field"><label className="label">Швидко: коли була переписка</label>
+        {has("messages") && <div className="field"><label className="label">Коли була переписка</label>
           <ActivitySelect value={f.activity} onChange={(v) => set({ activity: v })} /></div>}
-        {has("messages") && <div className="field"><label className="label">Дата переписки (було хоча б одне повідомлення)</label>
+        {has("messages") && <div className="field"><label className="label">Дата переписки</label>
           <DateRange from={f.msgFrom} to={f.msgTo} onChange={(a, b) => set({ msgFrom: a, msgTo: b })} />
-          <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+          <label className="check-line" style={{ marginTop: 8 }}>
             <input type="checkbox" checked={!!f.msgClientOnly} onChange={(e) => set({ msgClientOnly: e.target.checked })} /> лише повідомлення від клієнта
           </label></div>}
-        {has("utm") && <div className="field" style={{ gridColumn: "1 / -1" }}><label className="label">Реклама і UTM-мітки</label>
+        {has("utm") && <div className="field" style={{ columnSpan: "all" }}><label className="label">Реклама і UTM-мітки</label>
           <div className="grid-2" style={{ gap: 8, gridTemplateColumns: "repeat(5, 1fr)" }}>
             <input className="input" placeholder="utm_source" value={f.utmSource ?? ""} onChange={(e) => set({ utmSource: e.target.value })} />
             <input className="input" placeholder="utm_medium" value={f.utmMedium ?? ""} onChange={(e) => set({ utmMedium: e.target.value })} />
@@ -210,11 +210,11 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
             <input className="input" placeholder="Кампанія" value={f.campaign ?? ""} onChange={(e) => set({ campaign: e.target.value })} />
             <input className="input" placeholder="Гео (UA, PL…)" value={f.geo ?? ""} onChange={(e) => set({ geo: e.target.value })} />
           </div></div>}
-        {has("unread") && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        {has("unread") && <label className="check-line">
           <input type="checkbox" checked={!!f.unreadOnly} onChange={(e) => set({ unreadOnly: e.target.checked })} /> лише з непрочитаними</label>}
-        {has("excluded") && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        {has("excluded") && <label className="check-line">
           <input type="checkbox" checked={!!f.excludedOnly} onChange={(e) => set({ excludedOnly: e.target.checked })} /> показати контакти «Поза воронкою»</label>}
-        {has("customers") && <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        {has("customers") && <label className="check-line">
           <input type="checkbox" checked={!!f.customersOnly} onChange={(e) => set({ customersOnly: e.target.checked })} /> лише клієнти з авансом</label>}
       </div>
       <div className="modal-foot" style={{ marginTop: 16 }}>

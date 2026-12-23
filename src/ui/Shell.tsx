@@ -21,7 +21,7 @@ export const canDo = (me: Me, s: Section, a: Action = "view"): boolean => {
 export const isAdmin = (me: Me) => canDo(me, "users", "edit");
 export const canExtra = (me: Me, k: Extra) => me.permissions.extra?.[k] === true || isAdmin(me);
 
-const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; section: Section; badge?: "deals" | "tasks" | "problems" }[] = [
+const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name"]; section: Section; badge?: "deals" | "tasks" | "problems"; system?: boolean }[] = [
   { href: "/dashboard", label: "Головна", icon: "home", section: "analytics" },
   // Розділу «Чати» немає (запис 26): переписка - всередині угоди; значок на «Угодах» - угоди з непрочитаним
   { href: "/deals", label: "Угоди", icon: "board", section: "deals", badge: "deals" },
@@ -30,9 +30,9 @@ const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name
   { href: "/tasks", label: "Задачі", icon: "check", section: "tasks", badge: "tasks" },
   { href: "/departures", label: "Виїзди", icon: "map", section: "departures" },
   { href: "/analytics", label: "Аналітика", icon: "chart", section: "analytics" },
-  { href: "/problems", label: "Проблеми", icon: "alert", section: "settings", badge: "problems" },
-  { href: "/admin/users", label: "Користувачі", icon: "shield", section: "users" },
-  { href: "/admin/integrations", label: "Інтеграції", icon: "link", section: "settings" },
+  { href: "/problems", label: "Проблеми", icon: "alert", section: "settings", badge: "problems", system: true },
+  { href: "/admin/users", label: "Користувачі", icon: "shield", section: "users", system: true },
+  { href: "/admin/integrations", label: "Інтеграції", icon: "link", section: "settings", system: true },
 ];
 
 // ---------- Вкладки клієнтів (Журнал правок, запис 3): одна вкладка на клієнта, переживають оновлення сторінки ----------
@@ -116,7 +116,7 @@ function TabsBar({ tabs }: { tabs: TabsApi }) {
           <div key={t.id} role="tab" aria-selected={active} className={`ctab ${active ? "active" : ""}`} onClick={() => router.push(`/clients/${t.id}`)}
             onAuxClick={(e) => { if (e.button === 1) tabs.close(t.id); }} title={t.name}>
             <span className="ellipsis">{t.name}</span>
-            {n > 0 && <span className="unread" style={{ minWidth: 18, height: 18, fontSize: 10 }}>{n}</span>}
+            {n > 0 && <span className="unread">{n}</span>}
             <button className="x" aria-label={`Закрити вкладку ${t.name}`} onClick={(e) => { e.stopPropagation(); tabs.close(t.id); }}>×</button>
           </div>
         );
@@ -148,26 +148,30 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
     location.href = "/login";
   }
 
+  const nav = NAV.filter((n) => canDo(user, n.section));
+  const item = (n: (typeof NAV)[number]) => {
+    const count = n.badge ? badges[n.badge] ?? 0 : 0;
+    return (
+      <Link key={n.href} href={n.href} className={`nav-item ${path.startsWith(n.href) ? "active" : ""}`} title={collapsed ? n.label : undefined}>
+        <Icon name={n.icon} /><span className="nav-label">{n.label}</span>
+        {count > 0 && <span className="count">{count > 99 ? "99+" : count}</span>}
+      </Link>
+    );
+  };
+
   return (
     <MeCtx.Provider value={user}>
       <TabsCtx.Provider value={tabs}>
         <div className={`app ${collapsed ? "collapsed" : ""}`}>
           <aside className="sidebar">
             <div className="brand">
-              <img src="/logo.svg" alt="21° WAY" className="brand-logo" style={{ objectFit: "contain" }} />
+              <img src="/logo.svg" alt="21° WAY" className="brand-logo" />
               <button className="icon-btn collapse-btn" onClick={toggle} title={collapsed ? "Розгорнути меню" : "Згорнути меню"} aria-label={collapsed ? "Розгорнути меню" : "Згорнути меню"}>
                 <Icon name={collapsed ? "chevronRight" : "back"} size={16} />
               </button>
             </div>
-            {NAV.filter((n) => canDo(user, n.section)).map((n) => {
-              const count = n.badge ? badges[n.badge] ?? 0 : 0;
-              return (
-                <Link key={n.href} href={n.href} className={`nav-item ${path.startsWith(n.href) ? "active" : ""}`} title={collapsed ? n.label : undefined}>
-                  <Icon name={n.icon} /><span className="nav-label">{n.label}</span>
-                  {count > 0 && <span className="count">{count > 99 ? "99+" : count}</span>}
-                </Link>
-              );
-            })}
+            {nav.filter((n) => !n.system).map(item)}
+            {nav.some((n) => n.system) && <div className="nav-system">{nav.filter((n) => n.system).map(item)}</div>}
             <div className="sidebar-foot">
               <div className="me">
                 <Avatar name={user.fullName} size="sm" />
@@ -180,18 +184,6 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
             <TabsBar tabs={tabs} />
             <main className="main">{children}</main>
           </div>
-          {/* Телефон: меню знизу екрана (бокове меню на вузькому екрані сховане) */}
-          <nav className="mobile-nav" aria-label="Меню">
-            {NAV.filter((n) => canDo(user, n.section)).map((n) => {
-              const count = n.badge ? badges[n.badge] ?? 0 : 0;
-              return (
-                <Link key={n.href} href={n.href} className={`mobile-nav-item ${path.startsWith(n.href) ? "active" : ""}`}>
-                  <Icon name={n.icon} size={20} /><span>{n.label}</span>
-                  {count > 0 && <span className="count">{count > 99 ? "99+" : count}</span>}
-                </Link>
-              );
-            })}
-          </nav>
         </div>
         <Toaster />
         <DialogHost />

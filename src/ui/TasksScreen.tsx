@@ -65,8 +65,8 @@ export function TasksScreen() {
             {me.permissions.scope !== "own" && <button className={who === "all" ? "on" : ""} onClick={() => setWho("all")}>Усі</button>}
           </div>
           {me.permissions.scope !== "own" && (
-            <select className="select tb-select" value={who === "mine" || who === "all" ? "" : who} onChange={(e) => setWho(e.target.value || "all")} aria-label="Менеджер">
-              <option value="">Менеджер…</option>
+            <select className="select sm auto" value={who === "mine" || who === "all" ? "" : who} onChange={(e) => setWho(e.target.value || "all")} aria-label="Менеджер">
+              <option value="">Менеджер</option>
               {users?.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
             </select>
           )}
@@ -191,7 +191,7 @@ function TemplatesModal({ onClose }: { onClose: () => void }) {
       footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy || !data} onClick={save}>Зберегти</button></>}>
       {!data ? <div className="muted">Завантаження…</div> : (
         <>
-          <div className="tpl-row tpl-head small muted"><span>Назва задачі</span><span>Термін після створення</span><span /></div>
+          <div className="tpl-row small muted"><span>Назва задачі</span><span>Термін після створення</span><span /></div>
           {list.map((r, i) => (
             <div key={r.id ?? `new-${i}`} className="tpl-row">
               <input className="input" value={r.title} placeholder="Назва задачі" onChange={(e) => set(i, { title: e.target.value })} />
@@ -206,7 +206,6 @@ function TemplatesModal({ onClose }: { onClose: () => void }) {
             </div>
           ))}
           <button className="btn btn-sm" onClick={() => setRows([...list, { id: null, title: "", n: "1", unit: 1440 }])}><Icon name="plus" size={16} /> Шаблон</button>
-          <div className="small muted" style={{ marginTop: 10 }}>Порожній термін - задача без дедлайну. Шаблони видно в полі «Задача» в переписці і при створенні задачі.</div>
         </>
       )}
     </Modal>

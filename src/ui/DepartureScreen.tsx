@@ -131,7 +131,7 @@ export function DepartureScreen({ id }: { id: string }) {
     <div className="page page-wide">
       <div className="page-head">
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="small muted"><Link href="/departures" className="link-muted">Виїзди</Link> · {dep?.direction ?? ""}</div>
+          <div className="crumbs"><Link href="/departures">Виїзди</Link>{dep?.direction ? ` / ${dep.direction}` : ""}</div>
           <h1 className="ellipsis">{title}</h1>
         </div>
         <button className="btn btn-ghost" onClick={() => setDeals(true)}>Угоди виїзду</button>
@@ -151,21 +151,20 @@ export function DepartureScreen({ id }: { id: string }) {
         <span><i className="zone-dot pay-overdue" />прострочено</span><span><i className="zone-dot pay-waiting" />очікує оплати</span>
         <span><i className="zone-dot pay-paid" />сплачено</span><span><i className="zone-dot pay-cancelled" />відміна</span>
         {rows.some((m) => m.mismatch) && <span><i className="zone-dot mismatch-dot" />розбіжність з таблицею ({rows.filter((m) => m.mismatch).length})</span>}
-        <span className="muted">Клік по рядку відкриває угоду: там змінюються дані, оплати й дати</span>
       </div>
       {cancelled > 0 && (
-        <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center", margin: "0 0 10px" }}>
+        <label className="check-line" style={{ marginBottom: 12 }}>
           <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} /> Показати відмінені ({cancelled})
         </label>
       )}
-      {!data ? <div className="muted">Завантаження…</div> : rows.length === 0 ? <Empty>На цей виїзд ще немає туристів. Їх додають в угоді клієнта, блок «Учасники поїздки».</Empty> : (
+      {!data ? <div className="muted">Завантаження…</div> : rows.length === 0 ? <Empty>На цей виїзд ще немає туристів</Empty> : (
         <div className="sheet-wrap">
           <table className="table sheet">
             <thead>
               <tr>
                 <th className="sticky-col">#</th>
                 {COLS.map((c) => (
-                  <th key={c.key} className={c.money ? "num" : undefined} aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
+                  <th key={c.key} className={c.money ? "num" : c.key === "name" ? "sticky-name" : undefined} aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
                     <button className="th-sort" onClick={() => setSort({ key: c.key, dir: sort.key === c.key ? (sort.dir === 1 ? -1 : 1) : 1 })}>
                       {c.label}{sort.key === c.key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}
                     </button>
@@ -179,7 +178,7 @@ export function DepartureScreen({ id }: { id: string }) {
                   onClick={() => m.dealId && m.dealClientId ? tabs.open(m.dealClientId, m.dealClientName ?? m.name, { deal: m.dealId }) : tabs.open(m.clientId, m.name)}>
                   <td className="sticky-col muted">{i + 1}</td>
                   {COLS.map((c) => (
-                    <td key={c.key} className={[c.money ? "num" : "", c.wide ? "wide" : "", c.key === "passportValid" && passportSoon(m.passportValidUntil) ? "warn" : "", c.key === "balance" && Number(m.balanceEur) > 0 ? "due" : ""].join(" ").trim() || undefined}>
+                    <td key={c.key} className={[c.money ? "num" : "", c.wide ? "wide" : "", c.key === "name" ? "sticky-name" : "", c.key === "passportValid" && passportSoon(m.passportValidUntil) ? "warn" : "", c.key === "balance" && Number(m.balanceEur) > 0 ? "due" : ""].join(" ").trim() || undefined}>
                       {c.edit ? <EditCell c={c} m={m} canEdit={canEdit} onSaved={reload} />
                         : c.link && m.contractUrl ? <a href={m.contractUrl} target="_blank" rel="noreferrer" className="link-accent" onClick={(ev) => ev.stopPropagation()}>Відкрити ↗</a>
                         : show(c, m)}

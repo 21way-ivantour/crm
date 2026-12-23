@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
-import { colorFor, initials } from "./format";
+import { initials, toneFor } from "./format";
 import { INQUIRY, INQUIRY_COLOR, PLATFORM } from "./labels";
 
 const P: Record<string, string> = {
@@ -14,6 +14,7 @@ const P: Record<string, string> = {
   logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
   search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3",
   send: "M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z",
+  lock: "M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z",
   clip: "m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48",
   plus: "M12 5v14M5 12h14",
   x: "M18 6 6 18M6 6l12 12",
@@ -31,6 +32,12 @@ const P: Record<string, string> = {
   note: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 13h8M8 17h5",
   external: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3",
   download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
+  down: "m6 9 6 6 6-6",
+  instagram: "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4ZM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM17 7h.01",
+  facebook: "M17 3h-3a4 4 0 0 0-4 4v14M7 12h8",
+  phone: "M21 16.5v3a2 2 0 0 1-2.2 2A17 17 0 0 1 2.5 5.2 2 2 0 0 1 4.5 3h3l2 5-2 1.5a12 12 0 0 0 6 6l1.5-2 5 2Z",
+  mail: "M3 6h18v12H3zM3 7l9 6 9-6",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
   pin: "M12 17v5M9 10.8V4h6v6.8l3 3.2H6l3-3.2Z",
 };
 
@@ -42,31 +49,36 @@ export function Icon({ name, size = 20, stroke = 1.8 }: { name: keyof typeof P; 
   );
 }
 
-export function Avatar({ name, platform, size, src }: { name: string | null | undefined; platform?: string | null; size?: "sm" | "lg"; src?: string | null }) {
+export function Avatar({ name, platform, size, src }: { name: string | null | undefined; platform?: string | null; size?: "xs" | "sm" | "lg"; src?: string | null }) {
   const p = platform ? PLATFORM[platform] : null;
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [src]);
   return (
-    <div className={`avatar ${size ?? ""}`} style={{ background: colorFor(name ?? "?") }}>
+    <div className={`avatar ${size ?? ""}`} style={toneFor(name ?? "?")}>
       {src && !broken
         // Аватарка з Instagram/Facebook; якщо посилання застаріло - показуємо ініціали
         ? <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
         : initials(name)}
-      {p && <span className="platform" style={{ background: p.color }} title={p.name}>{p.short}</span>}
+      {p && <span className="platform" style={{ background: p.color }} title={p.name}><Icon name={p.icon} size={9} stroke={2.6} /></span>}
     </div>
   );
 }
 
 export function SourcePill({ type }: { type: string | null | undefined }) {
   if (!type) return null;
-  const c = INQUIRY_COLOR[type] ?? "#6a6a6a";
-  return <span className="pill" style={{ background: c + "14", color: c }}>{INQUIRY[type] ?? type}</span>;
+  return <span className="pill ellipsis"><span className="dot" style={{ background: INQUIRY_COLOR[type] ?? "var(--muted)" }} />{INQUIRY[type] ?? type}</span>;
+}
+
+/** Значок месенджера його кольором; текст поруч лишається чорним, щоб його було легко читати */
+export function PlatformIcon({ platform, size = 12 }: { platform: string; size?: number }) {
+  const p = PLATFORM[platform];
+  return p ? <span style={{ color: p.color, display: "inline-grid" }}><Icon name={p.icon} size={size} stroke={2.2} /></span> : null;
 }
 
 export function PlatformPill({ platform }: { platform: string }) {
   const p = PLATFORM[platform];
   if (!p) return null;
-  return <span className="pill" style={{ background: p.color + "18", color: p.color }}>{p.name}</span>;
+  return <span className="pill"><PlatformIcon platform={platform} />{p.name}</span>;
 }
 
 export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
@@ -82,6 +94,31 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
         {children}
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
+    </div>
+  );
+}
+
+/** Вибір файлу кнопкою системи замість стандартного поля браузера */
+export function FilePick({ accept, file, onPick, label = "Обрати файл" }: { accept: string; file: File | null; onPick: (f: File | null) => void; label?: string }) {
+  return (
+    <label className="btn file-pick">
+      <Icon name="clip" size={16} /><span className="ellipsis">{file ? file.name : label}</span>
+      <input type="file" accept={accept} onChange={(e) => { onPick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+    </label>
+  );
+}
+
+/** Сервіс - рядок, що розгортається: стан видно одразу, ключі й адреси - всередині */
+export function IntCard({ title, state, ok, children }: { title: string; state?: string; ok?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`card int ${open ? "open" : ""}`}>
+      <button className="int-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <h3>{title}</h3>
+        {state && <span className={`pill ${ok ? "pill-accent" : ""}`}>{state}</span>}
+        <span className="int-caret" aria-hidden><Icon name="down" size={16} /></span>
+      </button>
+      {open && <div className="int-body">{children}</div>}
     </div>
   );
 }

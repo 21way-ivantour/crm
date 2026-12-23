@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
-import { askConfirm, toast } from "./components";
-import { dateTime } from "./format";
+import { askConfirm, FilePick, IntCard, toast } from "./components";
+import { dateTime, num } from "./format";
 import type { Direction } from "./types";
 import { useData, useRef0 } from "./useData";
 
@@ -34,14 +34,8 @@ export function GuidesCard({ accounts }: { accounts: Account[] }) {
   const ig = accounts.filter((a) => a.platform === "instagram");
   const example = data?.guides[0];
   return (
-    <div className="card">
-      <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
-        <h3 style={{ flex: 1 }}>Гайди · ManyChat</h3>
-        {!adding && <button className="btn btn-sm btn-primary" onClick={() => setAdding(true)}>Додати гайд</button>}
-      </div>
-      <div className="small muted" style={{ margin: "4px 0 12px" }}>
-        PDF лежить у CRM, посилання вставляється в кнопку ManyChat. CRM сама бачить у переписці кодове слово (людина запросила гайд) і повідомлення з посиланням (гайд надіслано), ставить мітку «Гайд: …» і напрямок угоди. Новий PDF замість старого - посилання те саме. Статистика по кожному гайду - «Аналітика → Гайди».
-      </div>
+    <IntCard title="Гайди · ManyChat" state={data ? (data.guides.length ? `Гайдів: ${data.guides.length}` : "Ще немає") : undefined} ok={!!data?.guides.length}>
+      {!adding && <button className="btn btn-sm btn-primary" style={{ marginBottom: 12 }} onClick={() => setAdding(true)}>Додати гайд</button>}
       {adding && <GuideForm directions={directions ?? []} accounts={ig} onDone={() => { setAdding(false); reload(); }} onCancel={() => setAdding(false)} />}
       {!data ? <div className="muted small">Завантаження…</div> : data.guides.length === 0 && !adding ? <div className="small muted">Гайдів ще немає</div> : (
         <div className="guide-list">
@@ -49,27 +43,18 @@ export function GuidesCard({ accounts }: { accounts: Account[] }) {
         </div>
       )}
       {data && (
-        <details className="guide-help">
-          <summary>Як налаштувати в ManyChat</summary>
-          <ol className="small">
-            <li>Автоматизація → швидка автоматизація (працює на будь-якому тарифі). Тригер - відповідь на історію, коментар під постом або повідомлення в Direct; кодове слово - те саме, що в гайді тут.</li>
-            <li>«DM із посиланням»: текст і кнопка, у кнопку - посилання з рядка гайду (кнопка «Копіювати»).</li>
-            <li>«Вийти в ефір» і перевірити на собі: написати кодове слово. У рядку гайду зростуть «запросили» і «надіслано», у людини зʼявиться мітка.</li>
-          </ol>
-          <div className="small muted">Instagram, з якого ManyChat відповідає, має бути підключений до CRM - інакше CRM не бачить переписку.</div>
-          <details className="guide-help" style={{ marginTop: 8 }}>
-            <summary className="small">Для тарифу ManyChat Pro (необовʼязково): зовнішній запит</summary>
-            <div className="int-row"><div className="label" style={{ margin: 0 }}>Адреса (POST)</div>
-              <div style={{ display: "flex", gap: 8, flex: 1, minWidth: 0 }}><code className="int-code">{data.hook}</code><button className="btn btn-sm" onClick={() => copy(data.hook)}>Копіювати</button></div></div>
+          <details className="guide-help">
+            <summary>Зовнішній запит для ManyChat Pro</summary>
+            <div className="int-row"><div className="label">Адреса (POST)</div>
+              <div className="int-main"><code className="int-code">{data.hook}</code><button className="btn btn-sm" onClick={() => copy(data.hook)}>Копіювати</button></div></div>
             {(() => {
               const body = JSON.stringify({ guide: example?.slug ?? "islandiia", contact_id: "{{contact_id}}", username: "{{ig_username}}", name: "{{full_name}}" });
-              return <div className="int-row"><div className="label" style={{ margin: 0 }}>Тіло запиту</div>
-                <div style={{ display: "flex", gap: 8, flex: 1, minWidth: 0 }}><code className="int-code">{body}</code><button className="btn btn-sm" onClick={() => copy(body)}>Копіювати</button></div></div>;
+              return <div className="int-row"><div className="label">Тіло запиту</div>
+                <div className="int-main"><code className="int-code">{body}</code><button className="btn btn-sm" onClick={() => copy(body)}>Копіювати</button></div></div>;
             })()}
           </details>
-        </details>
       )}
-    </div>
+    </IntCard>
   );
 }
 
@@ -80,19 +65,18 @@ function GuideRow({ g, base, directions, accounts, onChanged }: { g: Guide; base
   const dir = directions.find((d) => d.id === g.directionId)?.name;
   return (
     <div className="guide-row">
-      <div className="guide-icon" aria-hidden>PDF</div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="ellipsis"><b>{g.country}</b>{g.title ? ` · ${g.title}` : ""}</div>
         <div className="small muted ellipsis">{[dir, g.fileName, mb(g.sizeBytes), `оновлено ${dateTime(g.updatedAt)}`].filter(Boolean).join(" · ")}</div>
         <div className="small ellipsis" style={{ margin: "2px 0" }}>
-          {g.keywords.length ? <>Кодові слова: {g.keywords.map((k) => <span key={k} className="pill-soft small" style={{ marginRight: 4 }}>{k}</span>)}</>
-            : <span className="muted">Кодових слів немає - запити не рахуються</span>}
+          {g.keywords.length ? <>Кодові слова: {g.keywords.map((k) => <span key={k} className="pill-soft" style={{ marginRight: 4 }}>{k}</span>)}</>
+            : <span className="muted">Без кодових слів</span>}
         </div>
         <div className="guide-link"><a href={url} target="_blank" rel="noreferrer" className="small ellipsis">{url}</a>
-          <button className="btn btn-sm btn-ghost" onClick={() => copy(url)}>Копіювати</button></div>
+          <button className="btn btn-xs btn-ghost" onClick={() => copy(url)}>Копіювати</button></div>
       </div>
-      <div className="guide-stats small" title="Людей, що написали кодове слово / кому пішло посилання / скільки разів відкрили">
-        <span><b>{g.requested}</b> запросили</span><span><b>{g.sent}</b> надіслано</span><span><b>{g.opened}</b> відкрили</span>
+      <div className="guide-stats small">
+        <span>запросили <b>{num(g.requested)}</b></span><span>надіслано <b>{num(g.sent)}</b></span><span>відкрили <b>{num(g.opened)}</b></span>
       </div>
       <div style={{ display: "flex", gap: 6 }}>
         <button className="btn btn-sm" onClick={() => setEdit(true)}>Змінити</button>
@@ -113,12 +97,11 @@ function GuideForm({ g, directions, accounts, onDone, onCancel }: { g?: Guide; d
   const [dir, setDir] = useState(g?.directionId ?? "");
   const [acc, setAcc] = useState(g?.channelAccountId ?? "");
   const [busy, setBusy] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
   async function save() {
     const fd = new FormData();
     fd.set("country", country); fd.set("title", title); fd.set("keywords", keywords); fd.set("directionId", dir); fd.set("channelAccountId", acc);
-    const f = file.current?.files?.[0];
-    if (f) fd.set("file", f);
+    if (file) fd.set("file", file);
     setBusy(true);
     try { await send(g ? `/api/guides/${g.id}` : "/api/guides", fd); toast(g ? "Збережено" : "Гайд додано"); onDone(); }
     catch (e) { toast((e as Error).message, true); }
@@ -128,9 +111,8 @@ function GuideForm({ g, directions, accounts, onDone, onCancel }: { g?: Guide; d
     <div className="guide-form">
       <div className="field"><label className="label">Країна</label><input className="input" value={country} onChange={(e) => setCountry(e.target.value)} placeholder="Ісландія" /></div>
       <div className="field"><label className="label">Назва (необовʼязково)</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Гайд по Ісландії" /></div>
-      <div className="field"><label className="label">Кодові слова</label>
-        <input className="input" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder={country ? country.toLowerCase() : "грузія, georgia"} />
-        <div className="small muted">Через кому, так само, як у ManyChat. Порожньо - назва країни.</div></div>
+      <div className="field"><label className="label">Кодові слова через кому</label>
+        <input className="input" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder={country ? country.toLowerCase() : "грузія, georgia"} /></div>
       <div className="field"><label className="label">Напрямок угоди</label>
         <select className="select" value={dir} onChange={(e) => setDir(e.target.value)}>
           <option value="">— не ставити —</option>
@@ -141,7 +123,7 @@ function GuideForm({ g, directions, accounts, onDone, onCancel }: { g?: Guide; d
           <option value="">— перший підключений —</option>
           {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select></div>
-      <div className="field"><label className="label">{g ? "Новий PDF (необовʼязково)" : "PDF"}</label><input ref={file} type="file" accept="application/pdf,.pdf" className="input" /></div>
+      <div className="field"><label className="label">{g ? "Новий PDF (необовʼязково)" : "PDF"}</label><FilePick accept="application/pdf,.pdf" file={file} onPick={setFile} label="Обрати PDF" /></div>
       <div style={{ display: "flex", gap: 8, alignItems: "end" }}>
         <button className="btn btn-primary" disabled={busy || !country.trim()} onClick={save}>{busy ? "Зберігаю…" : "Зберегти"}</button>
         <button className="btn btn-ghost" onClick={onCancel}>Скасувати</button>

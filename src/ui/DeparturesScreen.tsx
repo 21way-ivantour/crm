@@ -28,7 +28,7 @@ export function DeparturesScreen() {
   return (
     <div className="page page-wide">
       <div className="page-head"><h1>Виїзди</h1></div>
-      {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Виїздів ще немає. Вони підтягнуться з таблиці бронювань на сторінці «Інтеграції».</Empty> : (
+      {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Виїздів ще немає</Empty> : (
         <>
           <div className="zone-legend small">
             {(["red", "yellow", "green", "grey"] as Zone[]).map((z) => (
@@ -75,11 +75,10 @@ function DepTable({ rows, today }: { rows: Row[]; today: string }) {
             const expected = Number(r.expectedEur);
             const open = () => router.push(`/departures/${d.id}`);
             return (
-              <tr key={d.id} className={`clickable zone-row zone-${zone}`} onClick={open} title={`Зона: ${ZONE_LABEL[zone]}. Відкрити бронювання`}>
+              <tr key={d.id} className={`clickable zone-row zone-${zone}`} onClick={open} title={ZONE_LABEL[zone]}>
                 <td style={{ whiteSpace: "nowrap" }}>{range(d.startDate, d.endDate)}</td>
                 <td className="wide">
                   <a href={`/departures/${d.id}`} onClick={(e) => { e.preventDefault(); open(); }} className="dep-title">{r.direction ?? d.title}</a>
-                  {r.direction && d.title !== r.direction && <div className="small muted ellipsis">{d.title}</div>}
                 </td>
                 <td className="num" style={{ whiteSpace: "nowrap" }}><b>{n}</b>{limit ? <span className="muted"> з {limit}</span> : null}</td>
                 <td className="num">{limit ? Math.max(0, limit - n) : "—"}</td>

@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Empty, Icon } from "./components";
-import { adMoney, eur, num } from "./format";
+import { adMoney, dec, eur, num, percent } from "./format";
 import { INQUIRY } from "./labels";
 import type { Direction } from "./types";
 import { useData, useRef0, useStored } from "./useData";
@@ -32,9 +32,9 @@ const COLS: Col[] = [
   { part: "cab", k: "spend", t: "Витрати", hint: "Витрати рекламного кабінету за період, у валюті кабінету", kind: "ad" },
   { part: "cab", k: "impressions", t: "Покази", hint: "Покази оголошень за період" },
   { part: "cab", k: "reach", t: "Охоплення", hint: "Унікальні люди за період. Для кампанії, групи й креативу - точне з кабінету; для напрямку й аудиторії - сума денних охоплень (≈)" },
-  { part: "cab", k: "frequency", t: "Частота", hint: "Покази / охоплення: скільки разів у середньому людина бачила рекламу", fmt: (r) => (r.frequency == null ? "—" : r.frequency.toFixed(2)) },
+  { part: "cab", k: "frequency", t: "Частота", hint: "Покази / охоплення: скільки разів у середньому людина бачила рекламу", fmt: (r) => (r.frequency == null ? "—" : dec(r.frequency, 2)) },
   { part: "cab", k: "clicks", t: "Кліки (усі)", hint: "Усі кліки по оголошенню" },
-  { part: "cab", k: "ctr", t: "CTR (усі)", hint: "Кліки (усі) / покази", fmt: (r) => (r.ctr == null ? "—" : `${r.ctr.toFixed(2)}%`) },
+  { part: "cab", k: "ctr", t: "CTR (усі)", hint: "Кліки (усі) / покази", fmt: (r) => (r.ctr == null ? "—" : `${dec(r.ctr, 2)}%`) },
   { part: "cab", k: "conversations", t: "Переписки", hint: "Розпочаті переписки за даними кабінету" },
   { part: "cab", k: "costPerConversation", t: "Ціна переписки", hint: "Витрати / розпочаті переписки", kind: "ad" },
   { part: "crm", k: "adLeads", t: "Заявки", hint: "Людина написала з оголошення в CRM. Нові - вперше в CRM; повторні - вже були в базі" },
@@ -43,10 +43,10 @@ const COLS: Col[] = [
   { part: "crm", k: "costPerQualified", t: "Ціна кваліф.", hint: "Витрати / кваліфіковані з реклами", kind: "ad" },
   { part: "crm", k: "deals", t: "Звернень", hint: "Нові угоди за період з будь-якого джерела" },
   { part: "crm", k: "bookings", t: "Броні", hint: "Угоди періоду з отриманим авансом" },
-  { part: "crm", k: "conversion", t: "Конв.", hint: "Броні / звернення", fmt: (r) => (r.conversion == null ? "—" : `${r.conversion}%`) },
+  { part: "crm", k: "conversion", t: "Конв.", hint: "Броні / звернення", fmt: (r) => percent(r.conversion) },
   { part: "crm", k: "costPerBooking", t: "Ціна клієнта", hint: "CAC: витрати / броні, що прийшли з реклами", kind: "ad" },
   { part: "crm", k: "adRevenue", t: "Виручка", hint: "Сума броней угод, що прийшли з реклами, EUR", kind: "eur" },
-  { part: "crm", k: "roas", t: "ROAS", hint: "Виручка з реклами / витрати (витрати переводяться в EUR за курсом з «Інтеграцій»)", fmt: (r) => (r.roas == null ? "—" : `${r.roas.toFixed(1)}×`) },
+  { part: "crm", k: "roas", t: "ROAS", hint: "Виручка з реклами / витрати (витрати переводяться в EUR за курсом з «Інтеграцій»)", fmt: (r) => (r.roas == null ? "—" : `${dec(r.roas, 1)}×`) },
 ];
 
 /** Маркетинг і юніт-економіка (записи 77-79, 111): реклама в $, як у кабінеті; виручка в EUR */
@@ -96,7 +96,6 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
       roas: pick((r) => r.roas, (r) => r.spend > 0 && r.adBookings >= 1, false),
     };
   }, [data]);
-  const groupName = GROUPS.find(([k]) => k === g)?.[1] ?? "";
   const dirName = dir === "none" ? "Без напрямку" : directions?.find((d) => d.id === dir)?.name;
   const cell = (c: Col, r: MRow & { exactReach?: boolean }) => {
     if (c.fmt) return c.fmt(r, cur);
@@ -110,17 +109,12 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
 
   return (
     <>
-      <div className="mkt-bar">
-        <select className="select" style={{ width: 220 }} value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Напрямок">
+      <div className="panel-bar">
+        <select className="select" value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Напрямок">
           <option value="">Усі напрямки</option>
           {directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           <option value="none">Без напрямку</option>
         </select>
-        <div className="mode-tabs" role="tablist">
-          {GROUPS.filter(([k]) => !(dir && k === "direction")).map(([k, v]) => (
-            <button key={k} role="tab" aria-selected={g === k} className={`chip ${g === k ? "active" : ""}`} onClick={() => setGroup(k)}>{v}</button>
-          ))}
-        </div>
       </div>
 
       {error && <div className="card" style={{ color: "var(--error)" }}>{error}</div>}
@@ -128,49 +122,48 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
       <div className="stats-row kpi6">
         <Kpi title="Витрати на рекламу" value={total ? ad(total.spend) : "…"} sub={total ? `покази ${num(total.impressions)} · кліки ${num(total.clicks)}` : undefined} />
         <Kpi title="Охоплення" value={total ? (total.reach ? `${tReach && !dir ? "" : "≈"}${num(total.reach)}` : "—") : "…"}
-          sub={total?.frequency != null ? `частота ${total.frequency.toFixed(2)} · CTR ${total.ctr?.toFixed(2) ?? "—"}%` : undefined} />
+          sub={total?.frequency != null ? `частота ${dec(total.frequency, 2)} · CTR ${total.ctr == null ? "—" : `${dec(total.ctr, 2)}%`}` : undefined} />
         <Kpi title="Переписки з реклами" value={total ? num(total.conversations) : "…"} sub={total ? `ціна переписки ${ad(total.costPerConversation)}` : undefined} />
         <Kpi title="Заявки в CRM" value={total ? num(total.adLeads) : "…"} sub={total ? `ціна ${ad(total.cpl)} · кваліф. ${ad(total.costPerQualified)}` : undefined} />
         <Kpi title="Клієнти з реклами" value={total ? num(total.adBookings) : "…"} sub={total ? `ціна клієнта ${ad(total.costPerBooking)}` : undefined} />
-        <Kpi title="Виручка з реклами" value={total ? eur(total.adRevenue) : "…"} sub={total?.roas != null ? `ROAS ${total.roas.toFixed(1)}×` : total ? "ROAS —" : undefined} />
+        <Kpi title="Виручка з реклами" value={total ? eur(total.adRevenue) : "…"} sub={total?.roas != null ? `ROAS ${dec(total.roas, 1)}×` : total ? "ROAS —" : undefined} />
       </div>
 
       {o && (
         <div className="card organic-card">
-          <div className="organic-head">
-            <h3>Органіка</h3>
-            <span className="small muted">підписники й люди, які написали самі, без реклами</span>
-          </div>
+          <div className="card-head"><h3>Органіка</h3></div>
           <div className="organic-grid">
             <div><div className="small muted">Звернень</div><div className="stat-sm">{num(o.deals)}</div><div className="small muted">з них підписки {num(o.subscription)}</div></div>
             <div><div className="small muted">Кваліфікованих</div><div className="stat-sm">{num(o.qualified)}</div></div>
-            <div><div className="small muted">Броней</div><div className="stat-sm">{num(o.bookings)}</div><div className="small muted">конверсія {o.conversion == null ? "—" : `${o.conversion}%`}</div></div>
+            <div><div className="small muted">Броней</div><div className="stat-sm">{num(o.bookings)}</div><div className="small muted">конверсія {percent(o.conversion)}</div></div>
             <div><div className="small muted">Виручка</div><div className="stat-sm">{eur(o.revenue)}</div></div>
           </div>
         </div>
       )}
 
-      {t && t.spend === 0 && t.adLeads > 0 && (
-        <div className="hint-line">Витрат за цей період ще немає: вони підтягуються з рекламного кабінету у фоні, перший раз це займає до години.</div>
-      )}
-
       {data?.timeline && data.timeline.length > 1 && (
         <div className="chart-pair">
           <BarChart title="Витрати по днях" data={data.timeline.map((d) => ({ day: d.day, v: d.spend }))} fmt={(v) => ad(v)} />
-          <BarChart title="Заявки з реклами по днях" data={data.timeline.map((d) => ({ day: d.day, v: d.leads }))} fmt={(v) => `${v}`} />
+          <BarChart title="Заявки з реклами по днях" data={data.timeline.map((d) => ({ day: d.day, v: d.leads }))} fmt={num} />
         </div>
       )}
 
       <div className="card" style={{ marginTop: 16 }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
-          <h3 style={{ flex: 1 }}>{groupName}{dirName ? ` · ${dirName}` : ""}</h3>
+        {/* Розріз таблиці - у самій таблиці: на показники вище він не впливає */}
+        <div className="card-head">
+          <h3>{dirName ?? "Результат реклами"}</h3>
           {dir && <button className="btn btn-sm btn-ghost" onClick={() => setDir("")}>Усі напрямки</button>}
+          <div className="chips" role="tablist" aria-label="Розріз таблиці">
+            {GROUPS.filter(([k]) => !(dir && k === "direction")).map(([k, v]) => (
+              <button key={k} role="tab" aria-selected={g === k} className={`chip ${g === k ? "active" : ""}`} onClick={() => setGroup(k)}>{v}</button>
+            ))}
+          </div>
         </div>
         {(best.conv || best.booking || best.roas) && (
           <div className="leaders">
             {best.conv && <span><span className="muted">Найдешевша переписка:</span> <b>{label(best.conv)}</b> · {ad(best.conv.costPerConversation)}</span>}
             {best.booking && <span><span className="muted">Найдешевший клієнт:</span> <b>{label(best.booking)}</b> · {ad(best.booking.costPerBooking)}</span>}
-            {best.roas && <span><span className="muted">Найкраща окупність:</span> <b>{label(best.roas)}</b> · ROAS {best.roas.roas!.toFixed(1)}×</span>}
+            {best.roas && <span><span className="muted">Найкраща окупність:</span> <b>{label(best.roas)}</b> · ROAS {dec(best.roas.roas!, 1)}×</span>}
           </div>
         )}
         {!data ? <div className="muted">Завантаження…</div> : rows.length === 0 ? <Empty>За цей період немає ні витрат, ні звернень</Empty> : (
@@ -179,8 +172,8 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
               <thead>
                 <tr className="mkt-parts">
                   <th />
-                  <th colSpan={COLS.filter((c) => c.part === "cab").length} className="part-cab">Рекламний кабінет, {cur === "USD" ? "$" : cur}</th>
-                  <th colSpan={COLS.filter((c) => c.part === "crm").length} className="part-crm">Результат у CRM</th>
+                  <th colSpan={COLS.filter((c) => c.part === "cab").length}>Рекламний кабінет, {cur === "USD" ? "$" : cur}</th>
+                  <th colSpan={COLS.filter((c) => c.part === "crm").length} className="part-start">Результат у CRM, виручка в €</th>
                 </tr>
                 <tr>
                   <th>{ONE[g]}</th>
@@ -197,7 +190,7 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
                   const drill = g === "direction";
                   return (
                     <tr key={`${r.key}-${i}`} className={drill ? "clickable" : undefined} onClick={drill ? () => setDir(r.key ?? "none") : undefined}
-                      title={drill ? "Відкрити напрямок: аудиторії, кампанії, креативи" : undefined}>
+                     >
                       <td><div className="mkt-name">
                         {g === "ad" && (r.key ? <AdThumb adId={r.key} /> : <span className="ad-thumb" />)}
                         <span className="ellipsis" title={label(r)}>
@@ -233,9 +226,6 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
             </table>
           </div>
         )}
-        <div className="small muted" style={{ marginTop: 10 }}>
-          Реклама і все, що з неї рахується, - у валюті кабінету ({cur === "USD" ? "$" : cur}), як у Meta. Виручка - в EUR. Заявка - людина написала з оголошення або переслала рекламний пост; повторна - людина вже була в CRM. Наведи на заголовок колонки, щоб побачити, як рахується.
-        </div>
       </div>
     </>
   );
@@ -265,7 +255,7 @@ function BarChart({ title, data, fmt }: { title: string; data: { day: string; v:
   const d = (s: string) => new Date(`${s}T12:00:00`).toLocaleDateString("uk-UA", { day: "numeric", month: "short" });
   const h = hover != null ? data[hover] : null;
   return (
-    <div className="card chart-card">
+    <div className="card">
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
         <h3 style={{ flex: 1 }}>{title}</h3>
         <span className="small muted">{h ? `${d(h.day)}: ` : "разом "}<b style={{ color: "var(--ink)" }}>{fmt(h ? h.v : sum)}</b></span>

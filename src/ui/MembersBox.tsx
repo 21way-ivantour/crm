@@ -27,7 +27,7 @@ export type Member = {
 export const ROLES = ["Сам", "Дружина", "Чоловік", "Син", "Донька", "Мама", "Тато", "Друг", "Подруга", "Інше"];
 const CHILD = new Set(["Син", "Донька", "Дитина"]);
 const VISA = ["Потрібна віза", "Ми подали", "Подався сам", "Не потрібна"];
-const STATUS_COLOR: Record<string, string> = { "Очікує оплати": "var(--accent2)", "Прострочено": "#dc2626", "Оплачено": "var(--accent)", "Дитина": "var(--muted)", "Відміна": "var(--muted)" };
+const STATUS_COLOR: Record<string, string> = { "Очікує оплати": "var(--accent2-text)", "Прострочено": "var(--error)", "Оплачено": "var(--accent)", "Дитина": "var(--muted)", "Відміна": "var(--muted)" };
 export const day = (s: string | null | undefined) => (s ? new Date(`${s}T12:00:00Z`).toLocaleDateString("uk-UA") : "—");
 const num = (s: string) => s.replace(",", ".").replace(/[\s€]/g, "");
 const age = (b: string | null) => {
@@ -58,7 +58,6 @@ export function MembersBox({ dealId, hasDeparture, onChanged }: { dealId: string
         <span className="label" style={{ margin: 0, flex: 1 }}>Учасники поїздки{people.length ? ` · ${people.length}` : ""}</span>
         {canDo(me, "bookings", "create") && !adding && <button className="btn btn-sm btn-ghost" onClick={() => setAdding(true)} disabled={!hasDeparture} title={hasDeparture ? "" : "Спершу оберіть виїзд"}>+ Учасник</button>}
       </div>
-      {!hasDeparture && !data?.length && <div className="small muted">Оберіть виїзд угоди вище - тоді можна додати учасників.</div>}
       {people.length > 0 && (
         <div className="members-sum small">
           <span>Разом <b>{eur(total)}</b></span><span>Сплачено <b>{eur(paid)}</b></span>
@@ -118,7 +117,6 @@ function AddMember({ dealId, members, onClose, onDone }: { dealId: string; membe
               </select></div>
           : <div className="field"><label className="label">Вартість, € (порожньо - ціна виїзду)</label><input className="input" inputMode="decimal" value={f.priceEur} onChange={(e) => setF({ ...f, priceEur: e.target.value })} /></div>}
       </div>
-      <div className="small muted" style={{ margin: "4px 0 8px" }}>{child ? "Дитина - окрема людина в заїзді; оплату вносить один з батьків." : "Кожен дорослий - свій договір і свої оплати."}</div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <button className="btn btn-sm btn-ghost" onClick={onClose}>Скасувати</button>
         <button className="btn btn-sm btn-primary" disabled={busy || (!f.name && !(first && f.role === "Сам"))} onClick={save}>Додати</button>
@@ -281,7 +279,7 @@ function MemberEditor({ m, members, onSaved, onPay }: { m: Member; members: Memb
               <option value="">—</option>{[...new Set([...VISA, f.visaSubmitted].filter(Boolean))].map((v) => <option key={v}>{v}</option>)}
             </select></div>
           {input("Дата подачі", "visaSubmittedAt", "date")}
-          <label className="field check"><input type="checkbox" disabled={!canEdit} checked={f.visaReceived} onChange={(e) => set("visaReceived", e.target.checked)} /> Візу отримано</label>
+          <label className="field member-check"><input type="checkbox" disabled={!canEdit} checked={f.visaReceived} onChange={(e) => set("visaReceived", e.target.checked)} /> Візу отримано</label>
           {input("Дата отримання", "visaReceivedAt", "date")}
         </div>
       </section>

@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { api, ApiError } from "./api";
-import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformPill, toast } from "./components";
+import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformIcon, PlatformPill, toast } from "./components";
 import { InlineSelect, InlineText } from "./Inline";
 import { ClientDealPanel, DealMarketing } from "./ClientDealPanel";
 import { AcquisitionCard } from "./MarketingPanel";
@@ -105,7 +105,7 @@ export function ClientWorkspace({ id }: { id: string }) {
         <div className="ws-head">
           <Avatar name={c.displayName} src={avatar} size="lg" />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <input className="inline-input" style={{ fontSize: 18, fontWeight: 600, padding: "2px 6px", marginLeft: -6 }} aria-label="Імʼя в CRM"
+            <input className="inline-input ws-name" style={{ marginLeft: -9 }} aria-label="Імʼя в CRM"
               key={c.displayName} defaultValue={c.displayName} disabled={!canEdit}
               onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
               onBlur={async (e) => {
@@ -131,7 +131,6 @@ export function ClientWorkspace({ id }: { id: string }) {
         {c.excludedAt && (
           <div className="excluded-banner">
             <b>Поза воронкою</b> з {new Date(c.excludedAt).toLocaleDateString("uk-UA")}{c.excludedReason ? ` · ${c.excludedReason}` : ""}.
-            <div className="small muted">Угоди не створюються, клієнт не входить в аналітику й задачі.</div>
           </div>
         )}
 
@@ -143,7 +142,7 @@ export function ClientWorkspace({ id }: { id: string }) {
         )}
 
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <ClientDealPanel clientId={c.id} hideClient focusDealId={focusDeal} onFocusDeal={setFocusDeal} onChanged={reload} />
+          <ClientDealPanel card={card} reload={reload} focusDealId={focusDeal} onFocusDeal={setFocusDeal} />
         </div>
 
         <div className="card">
@@ -157,9 +156,9 @@ export function ClientWorkspace({ id }: { id: string }) {
           {isClient && <InlineSelect label="Відповідальний" value={c.responsibleUserId} save={saveClient("responsibleUserId")} disabled={!canEdit}
             options={(users ?? []).map((u) => ({ value: u.id, label: u.fullName }))} />}
           {card.contacts.map((k) => (
-            <div key={k.id} className="inline-field"><span>{k.kind === "phone" ? "Телефон" : "Email"}</span><span className="ellipsis" style={{ fontSize: 14, color: "var(--ink)", padding: "5px 8px" }}>{k.value}</span></div>
+            <div key={k.id} className="inline-field"><span>{k.kind === "phone" ? "Телефон" : "Email"}</span><span className="ellipsis inline-value">{k.value}</span></div>
           ))}
-          {card.contacts.length === 0 && c.primaryPhone && <div className="inline-field"><span>Телефон</span><span style={{ fontSize: 14, color: "var(--ink)", padding: "5px 8px" }}>{c.primaryPhone}</span></div>}
+          {card.contacts.length === 0 && c.primaryPhone && <div className="inline-field"><span>Телефон</span><span className="inline-value">{c.primaryPhone}</span></div>}
           <InlineText label="Інші месенджери" value={extraMessengers} save={saveCustom("otherMessengers")} disabled={!canEdit} placeholder="Viber, пошта…" />
           <InlineText label="Нотатки" multiline value={c.notes} save={saveClient("notes")} disabled={!canEdit} />
           <div className="inline-field" style={{ alignItems: "start" }}>
@@ -176,7 +175,7 @@ export function ClientWorkspace({ id }: { id: string }) {
           </div>
           {isClient && me.permissions.sensitive.passport && (
             <div style={{ marginTop: 10 }}>
-              <div className="label" style={{ marginBottom: 2 }}>Паспорт <span className="muted" style={{ fontWeight: 400 }}>· зберігається зашифровано</span></div>
+              <div className="label" style={{ marginBottom: 2 }}>Паспорт</div>
               <InlineText label="Латиницею" value={card.passport?.fullNameLatin} save={savePassport("fullNameLatin")} disabled={!canEdit} placeholder="SURNAME NAME" />
               <InlineText label="Серія" value={card.passport?.series} save={savePassport("series")} disabled={!canEdit} normalize={(v) => v.toUpperCase()} />
               <InlineText label="Номер" value={card.passport?.number} save={savePassport("number")} disabled={!canEdit} />
@@ -210,7 +209,7 @@ export function ClientWorkspace({ id }: { id: string }) {
         <div className="card">
           <h3 style={{ marginBottom: 10 }}>Дії з угодою</h3>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {canEdit && <button className="btn btn-sm" onClick={() => setMergeOpen(true)} title="Підтягнути в цю угоду переписку з іншого месенджера (інша картка тієї самої людини)"><Icon name="merge" size={16} /> Підтягнути інший месенджер…</button>}
+            {canEdit && <button className="btn btn-sm" onClick={() => setMergeOpen(true)}><Icon name="merge" size={16} /> Підтягнути інший месенджер…</button>}
             {canExtra(me, "exclude_contacts") && (c.excludedAt
               ? <button className="btn btn-sm" onClick={include}>Повернути у воронку</button>
               : <button className="btn btn-sm" onClick={() => setExcludeOpen(true)}>Поза воронкою</button>)}
@@ -249,7 +248,6 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   const { data: feed, reload } = useData<Feed>(canDo(me, "chats", "view") ? `/api/clients/${clientId}/feed${sel ? `?conversation=${sel}` : ""}` : null, 3000, { stamped: true });
   const [typing, setTyping] = useState(false);
   const viewers = usePresence(focusDealId, clientId, typing);
-  const bottom = useRef<HTMLDivElement>(null);
   const convs = feed?.conversations ?? [];
 
   // За замовчуванням відкриваємо канал з останнім повідомленням (якщо він один - одразу його)
@@ -301,7 +299,23 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   }, [feed, sel, users]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const last = items.length ? `${items.length}:${items[items.length - 1]!.at}` : "";
-  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [last, sel]);
+  // Стрічка тримається за останнє повідомлення, поки людина сама не прогорнула вгору: картинки і поле відповіді довантажуються пізніше
+  const list = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useEffect(() => { atEnd.current = true; const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [last, sel]);
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const stick = () => { if (atEnd.current) el.scrollTop = el.scrollHeight; };
+    const onScroll = () => { atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; };
+    const ro = new ResizeObserver(stick);
+    const mo = new MutationObserver(stick);
+    ro.observe(el);
+    mo.observe(el, { childList: true, subtree: true });
+    el.addEventListener("load", stick, true);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => { ro.disconnect(); mo.disconnect(); el.removeEventListener("load", stick, true); el.removeEventListener("scroll", onScroll); };
+  }, []);
 
   if (!canDo(me, "chats", "view")) return <section className="ws-right"><Empty>Немає доступу до переписки</Empty></section>;
 
@@ -311,11 +325,12 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   return (
     <section className="ws-right">
       <div className="ch-tabs" role="tablist" aria-label="Канали клієнта">
-        <button className={`ch-tab ${sel === null ? "active" : ""}`} onClick={() => pick(null)}>Уся переписка</button>
+        <button className={`chip ${sel === null ? "active" : ""}`} onClick={() => pick(null)}>Уся переписка</button>
         {convs.map((c) => (
-          <button key={c.conversation.id} className={`ch-tab ${sel === c.conversation.id ? "active" : ""}`} onClick={() => pick(c.conversation.id)} title={c.conversation.title ?? undefined}>
-            <span style={{ color: sel === c.conversation.id ? "#fff" : PLATFORM[c.account.platform]?.color }}>{isComments(c) ? "Коментарі" : PLATFORM[c.account.platform]?.name ?? c.account.platform}</span>
-            <span style={{ opacity: .75 }}>· {c.account.name}</span>
+          <button key={c.conversation.id} className={`chip ${sel === c.conversation.id ? "active" : ""}`} onClick={() => pick(c.conversation.id)} title={c.conversation.title ?? undefined}>
+            {sel !== c.conversation.id && <PlatformIcon platform={c.account.platform} size={14} />}
+            <span>{isComments(c) ? "Коментарі" : PLATFORM[c.account.platform]?.name ?? c.account.platform}</span>
+            <span style={{ opacity: .75, fontWeight: 400 }}>{c.account.name}</span>
             {c.conversation.unreadCount > 0 && <span className="unread">{c.conversation.unreadCount}</span>}
           </button>
         ))}
@@ -337,13 +352,12 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
           {pinned.map((n) => <NoteView key={n.id} n={n} conv={n.conversationId ? convOf.get(n.conversationId) : undefined} author={userName(n.authorUserId)} onDeleted={reload} pinned />)}
         </div>
       )}
-      <div className="messages">
+      <div className="messages" ref={list}>
         {feed === null && <Empty>Завантаження…</Empty>}
         {feed && convs.length === 0 && (feed.kommoLeads?.length ?? 0) > 0 && (
-          <div className="kommo-hint">
-            <b>Ця угода прийшла з Kommo.</b> Її переписка лишилась у Kommo: тексти чатів Kommo іншим системам не віддає.
-            Якщо людина вже писала в Instagram чи Telegram, підказка «Схоже, це та сама людина» зліва обʼєднає картки, і переписка зʼявиться тут.
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+          <div className="empty">
+            <div className="muted" style={{ marginBottom: 12 }}>Переписка цієї угоди лишилась у Kommo</div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
               {feed.kommoLeads!.map((k) => <a key={k.leadId} className="btn btn-sm" href={k.url} target="_blank" rel="noreferrer"><Icon name="external" size={14} /> Угода {k.leadId} у Kommo</a>)}
             </div>
           </div>
@@ -360,7 +374,6 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
           else node = <MsgView m={it.m} author={authorOf(it.m)} conv={convOf.get(it.m.conversationId)} showChannel={!sel} onReplied={reload} />;
           return <Fragment key={it.t === "msg" ? it.m.id : it.t === "note" ? `n-${it.n.id}` : it.t === "ev" ? it.e.id : it.key}>{sep}{node}</Fragment>;
         })}
-        <div ref={bottom} />
       </div>
       <Composer clientId={clientId} convs={convs} sel={sel} users={users} dealId={focusDealId} onSent={() => { reload(); onChanged(); }} onTyping={setTyping} />
     </section>
@@ -449,10 +462,10 @@ function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; auth
         <PreviewCard previewKey={igImage ? `att:${igImage.id}` : null} head={label!} shape={meta.story ? "story" : "square"}
           sub={meta.story === "reply" ? "відповідь клієнта нижче" : meta.share ? "переслав вам" : null}
           href={typeof meta.shareUrl === "string" ? meta.shareUrl : null}
-          note={meta.story ? "копія збережена в CRM" : null} />
+          />
       )}
       {m.attachments.filter((a) => !igCard || a.id !== igImage?.id).map((a) => <AttachmentView key={a.id} a={a} story={!!meta.story} />)}
-      {Array.isArray(meta.media) && (meta.media as string[]).map((k, i) => <div key={i} className="small" style={{ opacity: .8 }}>📎 {ARCHIVE_MEDIA[k] ?? "Файл"} (з архіву, файл не зберігається)</div>)}
+      {Array.isArray(meta.media) && (meta.media as string[]).map((k, i) => <div key={i} className="small" style={{ opacity: .8 }}><Icon name="clip" size={12} /> {ARCHIVE_MEDIA[k] ?? "Файл"} з архіву</div>)}
       {m.text}
       {typeof meta.shareUrl === "string" && !igCard && <div><a className="link-accent small" href={meta.shareUrl} target="_blank" rel="noreferrer">Відкрити в Instagram</a></div>}
       {(reactions.client || reactions.us) && (
@@ -498,13 +511,13 @@ function AttachmentView({ a, story }: { a: FeedMsg["attachments"][number]; story
   const [failed, setFailed] = useState(false);
   const src = `/api/media/${a.id}`;
   const name = a.fileName ?? (a.kind === "image" ? "Фото" : a.kind === "audio" ? "Голосове" : a.kind === "video" ? "Відео" : a.kind === "sticker" ? "Стікер" : "Файл");
-  if (a.status === "failed" || failed) return <div className="small" style={{ opacity: .8 }}>📎 {story ? "Історія вже недоступна" : name}</div>;
+  if (a.status === "failed" || failed) return <div className="small" style={{ opacity: .8 }}><Icon name="clip" size={12} /> {story ? "Історія вже недоступна" : name}</div>;
   if (a.kind === "image" || a.kind === "sticker") {
     return <a href={src} target="_blank" rel="noreferrer"><img className={`msg-media ${a.kind === "sticker" ? "sticker" : ""}`} src={src} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>;
   }
   if (a.kind === "video") return <video className="msg-media" src={src} controls preload="none" onError={() => setFailed(true)} />;
   if (a.kind === "audio") return <audio className="msg-audio" src={src} controls preload="none" onError={() => setFailed(true)} />;
-  return <a className="small link-accent" href={src} target="_blank" rel="noreferrer">📎 {name}</a>;
+  return <a className="small link-accent" href={src} target="_blank" rel="noreferrer"><Icon name="clip" size={12} /> {name}</a>;
 }
 
 function NoteView({ n, conv, author, onDeleted, pinned, showChannel }: { n: Note; conv?: Conv; author: string; onDeleted: () => void; pinned?: boolean; showChannel?: boolean }) {
@@ -521,7 +534,7 @@ function NoteView({ n, conv, author, onDeleted, pinned, showChannel }: { n: Note
       <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
         <Icon name={pinned ? "pin" : "note"} size={14} />
         <div style={{ flex: 1 }}>{n.text}</div>
-        {canDel && <button className="icon-btn" style={{ width: 22, height: 22 }} aria-label="Видалити нотатку" onClick={remove}><Icon name="trash" size={13} /></button>}
+        {canDel && <button className="icon-btn xs" aria-label="Видалити нотатку" onClick={remove}><Icon name="trash" size={13} /></button>}
       </div>
       <div className="msg-meta">Нотатка · {author}{pinned || showChannel ? ` · ${where}` : ""} · {dateTime(n.createdAt)}</div>
     </div>
@@ -605,14 +618,13 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
         <button className={`chip ${mode === "msg" ? "active" : ""}`} onClick={() => setMode("msg")}>Повідомлення</button>
         <button className={`chip ${mode === "note" ? "active" : ""}`} onClick={() => setMode("note")}>Нотатка</button>
         {canDo(me, "tasks", "create") && <button className={`chip ${mode === "task" ? "active" : ""}`} onClick={() => setMode("task")}>Задача</button>}
-        {mode === "note" && <span className="hint">{sel ? "Нотатку видно в цьому каналі і закріпленою в інших" : "Нотатка про клієнта, закріплена в усіх каналах"}</span>}
       </div>
       {/* Куди піде відповідь - окремим рядком, щоб перемикач не зсував поле вводу (запис 25) */}
       {mode === "msg" && !sel && directs.length > 0 && (
         <div className="composer-target">
           <span>Відповідь піде в:</span>
           {directs.length > 1 ? (
-            <select className="select" style={{ width: "auto" }} value={convId} onChange={(e) => setTarget(e.target.value)} aria-label="Канал для відповіді">
+            <select className="select sm auto" value={convId} onChange={(e) => setTarget(e.target.value)} aria-label="Канал для відповіді">
               {directs.map((c) => <option key={c.conversation.id} value={c.conversation.id}>{PLATFORM[c.account.platform]?.name} · {c.account.name}</option>)}
             </select>
           ) : conv && <b style={{ color: "var(--ink)" }}>{PLATFORM[conv.account.platform]?.name} · {conv.account.name}</b>}
@@ -631,10 +643,9 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
         </div>
       )}
       {mode === "msg" && msgOff ? (
-        <div className="composer small muted" style={{ alignItems: "center", gap: 10 }}>
+        <div className="composer muted" style={{ alignItems: "center", minHeight: "var(--h)" }}>
           <span style={{ flex: 1 }}>{!canSend ? "Немає права надсилати повідомлення." : !conv ? "У клієнта ще немає каналу для відповіді." : block}</span>
           {igUser && <a className="btn btn-sm" href={`https://instagram.com/${igUser}`} target="_blank" rel="noreferrer"><Icon name="external" size={14} /> Відкрити в Instagram</a>}
-          <button className="btn btn-sm" onClick={() => setMode("note")}>Нотатка</button>
         </div>
       ) : (
         <div className={`composer ${mode === "note" ? "note-mode" : ""}`}>
@@ -739,7 +750,6 @@ function JourneyCard({ card, onOpenDeal }: { card: ClientCard; onOpenDeal: (id: 
   return (
     <div>
       <div className="fold-sub">Шлях клієнта</div>
-      <div className="small muted" style={{ marginBottom: 8 }}>Заповнюється автоматично з переписки, підписок і реклами</div>
       {steps.length === 0 && <div className="small muted">Кроків ще немає</div>}
       <ol className="journey">
         {steps.map((t) => {
@@ -836,7 +846,7 @@ function ReviewsCard({ clientId, dealId, canEdit }: { clientId: string; dealId: 
           </div>
         </div>
       )}
-      {reviews && reviews.length === 0 && !open && <div className="small muted">Відгуків ще немає. Після туру додайте текст або скриншот переписки.</div>}
+      {reviews && reviews.length === 0 && !open && <div className="small muted">Відгуків ще немає</div>}
       {reviews?.map((r) => (
         <div key={r.id} className="review">
           {r.text && <div className="review-text">{r.text}</div>}
@@ -847,7 +857,7 @@ function ReviewsCard({ clientId, dealId, canEdit }: { clientId: string; dealId: 
           )}
           <div className="small muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <span style={{ flex: 1 }}>{new Date(r.createdAt).toLocaleDateString("uk-UA")}{r.author ? ` · ${r.author}` : ""}</span>
-            {canEdit && <button className="btn btn-sm btn-ghost" style={{ height: 24, padding: "0 6px" }} onClick={() => remove(r.id)}>Видалити</button>}
+            {canEdit && <button className="btn btn-xs btn-ghost" onClick={() => remove(r.id)}>Видалити</button>}
           </div>
         </div>
       ))}

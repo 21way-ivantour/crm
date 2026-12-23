@@ -17,7 +17,7 @@ type Dep = { departure: { id: string; title: string; startDate: string | null; p
 const day = (s: string | null) => (s ? new Date(`${s}T12:00:00Z`).toLocaleDateString("uk-UA") : "—");
 const today = () => new Date().toISOString().slice(0, 10);
 const num = (s: string) => s.replace(",", ".").replace(/[\s€]/g, "");
-const STATUS_COLOR: Record<string, string> = { "Очікує оплати": "var(--accent2)", "Прострочено": "#dc2626", "Оплачено": "var(--accent)", "Дитина": "var(--muted)", "Відміна": "var(--muted)" };
+const STATUS_COLOR: Record<string, string> = { "Очікує оплати": "var(--accent2-text)", "Прострочено": "var(--error)", "Оплачено": "var(--accent)", "Дитина": "var(--muted)", "Відміна": "var(--muted)" };
 export const ACCOUNTS = ["ФОП Колєнов Міхаіл", "ФОП Решетник Іван", "Європейський рахунок", "Готівка"];
 
 /** Броні й оплати клієнта (запис 53): договір, виїзд, сплачено/залишок, оплати, додати оплату, відміна з причиною */
@@ -49,7 +49,7 @@ export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string;
     <div style={{ marginTop: 16 }}>
       <div className="label" style={{ display: "flex", alignItems: "center" }}>
         <span style={{ flex: 1 }}>Броні й оплати</span>
-        {canDo(me, "bookings", "create") && <button className="btn btn-sm btn-ghost" style={{ height: 22 }} onClick={() => setCreate(true)}>+ Бронь</button>}
+        {canDo(me, "bookings", "create") && <button className="btn btn-xs btn-ghost" onClick={() => setCreate(true)}>+ Бронь</button>}
       </div>
       {!data && <div className="small muted">Завантаження…</div>}
       {data?.length === 0 && <div className="small muted">Броней ще немає.</div>}
@@ -64,14 +64,14 @@ export function BookingsBox({ clientId, dealId, onChanged }: { clientId: string;
             <span>Сплачено <b>{eur(b.paidEur)}</b></span>
             {Number(b.balanceEur) < 0
               ? <span>Переплата <b>{eur(-Number(b.balanceEur))}</b></span>
-              : <span>Залишок <b style={{ color: Number(b.balanceEur) > 0 ? "var(--accent2-active)" : undefined }}>{eur(b.balanceEur)}</b></span>}
+              : <span>Залишок <b style={{ color: Number(b.balanceEur) > 0 ? "var(--accent2-text)" : undefined }}>{eur(b.balanceEur)}</b></span>}
           </div>
           <div className="small muted">
             Договір {day(b.contractDate)}{b.dueDate && b.status !== "Відміна" ? ` · оплатити до ${day(b.dueDate)}` : ""}{b.managerName ? ` · ${b.managerName}` : ""}
             {b.payerName ? ` · ${b.status === "Дитина" ? "батьки" : "платник"} ${b.payerName}` : ""}
           </div>
           {b.status === "Відміна" && b.cancelReason && <div className="small">Причина відміни: {b.cancelReason}</div>}
-          {b.mismatch && <div className="mismatch-note small" title="Таблиця головніша: при завантаженні її дані перезаписують CRM">Розбіжність з таблицею: {b.mismatch}</div>}
+          {b.mismatch && <div className="mismatch-note small">Розбіжність з таблицею: {b.mismatch}</div>}
           {b.payments.length > 0 && (
             <div className="booking-pays">
               {b.payments.map((p) => (
@@ -123,7 +123,7 @@ export function PaymentModal({ booking, onClose, onDone }: { booking: Booking; o
           </select></div>
       </div>
       <div className="field"><label className="label">Коментар</label><input className="input" value={f.comment} onChange={(e) => setF({ ...f, comment: e.target.value })} /></div>
-      <div className="small muted">Залишок зараз {eur(booking.balanceEur)}. Перша оплата робить людину клієнтом і переводить угоду у воронку «Продукт».</div>
+      <div className="small muted">Залишок: {eur(booking.balanceEur)}</div>
     </Modal>
   );
 }
