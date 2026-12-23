@@ -16,6 +16,18 @@ import { kommoPeopleStatus } from "./kommoPeople";
 import { marketingReport, M_GROUPS, type MGroup } from "./marketing";
 
 type Json = Record<string, unknown>;
+/** Стан CRM одним запитом: нічна копія, розбір переписки, «Сплячі», підказки «та сама людина» */
+async function crmStatus(ex: Executor) {
+  const [deals] = await ex.execute(sql`select count(*)::int as open_deals, count(*) filter (where d.signals_at is null)::int as not_read_yet, count(*) filter (where d.asked_at is not null)::int as waiting_reply,
+      count(*) filter (where d.offered_at is not null)::int as got_price_or_dates, count(*) filter (where d.next_step_at is not null)::int as with_next_step, count(*) filter (where d.next_step_at is not null and not d.next_step_auto)::int as with_manager_step,
+      count(*) filter (where d.direction_id is not null)::int as with_direction, count(*) filter (where d.departure_id is not null)::int as with_departure, count(*) filter (where d.people_count is not null)::int as with_people_count,
+      count(*) filter (where s.code = 'sleeping')::int as sleeping
+    from deals d join stages s on s.id = d.stage_id where d.status = 'open' and d.deleted_at is null`) as unknown as object[];
+  const twins = await ex.execute(sql`select status, count(*)::int as n from duplicate_suggestions where reason like '%домовились про Telegram%' group by 1`);
+  const [quick] = await ex.execute(sql`select count(*)::int as n from quick_replies`) as unknown as { n: number }[];
+  return { backup: await backupState(ex), deals, telegram_pairs: twins, quick_replies: quick?.n ?? 0 };
+}
+
 type Tool = { name: string; description: string; inputSchema: Json; run: (ex: Executor, a: Json) => Promise<unknown> };
 
 const PROTOCOL = "2025-06-18";
@@ -163,9 +175,9 @@ const TOOLS: Tool[] = [
   },
   {
     name: "kommo_sync_status",
-    description: "Стан звʼязку з Kommo: скільки людей і чатів знайдено, звʼязано, догружено повідомлень; чи є доступ до історії чатів і помилки.",
+    description: "Стан звʼязку з Kommo: скільки людей і чатів знайдено, звʼязано, догружено повідомлень; чи є доступ до історії чатів і помилки. Поле crm - те саме, що crm_status.",
     inputSchema: { type: "object", properties: {} },
-    run: (ex) => kommoPeopleStatus(ex),
+    run: async (ex) => ({ ...(await kommoPeopleStatus(ex)), crm: await crmStatus(ex) }),
   },
   {
     name: "today",
@@ -183,16 +195,7 @@ const TOOLS: Tool[] = [
     name: "crm_status",
     description: "Стан CRM: нічна копія бази, скільки угод уже розібрано за перепискою, скільки чекають відповіді, з наступним кроком і «Сплячих», підказки «та сама людина».",
     inputSchema: { type: "object", properties: {} },
-    run: async (ex) => {
-      const [deals] = await ex.execute(sql`select count(*)::int as open_deals, count(*) filter (where d.signals_at is null)::int as not_read_yet, count(*) filter (where d.asked_at is not null)::int as waiting_reply,
-          count(*) filter (where d.offered_at is not null)::int as got_price_or_dates, count(*) filter (where d.next_step_at is not null)::int as with_next_step, count(*) filter (where d.next_step_at is not null and not d.next_step_auto)::int as with_manager_step,
-          count(*) filter (where d.direction_id is not null)::int as with_direction, count(*) filter (where d.departure_id is not null)::int as with_departure, count(*) filter (where d.people_count is not null)::int as with_people_count,
-          count(*) filter (where s.code = 'sleeping')::int as sleeping
-        from deals d join stages s on s.id = d.stage_id where d.status = 'open' and d.deleted_at is null`) as unknown as object[];
-      const twins = await ex.execute(sql`select status, count(*)::int as n from duplicate_suggestions where reason like '%домовились про Telegram%' group by 1`);
-      const [quick] = await ex.execute(sql`select count(*)::int as n from quick_replies`) as unknown as { n: number }[];
-      return { backup: await backupState(ex), deals, telegram_pairs: twins, quick_replies: quick?.n ?? 0 };
-    },
+    run: (ex) => crmStatus(ex),
   },
   {
     name: "pipeline_summary",
@@ -219,17 +222,21 @@ const TOOLS: Tool[] = [
   },
   {
     name: "list_departures",
-    description: "Виїзди (заїзди): дати, ліміт місць, заброньовано, скільки людей цікавиться датою, оплачено і очікується.",
+    description: "Виїзди (заїзди): дати, ліміт місць, заброньовано, скільки людей цікавиться датою, оплачено і очікується. З напрямком - ще й to_invite: скільки людей питали про нього й не купили (список - who_to_invite).",
     inputSchema: { type: "object", properties: { direction: { type: "string" }, upcoming_only: { type: "boolean" } } },
-    run: (ex, a) => {
+    run: async (ex, a) => {
       const dir = s(a.direction);
-      return ex.execute(sql`select dep.id, dep.title, dir.name as direction, dep.start_date, dep.end_date, dep.seat_limit, dep.price_eur, dep.status,
+      const list = await ex.execute(sql`select dep.id, dep.title, dir.name as direction, dep.start_date, dep.end_date, dep.seat_limit, dep.price_eur, dep.status,
           (select coalesce(sum(b.seats), 0)::int from bookings b where b.departure_id = dep.id and b.status <> 'Відміна' and b.cancelled_at is null) as booked,
           (select count(*)::int from deals d join pipelines p on p.id = d.pipeline_id where d.departure_id = dep.id and d.status = 'open' and d.deleted_at is null and p.code <> 'product') as interested,
           (select coalesce(sum(pm.amount_eur), 0)::float from payments pm join bookings b on b.id = pm.booking_id where b.departure_id = dep.id) as paid_eur
         from departures dep left join directions dir on dir.id = dep.direction_id
         where true ${dir ? sql`and dir.name ilike ${like(dir)}` : sql``} ${a.upcoming_only !== false ? sql`and (dep.start_date is null or dep.start_date >= current_date)` : sql``}
-        order by dep.start_date nulls last limit 300`);
+        order by dep.start_date nulls last limit 300`) as unknown as Record<string, unknown>[];
+      if (!dir || a.upcoming_only === false) return list;
+      const out = [];
+      for (const [i, x] of list.entries()) out.push(i < 5 ? { ...x, to_invite: (await inviteList(ex, ALL, String(x.id))).total } : x);
+      return out;
     },
   },
   {
