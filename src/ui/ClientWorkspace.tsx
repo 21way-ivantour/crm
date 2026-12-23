@@ -1,9 +1,8 @@
 "use client";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useSearchParams } from "next/navigation";
+import { useActive } from "./active";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformIcon, PlatformPill, toast } from "./components";
-import { InlineSelect, InlineText } from "./Inline";
 import { ClientDealPanel, DealMarketing } from "./ClientDealPanel";
 import { AcquisitionCard } from "./MarketingPanel";
 import { ClientGuides } from "./GuidesCard";
@@ -14,7 +13,7 @@ import { DeleteDealModal } from "./DealsBoard";
 import { dateTime, dayLabel, eur } from "./format";
 import { INQUIRY, PLATFORM } from "./labels";
 import { canDo, canExtra, useMe, useTabs } from "./Shell";
-import type { ClientCard, Deal, Duplicate, Message, Passport, UserLite } from "./types";
+import type { ClientCard, Deal, Duplicate, Message, UserLite } from "./types";
 import { emptySlots } from "../lib/quickFill";
 import { QuickReplies } from "./QuickReplies";
 import { useData, useRef0 } from "./useData";
@@ -37,13 +36,15 @@ const WINDOW_24H = new Set(["instagram", "messenger"]);
 
 /**
  * Робоче місце угоди (журнал правок, записи 1, 3, 4, 8, 9, 11, 19, 22-36):
- * зліва угода й дані клієнта (усе редагується прямо в полях), справа переписка з перемикачем каналів і «Уся переписка».
+ * зліва угода (усе редагується прямо в полях), справа переписка з перемикачем каналів і «Уся переписка».
  */
-export function ClientWorkspace({ id }: { id: string }) {
+export function ClientWorkspace({ id, deal = null }: { id: string; deal?: string | null }) {
   const me = useMe();
   const tabs = useTabs();
-  const params = useSearchParams();
-  const [focusDeal, setFocusDeal] = useState<string | undefined>(params.get("deal") ?? undefined);
+  const active = useActive();
+  const [focusDeal, setFocusDeal] = useState<string | undefined>(deal ?? undefined);
+  // Картка вже була відкрита, а з дошки прийшли до іншої угоди цієї людини
+  useEffect(() => { if (active && deal) setFocusDeal(deal); }, [active, deal]);
   const { data: card, reload, error } = useData<ClientCard>(`/api/clients/${id}`, 10000);
   const canEdit = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canEdit ? `/api/duplicates?clientId=${id}` : null);
@@ -61,33 +62,15 @@ export function ClientWorkspace({ id }: { id: string }) {
   const sold = card.deals.filter((d) => d.advancePaidAt || d.status === "won");
   const totalSold = sold.reduce((s, d) => s + Number(d.amountEur ?? 0), 0);
   const igs = card.identities.filter((i) => i.account.platform === "instagram" && i.identity.username);
-  const extraMessengers = (c.customFields?.otherMessengers as string | undefined) ?? "";
+  const phones = [...new Set([...card.contacts.map((k) => k.value), c.primaryPhone].filter((v): v is string => !!v))];
   const avatar = c.avatarUrl ?? card.identities.find((i) => i.identity.avatarUrl)?.identity.avatarUrl ?? null;
   const currentDeal = card.deals.find((d) => d.id === focusDeal) ?? card.deals.find((d) => d.status === "open") ?? card.deals[0];
   /** Клієнт - людина з авансом (запис 33). Для ліда картка легка: без паспорта, дня народження й відгуків (запис 97) */
   const isClient = !!c.customerSince || card.deals.some((d) => !!d.advancePaidAt);
 
-  async function addContact() {
-    const v = await askText({ title: "Додати контакт", label: "Телефон або email", placeholder: "+380… або name@mail.com", ok: "Додати" });
-    if (!v) return;
-    const kind = v.includes("@") ? "email" : "phone";
-    try {
-      const r = await api<{ duplicates: string[] }>(`/api/clients/${c.id}/contacts`, { body: { kind, value: v } });
-      toast(r.duplicates.length ? "Додано. Є схожі картки - перевірте підказки дублів" : "Контакт додано");
-      reload(); reloadDups();
-    } catch (e) { toast((e as ApiError).message, true); }
-  }
   /** Зберегти поле клієнта з перевіркою, що його не змінив інший менеджер */
   const saveClient = (field: string) => async (value: string | null, prev: string | null) => {
     await api(`/api/clients/${c.id}`, { method: "PATCH", body: { patch: { [field]: value }, expected: { [field]: prev } } });
-    reload();
-  };
-  const saveCustom = (key: string) => async (value: string | null) => {
-    await api(`/api/clients/${c.id}`, { method: "PATCH", body: { patch: { customFields: { [key]: value ?? "" } }, expected: {} } });
-    reload();
-  };
-  const savePassport = (key: keyof Passport) => async (value: string | null) => {
-    await api(`/api/clients/${c.id}/passport`, { method: "PUT", body: { passport: { ...(card.passport ?? {}), [key]: value ?? "" } } });
     reload();
   };
   async function undo(mergeId: string, n: string) {
@@ -118,6 +101,7 @@ export function ClientWorkspace({ id }: { id: string }) {
             <div className="small muted">
               {c.customerSince ? <>Клієнт з {new Date(c.customerSince).toLocaleDateString("uk-UA")}</> : <>Перший контакт {new Date(c.firstTouchAt ?? c.createdAt).toLocaleDateString("uk-UA")}</>}
               {totalSold > 0 && <> · куплено на {eur(totalSold)}</>}
+              {phones.length > 0 && <> · {phones.join(", ")}</>}
             </div>
           </div>
         </div>
@@ -145,48 +129,6 @@ export function ClientWorkspace({ id }: { id: string }) {
 
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <ClientDealPanel card={card} reload={reload} focusDealId={focusDeal} onFocusDeal={setFocusDeal} />
-        </div>
-
-        <div className="card">
-          <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
-            <h3 style={{ flex: 1 }}>Дані клієнта</h3>
-            {canEdit && <button className="btn btn-sm" onClick={addContact}><Icon name="plus" size={16} /> Контакт</button>}
-          </div>
-          <InlineText label="Імʼя" value={c.firstName} save={saveClient("firstName")} disabled={!canEdit} />
-          <InlineText label="Прізвище" value={c.lastName} save={saveClient("lastName")} disabled={!canEdit} />
-          {isClient && <InlineText label="День народження" type="date" value={c.birthDate?.slice(0, 10) ?? null} save={saveClient("birthDate")} disabled={!canEdit} />}
-          {isClient && <InlineSelect label="Відповідальний" value={c.responsibleUserId} save={saveClient("responsibleUserId")} disabled={!canEdit}
-            options={(users ?? []).map((u) => ({ value: u.id, label: u.fullName }))} />}
-          {card.contacts.map((k) => (
-            <div key={k.id} className="inline-field"><span>{k.kind === "phone" ? "Телефон" : "Email"}</span><span className="ellipsis inline-value">{k.value}</span></div>
-          ))}
-          {card.contacts.length === 0 && c.primaryPhone && <div className="inline-field"><span>Телефон</span><span className="inline-value">{c.primaryPhone}</span></div>}
-          <InlineText label="Інші месенджери" value={extraMessengers} save={saveCustom("otherMessengers")} disabled={!canEdit} placeholder="Viber, пошта…" />
-          <InlineText label="Нотатки" multiline value={c.notes} save={saveClient("notes")} disabled={!canEdit} />
-          <div className="inline-field" style={{ alignItems: "start" }}>
-            <span style={{ paddingTop: 6 }}>Канали</span>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "4px 8px" }}>
-              {card.identities.map((i) => (
-                <span key={i.identity.id} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <PlatformPill platform={i.account.platform} />
-                  <span className="small ellipsis" title={`через ${i.account.name}`}>{i.identity.username ? `@${i.identity.username}` : i.identity.displayName ?? i.identity.externalUserId}</span>
-                </span>
-              ))}
-              {card.identities.length === 0 && <span className="muted">—</span>}
-            </div>
-          </div>
-          {isClient && me.permissions.sensitive.passport && (
-            <div style={{ marginTop: 10 }}>
-              <div className="label" style={{ marginBottom: 2 }}>Паспорт</div>
-              <InlineText label="Латиницею" value={card.passport?.fullNameLatin} save={savePassport("fullNameLatin")} disabled={!canEdit} placeholder="SURNAME NAME" />
-              <InlineText label="Серія" value={card.passport?.series} save={savePassport("series")} disabled={!canEdit} normalize={(v) => v.toUpperCase()} />
-              <InlineText label="Номер" value={card.passport?.number} save={savePassport("number")} disabled={!canEdit} />
-              <InlineText label="Громадянство" value={card.passport?.nationality} save={savePassport("nationality")} disabled={!canEdit} />
-              <InlineText label="Дата видачі" type="date" value={card.passport?.issuedAt} save={savePassport("issuedAt")} disabled={!canEdit} />
-              <InlineText label="Дійсний до" type="date" value={card.passport?.validUntil} save={savePassport("validUntil")} disabled={!canEdit} />
-              <InlineText label="Ким виданий" value={card.passport?.issuedBy} save={savePassport("issuedBy")} disabled={!canEdit} />
-            </div>
-          )}
         </div>
 
         {isClient && <ReviewsCard clientId={c.id} dealId={currentDeal?.id ?? null} canEdit={canEdit} />}
@@ -270,12 +212,13 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   };
 
   // Позначити прочитаним відкритий канал (або всі - в режимі «Уся переписка»)
+  const active = useActive();
   const unreadKey = convs.map((c) => `${c.conversation.id}:${c.conversation.unreadCount}`).join(",");
   useEffect(() => {
     const targets = convs.filter((c) => c.conversation.unreadCount > 0 && (!sel || c.conversation.id === sel));
-    if (!targets.length) return;
+    if (!active || !targets.length) return;
     Promise.all(targets.map((c) => api(`/api/conversations/${c.conversation.id}/read`, { body: {} }))).then(() => reload()).catch(() => {});
-  }, [unreadKey, sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [unreadKey, sel, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { items, pinned, participants } = useMemo(() => {
     const items: Item[] = [];
@@ -389,16 +332,17 @@ function usePresence(dealId: string | undefined, clientId: string, typing: boole
   const [viewers, setViewers] = useState<{ userId: string; name: string; typing: boolean }[]>([]);
   const typingRef = useRef(typing);
   typingRef.current = typing;
+  const active = useActive();
   useEffect(() => {
-    if (!dealId) return;
+    if (!dealId || !active) return;
     let alive = true;
     const ping = () => api<{ userId: string; name: string; typing: boolean }[]>("/api/presence", { body: { dealId, clientId, typing: typingRef.current } })
       .then((r) => alive && setViewers(r)).catch(() => {});
     ping();
     const t = setInterval(() => { if (document.visibilityState === "visible") ping(); }, 5000);
     return () => { alive = false; clearInterval(t); api("/api/presence", { body: { dealId: null, clientId: null } }).catch(() => {}); };
-  }, [dealId, clientId]);
-  useEffect(() => { if (dealId) api("/api/presence", { body: { dealId, clientId, typing } }).catch(() => {}); }, [typing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dealId, clientId, active]);
+  useEffect(() => { if (dealId && active) api("/api/presence", { body: { dealId, clientId, typing } }).catch(() => {}); }, [typing]); // eslint-disable-line react-hooks/exhaustive-deps
   return viewers;
 }
 
@@ -744,12 +688,33 @@ function MarketingCard({ card, deal, analytics, onOpenDeal }: { card: ClientCard
           <span className="fold-chev" aria-hidden>{open ? "−" : "+"}</span>
         </button>
         {open && <div className="fold-body">
+          <Channels card={card} />
           {deal && <DealMarketing deal={deal} touchpoints={card.touchpoints} />}
           <JourneyCard card={card} onOpenDeal={onOpenDeal} />
           <ClientGuides clientId={card.client.id} />
           {analytics && <AcquisitionCard clientId={card.client.id} onOpenDeal={onOpenDeal} bare />}
         </div>}
       </div>
+    </div>
+  );
+}
+
+/** Канали людини (запис 135). У Telegram без ніка приходить лише внутрішній номер - його не показуємо */
+function Channels({ card }: { card: ClientCard }) {
+  if (!card.identities.length) return null;
+  const nick = (i: ClientCard["identities"][number]) => {
+    const u = i.identity.username;
+    return u && !(i.account.platform === "telegram" && /^\d+$/.test(u)) ? `@${u}` : i.identity.displayName ?? "без ніка";
+  };
+  return (
+    <div>
+      <div className="fold-sub">Канали</div>
+      {card.identities.map((i) => (
+        <div key={i.identity.id} className="channel-row">
+          <PlatformPill platform={i.account.platform} />
+          <span className="small ellipsis" title={`через ${i.account.name}`}>{nick(i)}</span>
+        </div>
+      ))}
     </div>
   );
 }

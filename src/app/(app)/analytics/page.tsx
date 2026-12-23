@@ -1,5 +1,4 @@
-import { AnalyticsScreen } from "../../../ui/AnalyticsScreen";
-
+/** Екран малює src/ui/Screens.tsx - так він пам'ятає прокрутку й фільтри між переходами */
 export default function Page() {
-  return <AnalyticsScreen />;
+  return null;
 }

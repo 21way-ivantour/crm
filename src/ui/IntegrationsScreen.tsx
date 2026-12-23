@@ -6,6 +6,7 @@ import { dateTime, num } from "./format";
 import { GuidesCard } from "./GuidesCard";
 import { useTabs } from "./Shell";
 import type { UserLite } from "./types";
+import { useActive } from "./active";
 import { useData, useRef0 } from "./useData";
 
 type Key = { key: string; label: string; kind: "api" | "webhook"; source: "db" | "env" | null; preview: string | null };
@@ -109,7 +110,8 @@ const size = (n: number | undefined) => (!n ? "0 МБ" : n < 1048576 ? `${Math.m
 /** Нічна копія бази і файлів (запис 133): щоночі нова замінює стару */
 function BackupCard({ b, reload }: { b: Backup; reload: () => void }) {
   const waiting = !!b.running || !!b.requestedAt;
-  useEffect(() => { if (!waiting) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [waiting, reload]);
+  const active = useActive();
+  useEffect(() => { if (!waiting || !active) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [waiting, active, reload]);
   return (
     <IntCard title="Нічна копія" state={b.failedAt ? "Помилка" : b.okAt ? dateTime(b.okAt) : "Копії ще немає"} ok={!!b.okAt && !b.failedAt}>
       {b.failedAt && <div className="int-row"><div className="label">{dateTime(b.failedAt)}</div><div className="int-main error-text" style={{ margin: 0 }}>{b.error}</div></div>}
@@ -252,7 +254,8 @@ function ArchiveImport({ accounts }: { accounts: Account[] }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const running = (jobs ?? []).some((j) => j.status === "queued" || j.status === "running");
-  useEffect(() => { if (!running) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [running, reload]);
+  const active = useActive();
+  useEffect(() => { if (!running || !active) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [running, active, reload]);
   async function upload() {
     if (!file || !accountId) return;
     setBusy(true);
@@ -338,11 +341,12 @@ function KommoCard({ data, k, reload }: { data: Data; k: (n: string) => Key; rel
   const j = data.kommo;
   const people = data.kommoPeople;
   const running = j && (j.status === "queued" || j.status === "running");
+  const active = useActive();
   useEffect(() => {
-    if (!running) return;
+    if (!running || !active) return;
     const t = setInterval(reload, 5000);
     return () => clearInterval(t);
-  }, [running, reload]);
+  }, [running, active, reload]);
   return (
     <IntCard title="Kommo" state={k("KOMMO_TOKEN").source ? (running ? "Завантажується" : "Підключено") : "Немає ключа"} ok={!!k("KOMMO_TOKEN").source}>
       <KeyRow k={k("KOMMO_DOMAIN")} onSaved={reload} placeholder="ivantour.kommo.com" />

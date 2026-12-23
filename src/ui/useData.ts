@@ -1,11 +1,13 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useActive } from "./active";
 import { api } from "./api";
 
 /**
  * Завантаження з автооновленням (poll мс). reload() - примусово.
  * Щоб не перемальовувати екран щоразу, однакова відповідь не оновлює стан; запити не накладаються.
  * keep: при зміні адреси (догортання, фільтр) старі дані лишаються на екрані, поки не прийдуть нові.
+ * Схований екран не опитує сервер; повернулись на нього - дані тихо оновлюються, старі лишаються на місці.
  * stamped: сервер віддає { stamp } і на ?stamp=<той самий> відповідає { unchanged: true } - без важких запитів.
  */
 export function useData<T>(url: string | null, poll?: number, opts?: { stamped?: boolean; keep?: boolean }) {
@@ -39,12 +41,20 @@ export function useData<T>(url: string | null, poll?: number, opts?: { stamped?:
   useEffect(() => {
     if (!keep || !url) setData(null);
     last.current = { url: null, json: "", stamp: null };
-    if (!url) return;
-    load(false);
-    if (!poll) return;
+    if (url) load(false);
+  }, [url, load, keep]);
+  const active = useActive();
+  useEffect(() => {
+    if (!active || !url || !poll) return;
     const t = setInterval(() => { if (document.visibilityState === "visible") load(true); }, poll);
     return () => clearInterval(t);
-  }, [url, poll, load, keep]);
+  }, [active, url, poll, load]);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!active) return;
+    if (opened.current) load(true);
+    opened.current = true;
+  }, [active, load]);
   // Ручна зміна (оптимістичне оновлення): наступна відповідь сервера застосується в будь-якому разі
   const set = useCallback((v: T | null) => { last.current = { ...last.current, json: "" }; setData(v); }, []);
   return { data, error, reload, setData: set };
@@ -54,11 +64,12 @@ export function useData<T>(url: string | null, poll?: number, opts?: { stamped?:
 const cache = new Map<string, Promise<unknown>>();
 export function useRef0<T>(url: string | null) {
   const [data, setData] = useState<T | null>(null);
+  const active = useActive();
   useEffect(() => {
-    if (!url) return;
+    if (!url || !active) return;
     if (!cache.has(url)) cache.set(url, api<T>(url).catch((e) => { cache.delete(url); throw e; }));
     (cache.get(url) as Promise<T>).then(setData).catch(() => {});
-  }, [url]);
+  }, [url, active]);
   return data;
 }
 

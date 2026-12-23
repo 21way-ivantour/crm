@@ -1,10 +1,11 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Permissions, Section, Action, Extra } from "../lib/permissions";
 import { api } from "./api";
 import { Avatar, DialogHost, Icon, Toaster } from "./components";
+import { isScreen, Screens } from "./Screens";
 
 export type Me = { id: string; fullName: string; roleCode: string; permissions: Permissions };
 const MeCtx = createContext<Me | null>(null);
@@ -38,17 +39,20 @@ const NAV: { href: string; label: string; icon: Parameters<typeof Icon>[0]["name
 
 // ---------- Вкладки клієнтів (Журнал правок, запис 3): одна вкладка на клієнта, переживають оновлення сторінки ----------
 type Tab = { id: string; name: string };
-type TabsApi = { tabs: Tab[]; open: (id: string, name?: string, opts?: { deal?: string }) => void; openMany: (items: { id: string; name: string; deal?: string | null }[]) => void; close: (id: string) => void; closeAll: () => void; rename: (id: string, name: string) => void };
+type TabsApi = { open: (id: string, name?: string, opts?: { deal?: string }) => void; openMany: (items: { id: string; name: string; deal?: string | null }[]) => void; close: (id: string) => void; closeAll: () => void; rename: (id: string, name: string) => void };
 const TabsCtx = createContext<TabsApi | null>(null);
 export const useTabs = () => useContext(TabsCtx)!;
 const TABS_KEY = "crm.clientTabs";
 
-function useClientTabs(): TabsApi {
+function useClientTabs(): { tabs: Tab[]; api: TabsApi } {
   const router = useRouter();
   const path = usePathname();
   const [tabs, setTabs] = useState<Tab[]>([]);
   useEffect(() => { try { setTabs(JSON.parse(localStorage.getItem(TABS_KEY) ?? "[]")); } catch { /* порожньо */ } }, []);
-  const save = (t: Tab[]) => { setTabs(t); localStorage.setItem(TABS_KEY, JSON.stringify(t)); };
+  // Функції незмінні між малюваннями, щоб сховані екрани не перемальовувались від кожної вкладки
+  const now = useRef({ tabs, path });
+  now.current = { tabs, path };
+  const save = useCallback((t: Tab[]) => { setTabs(t); localStorage.setItem(TABS_KEY, JSON.stringify(t)); }, []);
   const open = useCallback((id: string, name?: string, opts?: { deal?: string }) => {
     setTabs((cur) => {
       const next = cur.some((t) => t.id === id) ? cur.map((t) => (t.id === id && name ? { ...t, name } : t)) : [...cur, { id, name: name ?? "Клієнт" }];
@@ -69,7 +73,8 @@ function useClientTabs(): TabsApi {
     const f = items[0]!;
     router.push(`/clients/${f.id}${f.deal ? `?deal=${f.deal}` : ""}`);
   }, [router]);
-  const close = (id: string) => {
+  const close = useCallback((id: string) => {
+    const { tabs, path } = now.current;
     const idx = tabs.findIndex((t) => t.id === id);
     const next = tabs.filter((t) => t.id !== id);
     save(next);
@@ -77,28 +82,31 @@ function useClientTabs(): TabsApi {
       const nb = next[idx] ?? next[idx - 1];
       router.push(nb ? `/clients/${nb.id}` : "/clients");
     }
-  };
+  }, [router, save]);
   /** Закрити всі вкладки (запис 86); якщо відкрита картка клієнта - повертаємось на «Угоди» */
-  const closeAll = () => {
+  const closeAll = useCallback(() => {
     save([]);
-    if (path.startsWith("/clients/")) router.push("/deals");
-  };
+    if (now.current.path.startsWith("/clients/")) router.push("/deals");
+  }, [router, save]);
   const rename = useCallback((id: string, name: string) => {
     setTabs((cur) => {
-      if (!cur.some((t) => t.id === id && t.name !== name)) return cur;
-      const next = cur.map((t) => (t.id === id ? { ...t, name } : t));
+      const tab = cur.find((t) => t.id === id);
+      // Картку відкрили за посиланням (з «Проблем», задачі, закладки) - вкладка з'являється сама
+      if (tab ? tab.name === name : now.current.path !== `/clients/${id}`) return cur;
+      const next = tab ? cur.map((t) => (t.id === id ? { ...t, name } : t)) : [...cur, { id, name }];
       localStorage.setItem(TABS_KEY, JSON.stringify(next));
       return next;
     });
   }, []);
-  return { tabs, open, openMany, close, closeAll, rename };
+  const actions = useMemo(() => ({ open, openMany, close, closeAll, rename }), [open, openMany, close, closeAll, rename]);
+  return { tabs, api: actions };
 }
 
-function TabsBar({ tabs }: { tabs: TabsApi }) {
+function TabsBar({ list, tabs }: { list: Tab[]; tabs: TabsApi }) {
   const path = usePathname();
   const router = useRouter();
   const [unread, setUnread] = useState<Record<string, number>>({});
-  const ids = tabs.tabs.map((t) => t.id).join(",");
+  const ids = list.map((t) => t.id).join(",");
   useEffect(() => {
     if (!ids) return;
     let alive = true;
@@ -107,10 +115,10 @@ function TabsBar({ tabs }: { tabs: TabsApi }) {
     const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 5000);
     return () => { alive = false; clearInterval(t); };
   }, [ids]);
-  if (!tabs.tabs.length) return null;
+  if (!list.length) return null;
   return (
     <div className="tabs-bar" role="tablist" aria-label="Відкриті клієнти">
-      {tabs.tabs.map((t) => {
+      {list.map((t) => {
         const active = path === `/clients/${t.id}`;
         const n = unread[t.id] ?? 0;
         return (
@@ -122,7 +130,7 @@ function TabsBar({ tabs }: { tabs: TabsApi }) {
           </div>
         );
       })}
-      {tabs.tabs.length > 1 && (
+      {list.length > 1 && (
         <button className="ctab-close-all" onClick={tabs.closeAll} title="Закрити всі відкриті вкладки клієнтів">Закрити всі</button>
       )}
     </div>
@@ -131,7 +139,11 @@ function TabsBar({ tabs }: { tabs: TabsApi }) {
 
 export function Shell({ user, children }: { user: Me; children: ReactNode }) {
   const path = usePathname();
-  const tabs = useClientTabs();
+  const params = useSearchParams();
+  const { tabs: list, api: tabs } = useClientTabs();
+  // «Виїзди» повертають на заїзд, з якого пішли; повторний клік - на список
+  const [departure, setDeparture] = useState("/departures");
+  useEffect(() => { if (path.startsWith("/departures")) setDeparture(path); }, [path]);
   const [badges, setBadges] = useState<Record<string, number>>({});
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => { setCollapsed(localStorage.getItem("crm.sidebar") === "collapsed"); }, []);
@@ -153,7 +165,7 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
   const item = (n: (typeof NAV)[number]) => {
     const count = n.badge ? badges[n.badge] ?? 0 : 0;
     return (
-      <Link key={n.href} href={n.href} className={`nav-item ${path.startsWith(n.href) ? "active" : ""}`} title={collapsed ? n.label : undefined}>
+      <Link key={n.href} href={n.href === "/departures" && !path.startsWith(n.href) ? departure : n.href} className={`nav-item ${path.startsWith(n.href) ? "active" : ""}`} title={collapsed ? n.label : undefined}>
         <Icon name={n.icon} /><span className="nav-label">{n.label}</span>
         {count > 0 && <span className="count">{count > 99 ? "99+" : count}</span>}
       </Link>
@@ -182,8 +194,8 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
             </div>
           </aside>
           <div className="main-col">
-            <TabsBar tabs={tabs} />
-            <main className="main">{children}</main>
+            <TabsBar list={list} tabs={tabs} />
+            <main className="main">{isScreen(path) ? <Screens path={path} deal={params.get("deal")} openIds={list.map((t) => t.id).join(",")} /> : children}</main>
           </div>
         </div>
         <Toaster />

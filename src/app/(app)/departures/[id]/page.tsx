@@ -1,5 +1,4 @@
-import { DepartureScreen } from "../../../../ui/DepartureScreen";
-
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
-  return <DepartureScreen id={(await params).id} />;
+/** Екран малює src/ui/Screens.tsx - так він пам'ятає прокрутку й фільтри між переходами */
+export default function Page() {
+  return null;
 }

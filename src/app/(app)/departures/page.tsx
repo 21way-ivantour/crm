@@ -1,5 +1,4 @@
-import { DeparturesScreen } from "../../../ui/DeparturesScreen";
-
+/** Екран малює src/ui/Screens.tsx - так він пам'ятає прокрутку й фільтри між переходами */
 export default function Page() {
-  return <DeparturesScreen />;
+  return null;
 }

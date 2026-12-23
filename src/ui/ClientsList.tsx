@@ -131,6 +131,7 @@ function DuplicatesCard({ dups, onDone }: { dups: Duplicate[]; onDone: () => voi
 
 /** Рядок підказки дубля: обʼєднати в першу картку або прибрати */
 export function DupRow({ d, onDone }: { d: Duplicate; onDone: () => void }) {
+  const tabs = useTabs();
   const [busy, setBusy] = useState(false);
   async function merge() {
     if (!(await askConfirm({ title: "Обʼєднати картки?", text: `«${d.nameB}» переїде в картку «${d.nameA}». Скасувати можна на сторінці клієнта.`, ok: "Обʼєднати" }))) return;
@@ -146,9 +147,9 @@ export function DupRow({ d, onDone }: { d: Duplicate; onDone: () => void }) {
   }
   return (
     <div style={{ display: "flex", gap: 12, alignItems: "center", padding: "10px 0", borderTop: "1px solid var(--hairline-soft)", flexWrap: "wrap" }}>
-      <a href={`/clients/${d.clientA}`}><b>{d.nameA}</b></a>
+      <button className="link-btn dup-name" onClick={() => tabs.open(d.clientA, d.nameA)}><b>{d.nameA}</b></button>
       <Icon name="merge" size={16} />
-      <a href={`/clients/${d.clientB}`}><b>{d.nameB}</b></a>
+      <button className="link-btn dup-name" onClick={() => tabs.open(d.clientB, d.nameB)}><b>{d.nameB}</b></button>
       <span className="small muted" style={{ flex: "1 1 240px" }}>{d.reason}</span>
       <span style={{ display: "flex", gap: 12 }}>
         <button className="btn btn-sm" disabled={busy} onClick={merge}>Обʼєднати</button>

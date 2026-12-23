@@ -22,12 +22,29 @@ export const ACTIVITY: { v: Activity; label: string }[] = [
   { v: "14d", label: "Переписка за 14 днів" }, { v: "30d", label: "Переписка за місяць" },
 ];
 
-/** Один випадний список швидких фільтрів переписки - на дошці угод і у вікні фільтрів */
-export function ActivitySelect({ value, onChange, compact }: { value?: Activity; onChange: (v?: Activity) => void; compact?: boolean }) {
+/** Чия черга (запис 136): на дошці вибираються в тому ж списку, що й час переписки */
+export type Preset = "unread" | "waiting" | "step";
+const PRESETS: { v: Preset; label: string }[] = [
+  { v: "unread", label: "Непрочитані" }, { v: "waiting", label: "Чекають відповіді" }, { v: "step", label: "Крок на сьогодні" },
+];
+
+/** Випадний список швидких фільтрів на дошці угод */
+export function PresetSelect({ value, onChange }: { value?: Preset | Activity; onChange: (v?: Preset | Activity) => void }) {
   return (
-    <select className={compact ? "select activity-select" : "select"} aria-label="Швидкий фільтр переписки" value={value ?? ""}
-      onChange={(e) => onChange((e.target.value || undefined) as Activity | undefined)}>
-      <option value="">{compact ? "Будь-коли писали" : "— без обмеження —"}</option>
+    <select className={`select activity-select ${value ? "on" : ""}`} aria-label="Швидкий фільтр" value={value ?? ""}
+      onChange={(e) => onChange((e.target.value || undefined) as Preset | Activity | undefined)}>
+      <option value="">Усі угоди</option>
+      <optgroup label="Черга">{PRESETS.map((p) => <option key={p.v} value={p.v}>{p.label}</option>)}</optgroup>
+      <optgroup label="Коли писали">{ACTIVITY.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}</optgroup>
+    </select>
+  );
+}
+
+/** Час переписки - у вікні фільтрів */
+function ActivitySelect({ value, onChange }: { value?: Activity; onChange: (v?: Activity) => void }) {
+  return (
+    <select className="select" aria-label="Час переписки" value={value ?? ""} onChange={(e) => onChange((e.target.value || undefined) as Activity | undefined)}>
+      <option value="">— без обмеження —</option>
       {ACTIVITY.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}
     </select>
   );

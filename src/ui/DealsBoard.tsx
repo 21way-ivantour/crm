@@ -4,7 +4,7 @@ import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, Modal, SourcePill, toast } from "./components";
 import { LostReasonModal } from "./ClientDealPanel";
 import { stepDay, stepLate } from "./StepField";
-import { ActivitySelect, FilterButton, fq, type Filter } from "./FilterPanel";
+import { ACTIVITY, FilterButton, fq, PresetSelect, type Activity, type Filter } from "./FilterPanel";
 import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
 import { dateTime, eur, num, timeShort } from "./format";
 import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
@@ -37,6 +37,7 @@ export function DealsBoard() {
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   // Швидкі фільтри, що переїхали з «Чатів» (запис 26)
   const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean; step?: boolean }>("crm.deals.quick", {});
+  const preset = quick.unread ? "unread" as const : quick.waiting ? "waiting" as const : quick.step ? "step" as const : filter.activity;
   const fullFilter: Filter = {
     ...filter, q: term || undefined,
     ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}), ...(quick.step ? { stepDue: true } : {}),
@@ -164,17 +165,17 @@ export function DealsBoard() {
           {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>
         <span className="spacer" />
-        <ActivitySelect compact value={filter.activity} onChange={(v) => setFilter({ ...filter, activity: v })} />
+        <PresetSelect value={preset} onChange={(v) => {
+          setQuick({ mine: quick.mine, ...(v && !ACTIVITY.some((a) => a.v === v) ? { [v]: true } : {}) });
+          setFilter({ ...filter, activity: ACTIVITY.some((a) => a.v === v) ? v as Activity : undefined });
+        }} />
         <FilterButton value={filter} onChange={setFilter} pipelineCode={p?.code}
           search={{ value: q, onChange: setQ, placeholder: "Пошук: імʼя, телефон, @нік" }}
           quick={<>
             <button className={`chip ${quick.mine ? "active" : ""}`} onClick={() => setQuick({ ...quick, mine: !quick.mine })}>Мої</button>
-            <button className={`chip ${quick.unread ? "active" : ""}`} onClick={() => setQuick({ ...quick, unread: !quick.unread })}>Непрочитані</button>
-            <button className={`chip ${quick.waiting ? "active" : ""}`} onClick={() => setQuick({ ...quick, waiting: !quick.waiting })}>Чекають відповіді</button>
-            <button className={`chip ${quick.step ? "active" : ""}`} onClick={() => setQuick({ ...quick, step: !quick.step })}>Крок на сьогодні</button>
           </>}
           footerExtra={isAdmin(me) ? <button className="btn btn-ghost" onClick={() => setTrash(true)}><Icon name="trash" size={14} /> Видалені угоди</button> : null}
-          fields={["responsible", "stages", "source", "direction", "tags", "status", "created", "messages", "utm", "platforms", "unread"]} />
+          fields={["responsible", "stages", "source", "direction", "tags", "status", "created", "messages", "utm", "platforms"]} />
         {canSetup && p && <button className="icon-btn" title="Налаштування воронки" aria-label="Налаштування воронки" onClick={() => setSettings(true)}><Icon name="gear" size={18} /></button>}
       </div>
       {!p ? <Empty>Завантаження…</Empty> : (
@@ -235,7 +236,7 @@ export function DealsBoard() {
                         <div className="deal-foot">
                           <SourcePill type={r.inquiryType} />
                           {r.amountEur && r.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.amountEur)}</span>}
-                          <span className="small muted" style={{ marginLeft: "auto" }}>{timeShort(r.lastActivityAt)}</span>
+                          <span className="small muted nowrap" style={{ marginLeft: "auto" }}>{timeShort(r.lastActivityAt)}</span>
                           {r.responsibleUserId && <Avatar name={users?.find((u) => u.id === r.responsibleUserId)?.fullName} size="xs" />}
                         </div>
                       </div>
