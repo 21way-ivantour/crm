@@ -6,7 +6,7 @@ import { dedupeConversations } from "../src/domain/dedupe";
 import { matchCta, runCtaBackfill, runDirectionBackfill } from "../src/domain/cta";
 import { clientFeed } from "../src/domain/workspace";
 import { afterHistory } from "../src/domain/history";
-import { moveDeal, setBoardOrder, listDeals } from "../src/domain/deals";
+import { boardDeals, moveDeal, placeOnBoard } from "../src/domain/deals";
 import { stageId } from "../src/domain/refs";
 import { SYSTEM } from "../src/domain/audit";
 import { importBookingSheet } from "../src/domain/bookings";
@@ -111,10 +111,13 @@ describe("записи 80-89", () => {
     const ids: string[] = [];
     for (const u of ["b1", "b2", "b3"]) { const r = await ingest(igMessage({ user: u })); ids.push((await dealsOf(r.clientId!))[0]!.d.id); }
     const st = (await db.select().from(schema.deals).where(eq(schema.deals.id, ids[0]!)))[0]!.stageId;
-    await setBoardOrder(db, SYSTEM, st, [ids[2]!, ids[0]!, ids[1]!]);
-    const rows = await listDeals(db, admin, { pipelineCode: "main", board: true });
-    const pos = Object.fromEntries(rows.map((r) => [r.deal.id, r.deal.boardPosition]));
-    expect([pos[ids[2]!], pos[ids[0]!], pos[ids[1]!]]).toEqual([1, 2, 3]);
+    const column = async () => (await boardDeals(db, admin, { pipelineCode: "main" })).find((c) => c.stageId === st)!.cards.map((c) => c.id);
+    await placeOnBoard(db, SYSTEM, ids[2]!, st, null);
+    await placeOnBoard(db, SYSTEM, ids[0]!, st, ids[2]!);
+    expect(await column()).toEqual([ids[2], ids[0], ids[1]]);
+    // Перетягування між двома картками не змінює решту, навіть багато разів поспіль
+    for (let i = 0; i < 70; i++) { await placeOnBoard(db, SYSTEM, ids[1]!, st, ids[2]!); await placeOnBoard(db, SYSTEM, ids[0]!, st, ids[2]!); }
+    expect(await column()).toEqual([ids[2], ids[0], ids[1]]);
     await moveDeal(db, SYSTEM, ids[0]!, await stageId(db, "main", "qualification"), { reason: "manual" });
     expect((await db.select().from(schema.deals).where(eq(schema.deals.id, ids[0]!)))[0]!.boardPosition).toBeNull();
   });

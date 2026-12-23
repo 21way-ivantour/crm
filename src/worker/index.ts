@@ -3,6 +3,7 @@
  * Запуск: npm run worker
  */
 import { db, sqlClient } from "../db/client";
+import { dropExpiredSessions } from "../domain/auth";
 import { processPending } from "../domain/events";
 import { sendQueued } from "../domain/outbound";
 import { generateAutoTasks } from "../domain/tasks";
@@ -11,6 +12,7 @@ import { runPaymentReminders, runProductAutomation } from "../domain/automation"
 import { enrichZernioProfiles } from "../domain/enrich";
 import { runHistoryBackfill, runRecentChats, runSyncJobs } from "../domain/history";
 import { runAdSpendSync, runAdSync } from "../domain/ads";
+import { refreshSpendRate } from "../domain/marketing";
 import { runPreviewCache } from "../domain/previews";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
@@ -54,6 +56,9 @@ async function tick(n: number) {
   // Маленькі копії превʼю історій, пересланих постів і постів під коментарями (запис 119) - історії зникають за добу
   if (n % 20 === 12) await runPreviewCache(10).catch((e) => console.error("Превʼю:", e));
   if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));
+  // Курс $ до EUR для ROAS (запис 128): перевіряємо приблизно щогодини, оновлюємо раз на добу
+  if (n % 1200 === 25) await refreshSpendRate(db).catch((e) => console.error("Курс валюти реклами:", (e as Error).message));
+  if (n % 1200 === 300) await dropExpiredSessions().catch((e) => console.error("Прострочені сесії:", e));
   // Переходи воронки «Продукт» за датами виїзду - приблизно щогодини
   if (n % 1200 === 10) await runProductAutomation(db).catch((e) => console.error("Автоматика «Продукт»:", e));
   if (n % 1200 === 610 || n === 30) await runPaymentReminders(db).catch((e) => console.error("Нагадування про оплати:", e));

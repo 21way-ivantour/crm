@@ -3,7 +3,7 @@
  * - Розмови, що прийшли без клієнта (до виправлення розбору), отримують клієнта і угоду.
  * - Аватарки Instagram мають термін дії посилання, тому оновлюються раз на 3 дні.
  */
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { zernioConversationProfile } from "../connectors/send";
 import { dealForOutbound, refreshClientProfile, resolveIdentity } from "./ingest";
@@ -33,7 +33,9 @@ export async function enrichZernioProfiles(limit = 10) {
         await tx.update(schema.conversations).set({ identityId: r.identity.id, clientId: r.clientId }).where(eq(schema.conversations.id, c.id));
         await tx.update(schema.messages).set({ clientId: r.clientId }).where(and(eq(schema.messages.conversationId, c.id), isNull(schema.messages.clientId)));
         await tx.update(schema.channelIdentities).set({ profileFetchedAt: new Date() }).where(eq(schema.channelIdentities.id, r.identity.id));
-        await dealForOutbound(tx, r.clientId, a.id, at, null);
+        const [last] = await tx.select({ text: schema.messages.text }).from(schema.messages)
+          .where(and(eq(schema.messages.conversationId, c.id), eq(schema.messages.direction, "out"))).orderBy(desc(schema.messages.sentAt)).limit(1);
+        await dealForOutbound(tx, r.clientId, a.id, at, null, last?.text ?? null);
       });
       n++;
     } catch (e) {

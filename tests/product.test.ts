@@ -4,8 +4,6 @@ import { db, schema } from "../src/db/client";
 import { ingest } from "../src/domain/ingest";
 import { markAdvance, moveDealToPipeline } from "../src/domain/deals";
 import { runProductAutomation } from "../src/domain/automation";
-import { purgeDemo } from "../src/domain/purgeDemo";
-import { seedDemo } from "../src/domain/demo";
 import { replyToComment } from "../src/domain/outbound";
 import { setSender, realSender } from "../src/connectors/send";
 import { parseZernio } from "../src/connectors/zernio";
@@ -149,18 +147,5 @@ describe("воронки Продажі → Продукт → Повторні 
     await expect(moveDealToPipeline(db, { userId: admin.id }, d!.d.id, target, { expectedStageId: target })).rejects.toThrow(/перемістив/);
     await moveDealToPipeline(db, { userId: admin.id }, d!.d.id, target, { expectedStageId: d!.d.stageId });
     expect((await pipelineOf(d!.d.id)).pipeline).toBe("retention");
-  });
-});
-
-describe("видалення демо-записів", () => {
-  it("демо видаляється, справжня переписка лишається", async () => {
-    await db.transaction((tx) => seedDemo(tx));
-    const real = await ingest(igMessage({ user: "real-1", account: "17841400000", username: "real.person" }));
-    const r = await db.transaction((tx) => purgeDemo(tx));
-    expect(r.clients).toBeGreaterThan(3);
-    const left = await db.select().from(schema.clients);
-    expect(left.map((c) => c.id)).toEqual([real.clientId]);
-    expect(await db.$count(schema.channelAccounts, and(eq(schema.channelAccounts.externalId, "17841400000")))).toBe(1);
-    expect(await db.$count(schema.messages)).toBe(1);
   });
 });

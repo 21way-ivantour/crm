@@ -38,13 +38,21 @@ async function json(path: string, init: RequestInit = {}) {
 
 const enc = encodeURIComponent;
 
+/** Підпис із міткою часу старшою за 3 доби - це повтор старого запиту, а не нова подія (справжні повтори приходять протягом годин) */
+const SIGNATURE_MAX_AGE_MS = 3 * 86_400_000;
+function tooOld(t: string) {
+  const n = Number(t);
+  if (!Number.isFinite(n) || n <= 0) return false;
+  return Date.now() - (n < 1e12 ? n * 1000 : n) > SIGNATURE_MAX_AGE_MS;
+}
+
 /** Підпис вебхука v2: HMAC-SHA256(secret, `${t}.${rawBody}`) у hex, заголовок `unipile-signature: t=<час>,v0=<hex>` */
 export function verifyUnipileSignature(raw: string, header: string | null, secret: string | undefined): boolean {
   if (!secret || !header) return false;
   const parts = Object.fromEntries(header.split(",").map((p) => p.trim().split("=", 2) as [string, string]));
   const t = parts.t;
   const sigs = header.split(",").map((p) => p.trim()).filter((p) => p.startsWith("v0=")).map((p) => p.slice(3));
-  if (!t || !sigs.length) return false;
+  if (!t || !sigs.length || tooOld(t)) return false;
   const expected = createHmac("sha256", secret).update(`${t}.${raw}`).digest("hex");
   return sigs.some((s) => safeEqual(s, expected));
 }

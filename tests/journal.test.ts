@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db, schema } from "../src/db/client";
 import { ingest } from "../src/domain/ingest";
 import { mergeClients, undoMerge } from "../src/domain/clients";
-import { deleteDeal, listDeals, restoreDeal } from "../src/domain/deals";
+import { boardDeals, deleteDeal, restoreDeal } from "../src/domain/deals";
 import { saveStages, createPipeline } from "../src/domain/pipelinesAdmin";
 import { addNote, clientFeed, setExcluded, savePassport, readPassport } from "../src/domain/workspace";
 import { sourcesReport } from "../src/domain/analytics";
@@ -18,15 +18,18 @@ async function makeAdmin() {
   return { id: u.id, permissions: adminPerms };
 }
 
+const boardIds = async (user: { id: string; permissions: typeof adminPerms }, filter = {}) =>
+  (await boardDeals(db, user, { filter })).flatMap((c) => c.cards.map((x) => x.id));
+
 describe("правки з журналу", () => {
   it("видалення угоди: зникає зі списків, відновлення повертає", async () => {
     const admin = await makeAdmin();
     const r = await ingest(igMessage({ user: "d1" }));
     const [d] = await dealsOf(r.clientId!);
     await deleteDeal(db, { userId: admin.id }, d!.d.id, "Тестова заявка", { isAdmin: true });
-    expect((await listDeals(db, admin)).some((x) => x.deal.id === d!.d.id)).toBe(false);
+    expect((await boardIds(admin)).includes(d!.d.id)).toBe(false);
     await restoreDeal(db, { userId: admin.id }, d!.d.id);
-    expect((await listDeals(db, admin)).some((x) => x.deal.id === d!.d.id)).toBe(true);
+    expect((await boardIds(admin)).includes(d!.d.id)).toBe(true);
   });
 
   it("«Поза воронкою»: нові повідомлення не створюють угод, переписка зберігається", async () => {
@@ -91,7 +94,7 @@ describe("правки з журналу", () => {
     expect(total(before)).toBe(2);
     await setExcluded(db, { userId: admin.id }, a.clientId!, true);
     expect(total(await sourcesReport(db, from, to, "inquiry_type", {}))).toBe(1);
-    const onlyRt = await listDeals(db, admin, { filter: { inquiryTypes: ["ad_retarget"] } });
+    const onlyRt = await boardIds(admin, { inquiryTypes: ["ad_retarget"] });
     expect(onlyRt).toHaveLength(0);
     const dash = await dashboard(db, { from, to, pipelineCode: "main" });
     expect(dash.byDirection.reduce((s, r) => s + r.deals, 0)).toBe(1);

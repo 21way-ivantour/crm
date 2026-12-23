@@ -2,7 +2,8 @@
  * Маркетингова аналітика і юніт-економіка (записи 77, 78).
  *
  * Визначення (усе за обраний період). Валюти (рішення 19.12, запис 111): реклама і все, що з неї рахується (витрати, ціна переписки,
- * заявки, кваліфікованого, CAC) - у валюті кабінету ($), без перерахунку; виручка, броні, аванси - EUR. Курс $→EUR потрібен лише для ROAS.
+ * заявки, кваліфікованого, CAC) - у валюті кабінету ($), без перерахунку; виручка, броні, аванси - EUR. Курс $→EUR потрібен лише для ROAS
+ * і береться автоматично раз на добу (запис 128). Ціна кваліфікованого - лише за угодами з реклами.
  * - Витрати, покази, охоплення, кліки, розпочаті переписки - з рекламного кабінету по днях.
  * - Органіка - угоди з типом «Підписка» або «Органіка» (підписники, які написали самі).
  * - Заявка з реклами - рекламний дотик: людина написала з оголошення (або переслала рекламний пост). Одна людина може
@@ -16,16 +17,35 @@
  */
 import { sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../db/client";
-import { getSecret } from "../lib/settings";
+import { getSecret, setSecret } from "../lib/settings";
 import { remote } from "../connectors/remote";
 
 export type MGroup = "direction" | "audience" | "campaign" | "adset" | "ad" | "source";
 export const M_GROUPS: MGroup[] = ["direction", "audience", "campaign", "adset", "ad", "source"];
 
-/** Курс валюти кабінету до EUR - лише для ROAS (виручка в EUR / витрати в $) */
+/** Курс валюти кабінету до EUR - лише для ROAS (виручка в EUR / витрати в $). Введений вручну важливіший за автоматичний */
 export async function spendRate() {
-  const v = Number(String((await getSecret("AD_SPEND_EUR_RATE")) ?? "1").replace(",", "."));
-  return v > 0 ? v : 1;
+  const manual = Number(String((await getSecret("AD_SPEND_EUR_RATE")) ?? "").replace(",", "."));
+  if (manual > 0) return manual;
+  const auto = Number((await getSecret("AD_SPEND_EUR_RATE_AUTO"))?.split("|")[0]);
+  return auto > 0 ? auto : 1;
+}
+
+/** Валюта рекламного кабінету (найчастіша в каталозі) */
+export async function adCurrency(ex: Executor) {
+  return ((await ex.execute(sql`select currency from ad_catalog where currency is not null group by 1 order by count(*) desc limit 1`)) as unknown as { currency: string }[])[0]?.currency ?? "USD";
+}
+
+/** Раз на добу: свіжий офіційний курс (запис 128) */
+export async function refreshSpendRate(ex: Executor) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [, day] = (await getSecret("AD_SPEND_EUR_RATE_AUTO"))?.split("|") ?? [];
+  if (day === today) return null;
+  const currency = (await adCurrency(ex)).toUpperCase();
+  const rate = currency === "EUR" ? 1 : await remote.eurRate(currency);
+  if (!rate) return null;
+  await setSecret("AD_SPEND_EUR_RATE_AUTO", `${rate.toFixed(4)}|${today}|${currency}`, null);
+  return rate;
 }
 
 const AD_TYPES = sql.raw(`('ad_cold','ad_retarget','ad_lookalike','ad_other')`);
@@ -51,7 +71,7 @@ export type MRow = {
   spend: number; impressions: number; clicks: number; reach: number; conversations: number;
   frequency: number | null; ctr: number | null; costPerConversation: number | null;
   adLeads: number; newLeads: number; returningLeads: number;
-  deals: number; qualified: number; bookings: number; adBookings: number; revenue: number; adRevenue: number;
+  deals: number; qualified: number; adQualified: number; bookings: number; adBookings: number; revenue: number; adRevenue: number;
   cpl: number | null; costPerQualified: number | null; costPerBooking: number | null; roas: number | null;
   conversion: number | null;
 };
@@ -98,6 +118,7 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
   // Звернення (угоди) періоду з будь-якого джерела
   const dealRows = await ex.execute(sql`select ${k.deal} as key, count(*)::int as deals,
       count(*) filter (where ${QUAL})::int as qualified,
+      count(*) filter (where d.inquiry_type in ${AD_TYPES} and ${QUAL})::int as ad_qualified,
       count(*) filter (where d.advance_paid_at is not null)::int as bookings,
       coalesce(sum(${REVENUE}) filter (where d.advance_paid_at is not null), 0)::float as revenue
     from deals d
@@ -105,14 +126,14 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
     left join touchpoints tp on tp.id = d.first_touchpoint_id
     left join ad_catalog c on c.ad_id = tp.ad_id
     where d.deleted_at is null and d.created_at >= ${f}::timestamptz and d.created_at < ${t}::timestamptz ${dirDeal}
-    group by 1`) as unknown as { key: string | null; deals: number; qualified: number; bookings: number; revenue: number }[];
+    group by 1`) as unknown as { key: string | null; deals: number; qualified: number; ad_qualified: number; bookings: number; revenue: number }[];
 
   const map = new Map<string, MRow>();
   const row = (key: string | null) => {
     const id = key ?? "∅";
     let r = map.get(id);
     if (!r) {
-      r = { key, label: key ?? "Не визначено", spend: 0, impressions: 0, clicks: 0, reach: 0, conversations: 0, frequency: null, ctr: null, costPerConversation: null, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, bookings: 0, adBookings: 0, revenue: 0, adRevenue: 0,
+      r = { key, label: key ?? "Не визначено", spend: 0, impressions: 0, clicks: 0, reach: 0, conversations: 0, frequency: null, ctr: null, costPerConversation: null, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, adQualified: 0, bookings: 0, adBookings: 0, revenue: 0, adRevenue: 0,
         cpl: null, costPerQualified: null, costPerBooking: null, roas: null, conversion: null };
       map.set(id, r);
     }
@@ -120,7 +141,7 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
   };
   for (const s of spendRows) { const r = row(s.key); r.spend += s.spend; r.impressions += s.impressions; r.clicks += s.clicks; r.reach += s.reach; r.conversations += s.conversations; }
   for (const l of leadRows) { const r = row(l.key); r.adLeads += l.leads; r.newLeads += l.new_leads; r.returningLeads += l.returning_leads; r.adBookings += l.bookings; r.adRevenue += l.revenue; }
-  for (const d of dealRows) { const r = row(d.key); r.deals += d.deals; r.qualified += d.qualified; r.bookings += d.bookings; r.revenue += d.revenue; }
+  for (const d of dealRows) { const r = row(d.key); r.deals += d.deals; r.qualified += d.qualified; r.adQualified += d.ad_qualified; r.bookings += d.bookings; r.revenue += d.revenue; }
 
   // Підписи: напрямки, оголошення (креатив з картинкою)
   if (group === "direction") {
@@ -147,7 +168,7 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
     ctr: r.impressions ? round((r.clicks / r.impressions) * 100) : null,
     costPerConversation: r.spend && r.conversations ? round(r.spend / r.conversations) : null,
     cpl: r.spend && r.adLeads ? round(r.spend / r.adLeads) : null,
-    costPerQualified: r.spend && r.qualified ? round(r.spend / r.qualified) : null,
+    costPerQualified: r.spend && r.adQualified ? round(r.spend / r.adQualified) : null,
     costPerBooking: r.spend && r.adBookings ? round(r.spend / r.adBookings) : null,
     roas: r.spend ? Math.round((r.adRevenue / (r.spend * rate)) * 100) / 100 : null,
     conversion: r.deals ? Math.round((r.bookings / r.deals) * 1000) / 10 : null,
@@ -156,8 +177,8 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
   const total = out.reduce((s, r) => ({
     spend: s.spend + r.spend, impressions: s.impressions + r.impressions, clicks: s.clicks + r.clicks, reach: s.reach + r.reach, conversations: s.conversations + r.conversations,
     adLeads: s.adLeads + r.adLeads, newLeads: s.newLeads + r.newLeads, returningLeads: s.returningLeads + r.returningLeads,
-    deals: s.deals + r.deals, qualified: s.qualified + r.qualified, bookings: s.bookings + r.bookings, revenue: s.revenue + r.revenue,
-  }), { spend: 0, impressions: 0, clicks: 0, reach: 0, conversations: 0, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, bookings: 0, revenue: 0 });
+    deals: s.deals + r.deals, qualified: s.qualified + r.qualified, adQualified: s.adQualified + r.adQualified, bookings: s.bookings + r.bookings, revenue: s.revenue + r.revenue,
+  }), { spend: 0, impressions: 0, clicks: 0, reach: 0, conversations: 0, adLeads: 0, newLeads: 0, returningLeads: 0, deals: 0, qualified: 0, adQualified: 0, bookings: 0, revenue: 0 });
   // Броні з реклами - без подвійного рахунку, якщо в угоди кілька рекламних дотиків
   const [adTot] = await ex.execute(sql`select count(distinct d.id)::int as bookings, coalesce(sum(${REVENUE}), 0)::float as revenue from deals d
     where d.deleted_at is null and d.advance_paid_at is not null and exists (select 1 from touchpoints tp left join ad_catalog c on c.ad_id = tp.ad_id
@@ -174,7 +195,7 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
     where d.deleted_at is null and d.inquiry_type in ('subscription', 'organic')
       and d.created_at >= ${f}::timestamptz and d.created_at < ${t}::timestamptz ${dirDeal}`) as unknown as
     { deals: number; qualified: number; bookings: number; subscription: number; revenue: number }[];
-  const currency = ((await ex.execute(sql`select currency from ad_catalog where currency is not null group by 1 order by count(*) desc limit 1`)) as unknown as { currency: string }[])[0]?.currency ?? "USD";
+  const currency = await adCurrency(ex);
   return {
     rate, currency, rows: out,
     organic: { deals: org?.deals ?? 0, qualified: org?.qualified ?? 0, bookings: org?.bookings ?? 0, subscription: org?.subscription ?? 0, revenue: round(org?.revenue ?? 0),
@@ -185,7 +206,7 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
       ctr: total.impressions ? round((total.clicks / total.impressions) * 100) : null,
       costPerConversation: total.spend && total.conversations ? round(total.spend / total.conversations) : null,
       cpl: total.spend && total.adLeads ? round(total.spend / total.adLeads) : null,
-      costPerQualified: total.spend && total.qualified ? round(total.spend / total.qualified) : null,
+      costPerQualified: total.spend && total.adQualified ? round(total.spend / total.adQualified) : null,
       costPerBooking: total.spend && adBookings ? round(total.spend / adBookings) : null,
       roas: total.spend ? Math.round((adRevenue / (total.spend * rate)) * 100) / 100 : null,
       conversion: total.deals ? Math.round((total.bookings / total.deals) * 1000) / 10 : null,

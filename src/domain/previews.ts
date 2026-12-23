@@ -8,6 +8,7 @@
  */
 import { and, eq, gte, sql } from "drizzle-orm";
 import { db, schema, type Executor } from "../db/client";
+import { fileResponse } from "../lib/files";
 import { storage } from "../lib/storage";
 import { attachmentStream } from "./media";
 
@@ -97,7 +98,7 @@ export async function previewResponse(key: string): Promise<Response> {
   const p = await ensurePreview(db, key);
   if (p?.status !== "ok" || !p.storageKey) return new Response(null, { status: 404, headers: { "Cache-Control": "private, max-age=600" } });
   const data = await storage().get(p.storageKey);
-  return new Response(new Uint8Array(data), { headers: { "Content-Type": p.mime ?? "image/webp", "Cache-Control": "private, max-age=86400, immutable" } });
+  return fileResponse(data, p.mime ?? "image/webp", { cache: "private, max-age=86400, immutable" });
 }
 
 /**

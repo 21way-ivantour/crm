@@ -49,8 +49,8 @@ export type MessageEvent = AccountRef & {
   history?: boolean;
 };
 
-export type EditEvent = AccountRef & { kind: "message_edited"; conversationExternalId: string; externalId: string; text: string | null; at: Date };
-export type DeleteEvent = AccountRef & { kind: "message_deleted"; conversationExternalId: string; externalId: string; at: Date };
+export type EditEvent = AccountRef & { kind: "message_edited"; conversationExternalId: string; externalId: string; platformMessageId?: string | null; text: string | null; at: Date };
+export type DeleteEvent = AccountRef & { kind: "message_deleted"; conversationExternalId: string; externalId: string; platformMessageId?: string | null; at: Date };
 /** Рекламний перехід без тексту (Zernio referral.received / conversation.started) */
 export type ReferralEvent = AccountRef & { kind: "referral"; conversationExternalId?: string | null; contact: ContactInfo; referral: Referral; at: Date };
 /** Підписка в ChatPlace */

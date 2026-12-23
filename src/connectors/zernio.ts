@@ -198,7 +198,8 @@ export function parseZernio(body: any): ParsedWebhook {
   if (eventType === "message.received" || eventType === "message.sent") {
     if (!messageId || !conversationExternalId) return { externalEventId, eventType, events: [{ kind: "ignored", reason: "no message id" }] };
     const out = isOutEvent;
-    if (!out && pick(d, "metadata.standby") === true) return { externalEventId, eventType, events: [{ kind: "ignored", reason: "standby" }] };
+    // metadata.standby - розмову зараз веде інший застосунок (наприклад, ManyChat). Документація Zernio: повідомлення клієнта все одно
+    // приходить один раз, лише без автоматики Zernio, тому обробляємо його як звичайне (запис 128)
     // sentVia за документацією: human, api, broadcast, sequence, workflow, comment_automation, bulk-api; null = невідомо
     // api - відправлено з CRM; human або невідомо - з телефону; решта - автоматика (ChatPlace/розсилки)
     const sentVia = str(pick(msg, "sentVia", "sent_via", "source"));
@@ -217,9 +218,9 @@ export function parseZernio(body: any): ParsedWebhook {
       referral: out ? null : zernioReferral(d) ?? zernioReferral(msg),
     });
   } else if (eventType === "message.edited") {
-    if (messageId) events.push({ ...base, kind: "message_edited", conversationExternalId, externalId: messageId, text: str(pick(msg, "text")), at });
+    if (messageId) events.push({ ...base, kind: "message_edited", conversationExternalId, externalId: messageId, platformMessageId: str(pick(msg, "platformMessageId")), text: str(pick(msg, "text")), at });
   } else if (eventType === "message.deleted") {
-    if (messageId) events.push({ ...base, kind: "message_deleted", conversationExternalId, externalId: messageId, at });
+    if (messageId) events.push({ ...base, kind: "message_deleted", conversationExternalId, externalId: messageId, platformMessageId: str(pick(msg, "platformMessageId")), at });
   } else if (eventType === "referral.received" || eventType === "conversation.started") {
     const referral = zernioReferral(d);
     if (referral && contact?.externalUserId) events.push({ ...base, kind: "referral", conversationExternalId: conversationExternalId || null, contact, referral, at });

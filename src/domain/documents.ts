@@ -58,8 +58,14 @@ export async function deleteDocument(ex: Executor, actor: Actor, id: string) {
   return { ok: true };
 }
 
-export async function documentFile(ex: Executor, id: string) {
+/** Чий документ і якої категорії - для перевірки прав до читання файлу */
+export async function documentInfo(ex: Executor, id: string) {
   const d = await ex.query.clientDocuments.findFirst({ where: eq(schema.clientDocuments.id, id) });
   if (!d || d.deletedAt) throw notFound("Документ");
-  return { data: await storage().get(d.storageKey), mime: d.mime, name: d.fileName, category: d.category };
+  return d;
+}
+
+export async function documentFile(ex: Executor, id: string) {
+  const d = await documentInfo(ex, id);
+  return { data: await storage().get(d.storageKey), mime: d.mime, name: d.fileName };
 }

@@ -8,7 +8,7 @@ import { ClientDealPanel, DealMarketing } from "./ClientDealPanel";
 import { AcquisitionCard } from "./MarketingPanel";
 import { ClientGuides } from "./GuidesCard";
 import { PreviewCard } from "./PreviewCard";
-import { MergeModal } from "./ClientPage";
+import { MergeModal } from "./MergeModal";
 import { DupRow } from "./ClientsList";
 import { DeleteDealModal } from "./DealsBoard";
 import { dateTime, dayLabel, eur } from "./format";

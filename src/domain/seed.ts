@@ -74,6 +74,7 @@ export const TAG_DEFS = [
   { code: "site", name: "Сайт", group: "Джерело", color: "#FBBF24" },
   { code: "comment", name: "Коментар", group: "Джерело", color: "#FF8336" },
   { code: "outbound", name: "Менеджер написав першим", group: "Джерело", color: "#94A3B8" },
+  { code: "mailing", name: "Розсилка", group: "Джерело", color: "#0EA5E9" },
   { code: "repeat", name: "Повторне звернення", group: "Клієнт", color: "#F472B6" },
   { code: "family", name: "Сімʼя", group: "Клієнт", color: "#FB7185" },
   { code: "vip", name: "VIP", group: "Клієнт", color: "#F59E0B" },

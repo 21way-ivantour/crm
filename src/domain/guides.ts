@@ -2,7 +2,7 @@
  * Гайди (записи 108, 113, 127): PDF лежить у CRM, CRM дає постійне посилання /g/<адреса>.
  * Спрощена схема (запис 127, без «Зовнішнього запиту» ManyChat): CRM сама бачить у переписці
  * - кодове слово гайду від людини (Direct, відповідь на історію, коментар) → «запросив»;
- * - наше повідомлення з посиланням на гайд (ManyChat або менеджер) → «надіслано»;
+ * - наше повідомлення з посиланням на гайд або наша відповідь одразу після кодового слова (ManyChat, менеджер) → «надіслано»;
  * і ставить мітку «Гайд: …» та напрямок угоди. Відкриття посилання записується (з ?u=<нік>, якщо є).
  * Зовнішній запит ManyChat (handleGuideRequest) лишається як запасний шлях для тарифу Pro.
  */
@@ -194,6 +194,9 @@ export async function logGuideOpen(ex: Executor, guideId: string, rawUsername: s
   const client = username ? (await ex.execute(sql`select ci.client_id from channel_identities ci join channel_accounts a on a.id = ci.channel_account_id
       where a.platform = 'instagram' and ci.username = ${username} limit 1`) as unknown as { client_id: string }[])[0] : undefined;
   await ex.insert(schema.guideEvents).values({ guideId, clientId: client?.client_id ?? null, kind: "opened", username, meta: meta as never });
+  // Відкрив - отже отримав
+  const g = client ? await ex.query.guides.findFirst({ where: eq(schema.guides.id, guideId) }) : null;
+  if (g) await guideEvent(ex, g, client!.client_id, "sent", new Date(), { byOpen: true });
 }
 
 /** Гайди клієнта для картки: який, коли надіслано, чи відкривав */
@@ -241,6 +244,9 @@ async function guideEvent(ex: Executor, g: typeof schema.guides.$inferSelect, cl
   return true;
 }
 
+/** За скільки після кодового слова наша відповідь вважається надсиланням гайду: ManyChat відповідає за секунди */
+const REPLY_WINDOW = sql.raw(`interval '2 minutes'`);
+
 /**
  * Запис 127: CRM сама розпізнає гайди в переписці (без «Зовнішнього запиту» ManyChat).
  * Вхідне від людини з кодовим словом → «запросив»; наше повідомлення з посиланням /g/<адреса> → «надіслано».
@@ -254,8 +260,21 @@ export async function guideFromMessage(ex: Executor, m: {
     if (g) {
       if (await guideEvent(ex, g, m.clientId, "requested", m.at, { messageId: m.messageId ?? null, text: m.text?.slice(0, 200) ?? null })) found.push({ slug: g.slug, kind: "requested" });
       await applyGuide(ex, g, m.clientId, m.dealId);
+      // Відповідь ManyChat могла прийти раніше за кодове слово
+      const t = m.at.toISOString();
+      const [reply] = await ex.execute(sql`select id, sent_at from messages where client_id = ${m.clientId} and direction = 'out'
+        and sent_at between ${t}::timestamptz and ${t}::timestamptz + ${REPLY_WINDOW} order by sent_at limit 1`) as unknown as { id: string; sent_at: string }[];
+      if (reply && await guideEvent(ex, g, m.clientId, "sent", new Date(reply.sent_at), { messageId: reply.id, byReply: true })) found.push({ slug: g.slug, kind: "sent" });
     }
   } else {
+    // Кнопку ManyChat посередник часто віддає без посилання: наша відповідь одразу після кодового слова - це і є гайд (запис 128)
+    const t = m.at.toISOString();
+    const asked = await ex.execute(sql`select distinct g.slug from guide_events e join guides g on g.id = e.guide_id
+      where e.client_id = ${m.clientId} and e.kind = 'requested' and g.deleted_at is null and e.at between ${t}::timestamptz - ${REPLY_WINDOW} and ${t}::timestamptz`) as unknown as { slug: string }[];
+    for (const { slug } of asked) {
+      const g = await guideBySlug(ex, slug);
+      if (g && await guideEvent(ex, g, m.clientId, "sent", m.at, { messageId: m.messageId ?? null, byReply: true })) found.push({ slug, kind: "sent" });
+    }
     for (const slug of guideSlugsIn(m.text, m.meta)) {
       const g = await guideBySlug(ex, slug);
       if (!g) continue;

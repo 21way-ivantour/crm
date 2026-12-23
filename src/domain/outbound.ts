@@ -59,7 +59,7 @@ export async function sendOne(outboundId: string) {
     });
     await tx.update(schema.conversations).set({ lastOutboundAt: now, lastMessageAt: now, unreadCount: 0, assignedUserId: sql`coalesce(${schema.conversations.assignedUserId}, ${ob.userId})` })
       .where(eq(schema.conversations.id, conv.id));
-    if (conv.clientId && conv.kind === "direct") await dealForOutbound(tx, conv.clientId, acc.id, now, ob.userId);
+    if (conv.clientId && conv.kind === "direct") await dealForOutbound(tx, conv.clientId, acc.id, now, ob.userId, ob.text);
     return u;
   });
 }

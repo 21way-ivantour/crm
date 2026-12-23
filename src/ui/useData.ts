@@ -5,9 +5,10 @@ import { api } from "./api";
 /**
  * Завантаження з автооновленням (poll мс). reload() - примусово.
  * Щоб не перемальовувати екран щоразу, однакова відповідь не оновлює стан; запити не накладаються.
+ * keep: при зміні адреси (догортання, фільтр) старі дані лишаються на екрані, поки не прийдуть нові.
  * stamped: сервер віддає { stamp } і на ?stamp=<той самий> відповідає { unchanged: true } - без важких запитів.
  */
-export function useData<T>(url: string | null, poll?: number, opts?: { stamped?: boolean }) {
+export function useData<T>(url: string | null, poll?: number, opts?: { stamped?: boolean; keep?: boolean }) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const urlRef = useRef(url);
@@ -15,6 +16,7 @@ export function useData<T>(url: string | null, poll?: number, opts?: { stamped?:
   const last = useRef<{ url: string | null; json: string; stamp: string | null }>({ url: null, json: "", stamp: null });
   const busy = useRef(false);
   const stamped = !!opts?.stamped;
+  const keep = !!opts?.keep;
   const load = useCallback(async (polling = false) => {
     if (!urlRef.current) return;
     if (polling && busy.current) return;
@@ -35,14 +37,14 @@ export function useData<T>(url: string | null, poll?: number, opts?: { stamped?:
   }, [stamped]);
   const reload = useCallback(() => load(false), [load]);
   useEffect(() => {
-    setData(null);
+    if (!keep || !url) setData(null);
     last.current = { url: null, json: "", stamp: null };
     if (!url) return;
     load(false);
     if (!poll) return;
     const t = setInterval(() => { if (document.visibilityState === "visible") load(true); }, poll);
     return () => clearInterval(t);
-  }, [url, poll, load]);
+  }, [url, poll, load, keep]);
   // Ручна зміна (оптимістичне оновлення): наступна відповідь сервера застосується в будь-якому разі
   const set = useCallback((v: T | null) => { last.current = { ...last.current, json: "" }; setData(v); }, []);
   return { data, error, reload, setData: set };

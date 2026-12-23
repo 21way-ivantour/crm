@@ -2,7 +2,7 @@
  * Обробка вхідних подій: повідомлення, редагування, видалення, рекламні переходи, підписки, заявки.
  * Кожна подія обробляється в одній транзакції; повторна доставка тієї самої події нічого не дублює.
  */
-import { and, desc, eq, gte, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, ne, sql } from "drizzle-orm";
 import { guideFromMessage } from "./guides";
 import { db, schema, type Executor } from "../db/client";
 import { extractContacts, normalizeEmail, normalizePhone, normalizeUsername } from "../lib/contacts";
@@ -15,11 +15,15 @@ import { addContact, createClient, findClientsByContact, mergeClients, suggestDu
 import { SYSTEM } from "./audit";
 import { bumpDealOnInbound, createDeal, findOpenDeal, hasEarlierDeals, onManagerReply, tagDeal } from "./deals";
 import { ctaReferral } from "./cta";
+import { detectMailing, repliedToMailing } from "./mailing";
 import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
 import {
   classifyAd, isAdReferral, matchDirection, loadDirections, recordTouchpoint, tagForInquiry, type InquiryType, type Referral,
 } from "./touchpoints";
+
+/** Повідомлення без тексту, якому ще не знайдено копію з іншого джерела (m - рядок messages) */
+export const FREE_FILE = sql.raw(`(m.meta->>'dupOf') is null and (m.meta->>'twinId') is null and coalesce(m.meta->>'archive', '') <> 'true' and (m.meta->>'type') is null`);
 
 /** Скільки часу рекламний перехід «чекає» на перше повідомлення, щоб угода отримала рекламне джерело */
 const REFERRAL_WINDOW_MS = 24 * 3600_000;
@@ -190,7 +194,29 @@ async function contactsFromText(ex: Executor, clientId: string, text: string | n
   }
 }
 
+/** Особистий чат людини в акаунті один. Службові «розмови» (коментарі, заявки, архів) - окремо */
+const isSpecialChat = (externalId: string) => /^(comments|lead|archive):/.test(externalId);
+
+/**
+ * Другий ID того самого чату (запис 128): вебхук Zernio і список чатів називають одну розмову по-різному, через що кожне
+ * повідомлення зберігалося двічі. Якщо в цієї людини вже є чат у цьому акаунті, новий ID стає його псевдонімом (merged_into_id).
+ */
+export async function aliasConversation(ex: Executor, accountId: string, externalId: string, identityId: string | null): Promise<string | null> {
+  if (!identityId || isSpecialChat(externalId)) return null;
+  const same = await ex.select({ id: schema.conversations.id, externalId: schema.conversations.externalId, clientId: schema.conversations.clientId })
+    .from(schema.conversations).where(and(eq(schema.conversations.channelAccountId, accountId), eq(schema.conversations.identityId, identityId),
+      eq(schema.conversations.kind, "direct"), isNull(schema.conversations.mergedIntoId))).orderBy(asc(schema.conversations.createdAt)).for("update");
+  if (same.some((c) => c.externalId === externalId)) return null;
+  const main = same.find((c) => !isSpecialChat(c.externalId));
+  if (!main) return null;
+  await ex.insert(schema.conversations).values({
+    channelAccountId: accountId, externalId, kind: "direct", identityId, clientId: main.clientId, mergedIntoId: main.id, historySyncedAt: new Date(),
+  }).onConflictDoNothing();
+  return main.id;
+}
+
 async function upsertConversation(ex: Executor, accountId: string, ev: MessageEvent, identityId: string | null, clientId: string | null) {
+  if (ev.conversationKind === "direct") await aliasConversation(ex, accountId, ev.conversationExternalId, identityId);
   const [c] = await ex.insert(schema.conversations).values({
     channelAccountId: accountId, externalId: ev.conversationExternalId, kind: ev.conversationKind,
     identityId, clientId, title: ev.groupTitle ?? null,
@@ -204,7 +230,7 @@ async function upsertConversation(ex: Executor, accountId: string, ev: MessageEv
   }).returning();
   // Розмову злито з іншою (дубль того самого чату) - нові повідомлення йдуть туди (записи 80-81)
   if (c!.mergedIntoId) {
-    const target = await ex.query.conversations.findFirst({ where: eq(schema.conversations.id, c!.mergedIntoId) });
+    const [target] = await ex.select().from(schema.conversations).where(eq(schema.conversations.id, c!.mergedIntoId)).for("update");
     if (target) return target;
   }
   return c!;
@@ -300,6 +326,7 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
   await ex.update(schema.touchpoints).set({ dealId: deal.id }).where(eq(schema.touchpoints.id, tp.id));
   if (repeat && inquiryType !== "repeat") await tagDeal(ex, deal.id, "repeat");
   if (hint === "comment") await tagDeal(ex, deal.id, "comment");
+  if (await repliedToMailing(ex, clientId, at)) await tagDeal(ex, deal.id, "mailing");
   await ex.update(schema.deals).set({ unreadCount: 1 }).where(eq(schema.deals.id, deal.id));
   return deal.id;
 }
@@ -308,9 +335,12 @@ async function dealForInbound(ex: Executor, clientId: string, accountId: string,
  * Менеджер написав першим (запис 26): переписка без угоди не лишається - створюється угода «В роботі»,
  * відповідальний - той, хто написав. Автоматика (боти, розсилки) угод не створює.
  */
-export async function dealForOutbound(ex: Executor, clientId: string, accountId: string, at: Date, userId: string | null): Promise<string | null> {
+export async function dealForOutbound(ex: Executor, clientId: string, accountId: string, at: Date, userId: string | null, text: string | null = null): Promise<string | null> {
   if (await isExcluded(ex, clientId)) return null;
+  // Розсилка (запис 128) - не відповідь людині: угоди не створює і етап відкритої не змінює
+  const mailing = await detectMailing(ex, { clientId, text, at });
   const open = await findOpenDeal(ex, clientId);
+  if (mailing) return open?.id ?? null;
   if (open) { await onManagerReply(ex, open.id, at, userId); return open.id; }
   const repeat = await hasEarlierDeals(ex, clientId);
   const tp = await recordTouchpoint(ex, { clientId, occurredAt: at, channelAccountId: accountId, inquiryType: "outbound", referral: null });
@@ -362,6 +392,23 @@ export async function findCrmEcho(ex: Executor, conversationId: string, external
   return r[0]?.id ?? null;
 }
 
+/**
+ * Файл, допис чи історія без тексту, що вже прийшли з іншого джерела (запис 128): той самий бік, різниця до 2 с, ID іншого виду
+ * (внутрішній ID посередника - 24 шістнадцяткові знаки, ID платформи - інший) і повідомлення ще не має пари. Так альбом із кількох
+ * фото не злипається: кожне фото отримує свою пару, найближчу за часом. Якщо відомий ID платформи інший - час має збігатися точно.
+ */
+async function findFileTwin(ex: Executor, conversationId: string, direction: "in" | "out", externalId: string, at: Date, kinds: string[]): Promise<string | null> {
+  const t = at.toISOString();
+  const rows = await ex.execute(sql`select m.id, coalesce((select array_agg(a.kind order by a.kind) from attachments a where a.message_id = m.id), '{}') as kinds
+    from messages m where m.conversation_id = ${conversationId} and m.direction = ${direction} and coalesce(btrim(m.text), '') = ''
+      and m.sent_at between ${t}::timestamptz - interval '2 seconds' and ${t}::timestamptz + interval '2 seconds'
+      and ${FREE_FILE} and (m.external_id ~ '^[0-9a-f]+$') <> (${externalId}::text ~ '^[0-9a-f]+$')
+      and (coalesce(m.meta->>'platformMessageId', '') in ('', m.external_id, ${externalId}) or abs(extract(epoch from m.sent_at - ${t}::timestamptz)) < 0.05)
+    order by abs(extract(epoch from m.sent_at - ${t}::timestamptz)), m.created_at, m.id`) as unknown as { id: string; kinds: string[] }[];
+  const want = [...kinds].sort().join();
+  return (rows.find((r) => r.kinds.join() === want) ?? rows[0])?.id ?? null;
+}
+
 export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<IngestResult> {
   const account = await ensureAccount(ex, ev);
   if (ev.chatLookup) {
@@ -400,24 +447,26 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
       return { status: "duplicate", clientId };
     }
   }
-  // Те саме повідомлення з іншого джерела під іншим ID (записи 80, 93): вебхук і догрузка історії/списку чатів у Zernio
+  // Те саме повідомлення з іншого джерела під іншим ID (записи 80, 93, 128): вебхук і догрузка історії/списку чатів у Zernio
   // дають різні ID (внутрішній проти ID Instagram) і трохи різний час. Порядок приходу будь-який, тому перевіряємо завжди:
-  // збіг ID або ID платформи; той самий непорожній текст у той самий бік у межах 3 хв, якщо ID іншого виду (справжній повтор
-  // з того самого джерела має ID того самого виду і не губиться); файл без тексту - у межах 5 с (лише історія).
+  // 1) збіг ID або ID платформи; 2) той самий непорожній текст у той самий бік у межах 3 хв, якщо ID іншого виду (справжній повтор
+  // з того самого джерела має ID того самого виду і не губиться); 3) фото, відео, допис чи історія без тексту - пара з різних джерел.
   {
     const pmid = typeof m.meta?.platformMessageId === "string" ? m.meta.platformMessageId : null;
     const t = m.sentAt.toISOString();
     const dup = await ex.execute(sql`select id from messages where conversation_id = ${conv.id} and direction = ${m.direction}
       and (meta->>'dupOf') is null
-      and (external_id = ${m.externalId} or meta->>'platformMessageId' = ${m.externalId}
-        ${pmid ? sql`or external_id = ${pmid} or meta->>'platformMessageId' = ${pmid}` : sql``}
+      and (external_id = ${m.externalId} or meta->>'platformMessageId' = ${m.externalId} or meta->>'twinId' = ${m.externalId}
+        ${pmid ? sql`or external_id = ${pmid} or meta->>'platformMessageId' = ${pmid} or meta->>'twinId' = ${pmid}` : sql``}
         or (coalesce(text, '') <> '' and regexp_replace(btrim(coalesce(text, '')), '\\s+', ' ', 'g') = regexp_replace(btrim(${m.text ?? ""}::text), '\\s+', ' ', 'g') and abs(extract(epoch from sent_at - ${t}::timestamptz)) < 180
-          and (${ev.history ?? false}::boolean or abs(length(external_id) - length(${m.externalId}::text)) > 3 or (external_id ~ '^[0-9a-f]+$') <> (${m.externalId}::text ~ '^[0-9a-f]+$')))
-        ${ev.history ? sql`or (coalesce(text, '') = '' and ${m.text ?? ""}::text = '' and abs(extract(epoch from sent_at - ${t}::timestamptz)) < 5)` : sql``})
+          and (${ev.history ?? false}::boolean or abs(length(external_id) - length(${m.externalId}::text)) > 3 or (external_id ~ '^[0-9a-f]+$') <> (${m.externalId}::text ~ '^[0-9a-f]+$'))))
       limit 1`) as unknown as { id: string }[];
-    if (dup[0]) {
-      if (m.externalId) await ex.execute(sql`update messages set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('platformMessageId', ${m.externalId}::text)
-        where id = ${dup[0].id} and coalesce(meta->>'platformMessageId', '') = '' and external_id <> ${m.externalId}`);
+    const same = dup[0]?.id ?? (m.text?.trim() || m.meta?.type ? null : await findFileTwin(ex, conv.id, m.direction, m.externalId, m.sentAt, m.attachments.map((a) => a.kind)));
+    if (same) {
+      // Запамʼятовуємо другий ID: за ним прийдуть редагування, видалення й реакції
+      await ex.execute(sql`update messages set meta = coalesce(meta, '{}'::jsonb) || case when coalesce(meta->>'platformMessageId', '') = ''
+            then jsonb_build_object('platformMessageId', ${m.externalId}::text) else jsonb_build_object('twinId', ${m.externalId}::text) end
+        where id = ${same} and external_id <> ${m.externalId} and ${m.externalId} not in (coalesce(meta->>'platformMessageId', ''), coalesce(meta->>'twinId', ''))`);
       return { status: "duplicate", clientId };
     }
   }
@@ -475,7 +524,7 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
       const referral = ev.referral ?? (m.meta && (m.meta as { share?: string }).share ? await adForShare(ex, m.meta) : null) ?? await ctaReferral(ex, clientId, m.text, m.sentAt);
       dealId = await dealForInbound(ex, clientId, account.id, m.sentAt, referral, m.text, ev.inquiryHint);
     } else if (senderType === "user" || senderType === "native_app") {
-      dealId = await dealForOutbound(ex, clientId, account.id, m.sentAt, senderUserId ?? conv.assignedUserId ?? null);
+      dealId = await dealForOutbound(ex, clientId, account.id, m.sentAt, senderUserId ?? conv.assignedUserId ?? null, m.text);
     }
     // Гайди (запис 127): кодове слово від людини або посилання на гайд у нашому повідомленні (ManyChat, менеджер)
     await guideFromMessage(ex, { clientId, dealId, direction: m.direction, text: m.text, meta: m.meta ?? null, at: m.sentAt, messageId: msg.id });
@@ -494,11 +543,9 @@ export async function handleReaction(ex: Executor, ev: ReactionEvent): Promise<I
     if (chat.kind !== "direct") return { status: "ignored" };
     if (ev.fromClient && !ev.contact) ev = { ...ev, contact: chat.contact };
   }
-  let conv = await ex.query.conversations.findFirst({
-    where: and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ev.conversationExternalId)),
-  });
+  const conv = await findConversation(ex, ev);
   const target = conv && ev.targetExternalId ? await ex.query.messages.findFirst({
-    where: and(eq(schema.messages.conversationId, conv.id), sql`(${schema.messages.externalId} = ${ev.targetExternalId} or ${schema.messages.meta}->>'platformMessageId' = ${ev.targetExternalId})`),
+    where: and(eq(schema.messages.conversationId, conv.id), messageIdIs([ev.targetExternalId])),
   }) : undefined;
   const side = ev.fromClient ? "client" : "us";
   if (target) {
@@ -522,16 +569,24 @@ export async function handleReaction(ex: Executor, ev: ReactionEvent): Promise<I
 
 async function findConversation(ex: Executor, ev: AccountRef & { conversationExternalId: string }) {
   const account = await ensureAccount(ex, ev);
-  return ex.query.conversations.findFirst({
+  const conv = await ex.query.conversations.findFirst({
     where: and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ev.conversationExternalId)),
   });
+  // Розмову злито з дублем - її повідомлення вже в основній
+  return conv?.mergedIntoId ? await ex.query.conversations.findFirst({ where: eq(schema.conversations.id, conv.mergedIntoId) }) ?? conv : conv;
+}
+
+/** Повідомлення за будь-яким його ID: у CRM воно могло зберегтися під ID з іншого джерела (вебхук, історія, відправка з CRM) */
+export function messageIdIs(ids: (string | null | undefined)[]) {
+  const list = sql.join([...new Set(ids.filter((x): x is string => !!x))].map((x) => sql`${x}`), sql`, `);
+  return sql`(${schema.messages.externalId} in (${list}) or ${schema.messages.meta}->>'platformMessageId' in (${list}) or ${schema.messages.meta}->>'twinId' in (${list}))`;
 }
 
 export async function handleEdit(ex: Executor, ev: EditEvent): Promise<IngestResult> {
   const conv = await findConversation(ex, ev);
   if (!conv) return { status: "ignored" };
   const r = await ex.update(schema.messages).set({ text: ev.text, editedAt: ev.at })
-    .where(and(eq(schema.messages.conversationId, conv.id), eq(schema.messages.externalId, ev.externalId))).returning({ id: schema.messages.id });
+    .where(and(eq(schema.messages.conversationId, conv.id), messageIdIs([ev.externalId, ev.platformMessageId]))).returning({ id: schema.messages.id });
   return { status: r.length ? "done" : "ignored" };
 }
 
@@ -540,7 +595,7 @@ export async function handleDelete(ex: Executor, ev: DeleteEvent): Promise<Inges
   const conv = await findConversation(ex, ev);
   if (!conv) return { status: "ignored" };
   const r = await ex.update(schema.messages).set({ deletedAt: ev.at })
-    .where(and(eq(schema.messages.conversationId, conv.id), eq(schema.messages.externalId, ev.externalId))).returning({ id: schema.messages.id });
+    .where(and(eq(schema.messages.conversationId, conv.id), messageIdIs([ev.externalId, ev.platformMessageId]))).returning({ id: schema.messages.id });
   return { status: r.length ? "done" : "ignored" };
 }
 

@@ -3,6 +3,7 @@
  * Зібрані в один обʼєкт, щоб у тестах їх можна було підмінити без мережі.
  */
 import { zernioAdDaily, zernioInsights, zernioConversationCard, zernioListAds, zernioListConversations, zernioListMessages } from "./send";
+import { eurRate } from "./rates";
 import { unipileChatInfo, unipileListChats, unipileListMessages, type ChatInfo } from "./unipileApi";
 
 export const remote = {
@@ -12,6 +13,7 @@ export const remote = {
   zernioAds: zernioListAds,
   zernioAdDaily,
   zernioInsights,
+  eurRate,
   unipileChat: unipileChatInfo,
   unipileMessages: unipileListMessages,
   unipileChats: unipileListChats,

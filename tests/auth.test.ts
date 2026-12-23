@@ -12,7 +12,9 @@ describe("вхід і користувачі", () => {
     const s = await login("anna.t", u.temporaryPassword!);
     expect(s.mustChangePassword).toBe(true);
     await expect(changeOwnPassword(u.id, u.temporaryPassword!, "short")).rejects.toThrow("12 символів");
-    await changeOwnPassword(u.id, u.temporaryPassword!, "NewPassword2026");
+    const other = await login("anna.t", u.temporaryPassword!);
+    await changeOwnPassword(u.id, u.temporaryPassword!, "NewPassword2026", s.token);
+    expect(await getSessionUser(other.token)).toBeNull();
     const me = await getSessionUser(s.token);
     expect(me?.mustChangePassword).toBe(false);
     expect(me?.roleCode).toBe("sales");
@@ -27,6 +29,13 @@ describe("вхід і користувачі", () => {
     await login("olia", "Password1234");
     const log = await listLogins(u!.id);
     expect(log.map((l) => l.result)).toEqual(["ok", "locked", "locked_now", "bad_password", "bad_password"]);
+  });
+
+  it("одна адреса перебирає паролі до різних логінів - блокується адреса; правильний пароль іншого користувача з неї теж чекає", async () => {
+    await createUser(db, { userId: null }, { login: "petro", fullName: "Петро", roleCode: "sales", password: "Password1234" });
+    for (let i = 0; i < 20; i++) await expect(login(`ghost${i}`, "wrong", { ip: "203.0.113.7" })).rejects.toThrow("Невірний");
+    await expect(login("petro", "Password1234", { ip: "203.0.113.7" })).rejects.toThrow("Забагато");
+    await expect(login("petro", "Password1234", { ip: "203.0.113.8" })).resolves.toMatchObject({ mustChangePassword: false });
   });
 
   it("пароль: 12 символів, малі й великі літери, цифри; адміністратор задає сам", async () => {

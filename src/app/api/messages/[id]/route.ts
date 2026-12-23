@@ -2,10 +2,10 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../../../../db/client";
+import { assertConversationAccess } from "../../../../domain/access";
 import { audit } from "../../../../domain/audit";
 import { unipileDeleteMessage, unipileModifyMessage } from "../../../../connectors/unipileApi";
-import { AppError, forbidden, notFound } from "../../../../lib/errors";
-import { canUseChannel } from "../../../../lib/permissions";
+import { AppError, notFound } from "../../../../lib/errors";
 import { actorOf, body, handle, requireUser, type Ctx } from "../../../../server/http";
 
 /**
@@ -20,7 +20,7 @@ async function load(req: NextRequest, id: string) {
     .where(eq(schema.messages.id, id)).limit(1);
   const r = rows[0];
   if (!r) throw notFound("Повідомлення");
-  if (!canUseChannel(u.permissions, r.a.id)) throw forbidden();
+  await assertConversationAccess(db, u, r.c.id);
   if (r.m.direction !== "out") throw new AppError("bad_request", "Змінити чи видалити можна лише наше повідомлення");
   if (r.a.provider !== "unipile") throw new AppError("bad_request", "Змінювати й видаляти надіслане можна лише в Telegram");
   if (r.m.deletedAt) throw new AppError("bad_request", "Повідомлення вже видалено");

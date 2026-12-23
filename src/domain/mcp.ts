@@ -130,7 +130,7 @@ const TOOLS: Tool[] = [
       return ex.execute(sql`select m.sent_at, m.direction, ch.platform::text as channel, cl.id as client_id, cl.display_name as client, m.text,
           (select d.id from deals d where d.client_id = cl.id and d.status = 'open' and d.deleted_at is null order by d.created_at desc limit 1) as open_deal_id
         from messages m join conversations c on c.id = m.conversation_id join channel_accounts ch on ch.id = c.channel_account_id left join clients cl on cl.id = m.client_id
-        where m.text ilike ${like(q)} and m.sent_at > now() - make_interval(days => ${n(a.days, 30, 3650)}) and m.deleted_at is null
+        where m.text ilike ${like(q)} and m.sent_at > now() - make_interval(days => ${n(a.days, 30, 3650)}) and m.deleted_at is null and (m.meta->>'dupOf') is null
           ${dir === "in" || dir === "out" ? sql`and m.direction = ${dir}` : sql``}
         order by m.sent_at desc limit ${n(a.limit, 50, 300)}`);
     },

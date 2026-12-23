@@ -79,7 +79,7 @@ describe("записи 90-96", () => {
     const list = await listReviews(db, r.clientId!);
     expect(list).toHaveLength(1);
     expect(list[0]!.files).toHaveLength(1);
-    const f = await reviewFile(db, list[0]!.files[0]!.id);
+    const f = await reviewFile(db, list[0]!.files[0]!.id, async () => {});
     expect(f.data.equals(png)).toBe(true);
     await deleteReview(db, SYSTEM, rev.id);
     expect(await listReviews(db, r.clientId!)).toHaveLength(0);

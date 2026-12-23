@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "../../../../db/client";
+import { assertBookingAccess } from "../../../../domain/access";
 import { BOOKING_STATUSES, updateBooking } from "../../../../domain/bookings";
 import { actorOf, body, handle, requireUser, type Ctx } from "../../../../server/http";
 
@@ -14,6 +15,6 @@ export const PATCH = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) =
     cancelReason: z.string().max(500).nullish(), retainedEur: money.nullish(), comment: z.string().max(2000).nullish(),
     departureId: z.string().uuid().optional(),
   }));
-  const id = (await ctx.params).id;
+  const id = await assertBookingAccess(db, u, (await ctx.params).id);
   return db.transaction((tx) => updateBooking(tx, actorOf(u, req), id, b));
 });

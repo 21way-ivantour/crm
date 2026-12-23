@@ -1,16 +1,15 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "../../../../db/client";
+import { assertClientAccess } from "../../../../domain/access";
 import { getClientCard, updateClient } from "../../../../domain/clients";
 import { readPassport } from "../../../../domain/workspace";
-import { forbidden } from "../../../../lib/errors";
 import { canSee, maskClient } from "../../../../lib/permissions";
 import { actorOf, body, handle, requireUser, type Ctx } from "../../../../server/http";
 
 export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
   const u = await requireUser(req, "clients", "view");
-  const card = await getClientCard(db, (await ctx.params).id);
-  if (u.permissions.scope === "own" && card.client.responsibleUserId !== u.id && !card.deals.some((d) => d.responsibleUserId === u.id)) throw forbidden();
+  const card = await getClientCard(db, await assertClientAccess(db, u, (await ctx.params).id));
   const canContacts = u.permissions.sensitive.contacts === true;
   const { passportEnc, ...customFields } = (card.client.customFields as Record<string, unknown>) ?? {};
   const passport = canSee(u.permissions, "passport") ? readPassport({ passportEnc }) : null;
@@ -30,6 +29,6 @@ const fields = z.object({
 export const PATCH = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
   const u = await requireUser(req, "clients", "edit");
   const b = await body(req, z.object({ patch: fields, expected: fields.partial().optional() }));
-  const id = (await ctx.params).id;
+  const id = await assertClientAccess(db, u, (await ctx.params).id);
   return db.transaction((tx) => updateClient(tx, actorOf(u, req), id, b.patch, b.expected));
 });

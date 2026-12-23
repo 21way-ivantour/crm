@@ -1,11 +1,17 @@
 import type { NextRequest } from "next/server";
-import { db } from "../../../../../db/client";
+import { eq } from "drizzle-orm";
+import { db, schema } from "../../../../../db/client";
+import { assertConversationAccess } from "../../../../../domain/access";
 import { retryOutbound, sendOne } from "../../../../../domain/outbound";
-import { handle, requireUser, type Ctx } from "../../../../../server/http";
+import { notFound } from "../../../../../lib/errors";
+import { handle, requireUser, uuid, type Ctx } from "../../../../../server/http";
 
 export const POST = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
-  await requireUser(req, "chats", "create");
-  const id = (await ctx.params).id;
+  const u = await requireUser(req, "chats", "create");
+  const id = uuid.parse((await ctx.params).id);
+  const ob = await db.query.outboundMessages.findFirst({ where: eq(schema.outboundMessages.id, id), columns: { conversationId: true } });
+  if (!ob) throw notFound("Повідомлення");
+  await assertConversationAccess(db, u, ob.conversationId);
   await retryOutbound(db, id);
   return sendOne(id);
 });

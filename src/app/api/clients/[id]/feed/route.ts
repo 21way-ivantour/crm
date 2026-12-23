@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { db } from "../../../../../db/client";
-import { resolveClientId } from "../../../../../domain/clients";
+import { assertClientAccess } from "../../../../../domain/access";
 import { clientFeed, feedStamp } from "../../../../../domain/workspace";
 import { handle, qp, requireUser, type Ctx } from "../../../../../server/http";
 
@@ -11,7 +11,7 @@ import { handle, qp, requireUser, type Ctx } from "../../../../../server/http";
 export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
   const u = await requireUser(req, "chats", "view");
   const conversation = qp(req, "conversation") ?? null;
-  const clientId = await resolveClientId(db, (await ctx.params).id);
+  const clientId = await assertClientAccess(db, u, (await ctx.params).id);
   const stamp = `${u.id}|${await feedStamp(db, clientId, conversation)}`;
   if (qp(req, "stamp") === stamp) return { unchanged: true, stamp };
   return { ...(await clientFeed(db, u, clientId, conversation)), stamp };

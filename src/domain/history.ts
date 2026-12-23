@@ -14,9 +14,10 @@ import { zernioAttachments, zernioShareMeta } from "../connectors/zernio";
 import { telegramAvatarPath, unipileMessageToEvent } from "../connectors/unipile";
 import type { ContactInfo, MessageEvent } from "../connectors/types";
 import { pick, str, toDate } from "../connectors/util";
-import { applyAdToDeal, applyEvent, isAdInquiry, resolveIdentity } from "./ingest";
+import { aliasConversation, applyAdToDeal, applyEvent, isAdInquiry, resolveIdentity } from "./ingest";
 import { createDeal, findOpenDeal, hasEarlierDeals, tagDeal } from "./deals";
 import { SYSTEM } from "./audit";
+import { detectMailing } from "./mailing";
 import { STAGE } from "./refs";
 import { adForShare } from "./adMatch";
 import { ctaReferral } from "./cta";
@@ -101,7 +102,9 @@ export async function backfillConversation(conv: Conv, account: Account) {
       if (incremental && fresh === 0) break;
     } while (cursor && count < MAX_PER_CHAT);
   }
-  await db.transaction((tx) => afterHistory(tx, conv.id, account, referral));
+  // Псевдонім чату (запис 128): повідомлення лягли в основну розмову - угоду й рекламу перевіряємо по ній
+  if (conv.mergedIntoId) await db.update(schema.conversations).set({ historySyncedAt: new Date(), historyAttempts: 0 }).where(eq(schema.conversations.id, conv.id));
+  await db.transaction((tx) => afterHistory(tx, conv.mergedIntoId ?? conv.id, account, referral));
   return count;
 }
 
@@ -174,6 +177,12 @@ export async function afterHistory(ex: Executor, convId: string, account: Accoun
   const anyOut = await ex.query.messages.findFirst({ where: and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "out"), sql`${schema.messages.senderType} <> 'automation'`,
     ...(since ? [sql`${schema.messages.sentAt} > ${since.toISOString()}::timestamptz`] : [])) });
   let inquiryType: InquiryType = firstNew.direction === "in" ? (repeat ? "repeat" : "organic") : "outbound";
+  // Розсилка без відповіді (запис 128): угода зʼявиться, коли людина напише
+  if (inquiryType === "outbound") {
+    const [reply] = await ex.select({ id: schema.messages.id }).from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, convId), eq(schema.messages.direction, "in"), sql`${schema.messages.sentAt} > ${firstNew.sentAt.toISOString()}::timestamptz`)).limit(1);
+    if (!reply && await detectMailing(ex, { clientId, text: firstNew.text, at: firstNew.sentAt })) return;
+  }
   let tp;
   if (ad && firstNew.direction === "in" && !since) {
     const cls = await classifyAd(ex, ad);
@@ -250,7 +259,10 @@ async function conversationFromList(account: Account, item: any) {
     if (exists) {
       // Постійна досинхронізація (запис 61): у посередника є новіші повідомлення, ніж у CRM (вебхук міг пропустити) - догрузити
       const at = lastAt ? toDate(lastAt) : null;
-      if (at && exists.historySyncedAt && (!exists.lastMessageAt || at.getTime() - exists.lastMessageAt.getTime() > 60_000)) {
+      // Псевдонім чату сам повідомлень не має - порівнюємо з основною розмовою
+      const [main] = exists.mergedIntoId ? await tx.select({ at: schema.conversations.lastMessageAt }).from(schema.conversations).where(eq(schema.conversations.id, exists.mergedIntoId)) : [];
+      const known = main ? main.at : exists.lastMessageAt;
+      if (at && exists.historySyncedAt && (!known || at.getTime() - known.getTime() > 60_000)) {
         // historyAttempts = -1 - «лише нове»: догрузка зупиниться на першій сторінці без нових повідомлень
         await tx.update(schema.conversations).set({ historySyncedAt: null, historyAttempts: -1 }).where(eq(schema.conversations.id, exists.id));
       }
@@ -261,6 +273,12 @@ async function conversationFromList(account: Account, item: any) {
     if (contact) {
       const r = await resolveIdentity(tx, account, contact, lastAt ? toDate(lastAt) : new Date());
       identityId = r.identity.id; clientId = r.clientId;
+    }
+    if (kind === "direct" && await aliasConversation(tx, account.id, ext, identityId)) {
+      // Чат уже є під іншим ID: догружаємо лише нове
+      await tx.update(schema.conversations).set({ historySyncedAt: null, historyAttempts: -1 })
+        .where(and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ext)));
+      return;
     }
     await tx.insert(schema.conversations).values({
       channelAccountId: account.id, externalId: ext, kind, identityId, clientId, title: null,

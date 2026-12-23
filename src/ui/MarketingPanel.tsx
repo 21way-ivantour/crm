@@ -40,7 +40,7 @@ const COLS: Col[] = [
   { part: "crm", k: "adLeads", t: "Заявки", hint: "Людина написала з оголошення в CRM. Нові - вперше в CRM; повторні - вже були в базі" },
   { part: "crm", k: "cpl", t: "Ціна заявки", hint: "Витрати / заявки з реклами в CRM", kind: "ad" },
   { part: "crm", k: "qualified", t: "Кваліф.", hint: "Угоди, що дійшли до кваліфікації або далі" },
-  { part: "crm", k: "costPerQualified", t: "Ціна кваліф.", hint: "Витрати / кваліфіковані", kind: "ad" },
+  { part: "crm", k: "costPerQualified", t: "Ціна кваліф.", hint: "Витрати / кваліфіковані з реклами", kind: "ad" },
   { part: "crm", k: "deals", t: "Звернень", hint: "Нові угоди за період з будь-якого джерела" },
   { part: "crm", k: "bookings", t: "Броні", hint: "Угоди періоду з отриманим авансом" },
   { part: "crm", k: "conversion", t: "Конв.", hint: "Броні / звернення", fmt: (r) => (r.conversion == null ? "—" : `${r.conversion}%`) },

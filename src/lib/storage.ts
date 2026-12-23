@@ -45,7 +45,7 @@ export class LocalStorage implements Storage {
   constructor(private root = process.env.STORAGE_LOCAL_DIR ?? "./storage") {}
   private full(key: string) {
     const p = path.resolve(this.root, key);
-    if (!p.startsWith(path.resolve(this.root))) throw new Error("bad key");
+    if (!p.startsWith(path.resolve(this.root) + path.sep)) throw new Error("bad key");
     return p;
   }
   async put(data: Buffer, opts: { ext?: string; sensitive?: boolean }) {

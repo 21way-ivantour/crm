@@ -16,7 +16,9 @@ export const SECRET_KEYS = {
   UNIPILE_WEBHOOK_SECRET: { label: "Unipile: секрет вебхука (з кабінету Unipile)", kind: "api" },
   KOMMO_DOMAIN: { label: "Kommo: адреса акаунта (наприклад ivantour.kommo.com)", kind: "api" },
   KOMMO_TOKEN: { label: "Kommo: довгостроковий токен", kind: "api" },
-  AD_SPEND_EUR_RATE: { label: "Реклама: скільки EUR коштує 1 одиниця валюти кабінету (наприклад 0.92 за $) - лише для ROAS; витрати показуються в $ як у кабінеті", kind: "api" },
+  AD_SPEND_EUR_RATE: { label: "Реклама: курс $ до EUR вручну (порожньо - офіційний курс щодня)", kind: "api" },
+  /** Курс, який CRM оновлює сама: «курс|дата|валюта» */
+  AD_SPEND_EUR_RATE_AUTO: { label: "Реклама: автоматичний курс", kind: "internal" },
   CHATPLACE_WEBHOOK_SECRET: { label: "ChatPlace: секрет", kind: "webhook" },
   TILDA_WEBHOOK_SECRET: { label: "Tilda: секрет", kind: "webhook" },
   MANYCHAT_WEBHOOK_SECRET: { label: "ManyChat: секрет", kind: "webhook" },

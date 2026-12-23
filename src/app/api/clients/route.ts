@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, isNull } from "drizzle-orm";
 import { db, schema } from "../../../db/client";
+import { clientScope } from "../../../domain/access";
 import { createClient, searchClients } from "../../../domain/clients";
 import { clientFilterConds, parseFilter } from "../../../domain/filters";
 import { maskClient } from "../../../lib/permissions";
@@ -12,14 +13,15 @@ export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "clients", "view");
   const limit = Math.min(Number(qp(req, "limit") ?? 30), 1000);
   const raw = qp(req, "f");
+  const scope = await clientScope(db, u);
   if (raw !== undefined) {
     const f = parseFilter(raw);
     const conds = [isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId), ...clientFilterConds(f, { customersDefault: qp(req, "scope") !== "cluster" })];
-    if (u.permissions.scope === "own") conds.push(eq(schema.clients.responsibleUserId, u.id));
+    if (scope) conds.push(scope);
     const rows = await db.select().from(schema.clients).where(and(...conds)).orderBy(desc(schema.clients.lastActivityAt)).limit(limit);
     return rows.map((c) => maskClient(u.permissions, c));
   }
-  const rows = await searchClients(db, qp(req, "q") ?? "", limit, u.permissions.scope === "own" ? u.id : undefined);
+  const rows = await searchClients(db, qp(req, "q") ?? "", limit, scope);
   return rows.map((c) => maskClient(u.permissions, c));
 });
 

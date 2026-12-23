@@ -1,18 +1,19 @@
 import type { NextRequest } from "next/server";
 import { db } from "../../../../../db/client";
+import { assertClientAccess } from "../../../../../domain/access";
 import { AppError } from "../../../../../lib/errors";
 import { addReview, listReviews, REVIEW_MAX_FILE, type ReviewFileIn } from "../../../../../domain/reviews";
 import { actorOf, handle, requireUser, uuid, type Ctx } from "../../../../../server/http";
 
 export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
-  await requireUser(req, "clients", "view");
-  return listReviews(db, uuid.parse((await ctx.params).id));
+  const u = await requireUser(req, "clients", "view");
+  return listReviews(db, await assertClientAccess(db, u, (await ctx.params).id));
 });
 
 /** Новий відгук (запис 91): multipart - text, dealId, files (скриншоти) */
 export const POST = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => {
   const u = await requireUser(req, "clients", "edit");
-  const clientId = uuid.parse((await ctx.params).id);
+  const clientId = await assertClientAccess(db, u, (await ctx.params).id);
   const fd = await req.formData();
   const text = String(fd.get("text") ?? "").slice(0, 10000);
   const dealRaw = String(fd.get("dealId") ?? "");

@@ -175,60 +175,105 @@ export async function updateDeal(ex: Executor, actor: Actor, dealId: string, pat
   return u!;
 }
 
-export async function markDealRead(ex: Executor, dealId: string) {
-  await ex.update(schema.deals).set({ unreadCount: 0 }).where(eq(schema.deals.id, dealId));
-}
+/** Порядок карток у колонці: спершу нові та без місця (за активністю), далі - як розставив менеджер (запис 85) */
+const BOARD_ORDER = sql`(${schema.deals.boardPosition} is not null), ${schema.deals.boardPosition}, ${schema.deals.lastActivityAt} desc, ${schema.deals.id}`;
 
-/** Перелік угод для дошки/списку з урахуванням прав (усі / свої / свої воронки) */
-/** Порядок карток у колонці дошки (запис 85): ids - угоди етапу в потрібному порядку зверху вниз */
-export async function setBoardOrder(ex: Executor, actor: Actor, stageId: string, ids: string[]) {
-  if (!ids.length) return { ok: true };
-  await ex.execute(sql`update deals d set board_position = x.pos from unnest(${sql.raw(`ARRAY[${ids.map((i) => `'${i.replace(/[^0-9a-f-]/gi, "")}'`).join(",")}]::uuid[]`)}) with ordinality as x(id, pos)
+/**
+ * Картку кинули в колонку: стає одразу після картки afterId (null - на початок). Дошка завантажена частинами (запис 128), тому
+ * порядок рахує сервер: місце між сусідами - дробове, решта карток не змінюється; картки без місця, що опинилися нижче, отримують його.
+ */
+export async function placeOnBoard(ex: Executor, actor: Actor, dealId: string, stageId: string, afterId: string | null) {
+  const list = await ex.select({ id: schema.deals.id, pos: schema.deals.boardPosition }).from(schema.deals)
+    .where(and(eq(schema.deals.stageId, stageId), isNull(schema.deals.deletedAt), sql`${schema.deals.id} <> ${dealId}`)).orderBy(BOARD_ORDER);
+  const at = afterId ? list.findIndex((d) => d.id === afterId) + 1 : 0;
+  const below = list.slice(at);
+  const unplaced = below.filter((d) => d.pos == null);
+  const next = below.find((d) => d.pos != null)?.pos ?? null;
+  const prev = list[at - 1]?.pos ?? null;
+  let places: { id: string; pos: number }[];
+  if (unplaced.length) {
+    const start = (next ?? 0) - unplaced.length - 1;
+    places = [dealId, ...unplaced.map((d) => d.id)].map((id, i) => ({ id, pos: start + i }));
+  } else {
+    const pos = next == null ? (prev ?? 0) + 1 : prev == null ? next - 1 : (prev + next) / 2;
+    // Місця між сусідами вже немає (десятки перетягувань в одну точку) - нумеруємо розставлені картки заново
+    places = pos === prev || pos === next
+      ? [...list.slice(0, at).filter((d) => d.pos != null).map((d) => d.id), dealId, ...below.map((d) => d.id)].map((id, i) => ({ id, pos: i + 1 }))
+      : [{ id: dealId, pos }];
+  }
+  await ex.execute(sql`update deals d set board_position = x.pos from jsonb_to_recordset(${JSON.stringify(places)}::jsonb) as x(id uuid, pos double precision)
     where d.id = x.id and d.stage_id = ${stageId} and d.deleted_at is null`);
-  await audit(ex, actor, "deal.order", "stage", stageId, { count: ids.length });
+  await audit(ex, actor, "deal.order", "deal", dealId, { stageId });
   return { ok: true };
 }
 
-type ListFilter = {
-  pipelineCode?: string; stageId?: string; responsibleUserId?: string; status?: "open" | "won" | "lost";
-  inquiryType?: InquiryType; unreadOnly?: boolean; limit?: number; offset?: number; filter?: Filter;
-  /** Дошка: відкриті угоди + закриті за останні 30 днів (якщо фільтр не задає статус чи дату) - щоб відкриті не губилися за лімітом */
-  board?: boolean;
-};
+type BoardFilter = { pipelineCode?: string; filter?: Filter };
 
-async function listConds(ex: Executor, user: { id: string; permissions: Permissions }, f: ListFilter) {
+/** Умови дошки: відкриті угоди + закриті за останні 30 днів (якщо фільтр не задає статус чи дату), у межах прав користувача */
+async function boardConds(ex: Executor, user: { id: string; permissions: Permissions }, f: BoardFilter) {
   const conds: (SQL | undefined)[] = [isNull(schema.deals.deletedAt), ...dealFilterConds(f.filter ?? {})];
   if (f.pipelineCode) conds.push(eq(schema.deals.pipelineId, await pipelineId(ex, f.pipelineCode)));
-  if (f.stageId) conds.push(eq(schema.deals.stageId, f.stageId));
-  if (f.responsibleUserId) conds.push(eq(schema.deals.responsibleUserId, f.responsibleUserId));
-  if (f.status) conds.push(eq(schema.deals.status, f.status));
-  if (f.inquiryType) conds.push(eq(schema.deals.inquiryType, f.inquiryType));
-  if (f.unreadOnly) conds.push(sql`${schema.deals.unreadCount} > 0`);
-  if (f.board && !(f.filter?.status?.length) && !f.filter?.createdFrom && !f.status) {
+  if (!f.filter?.status?.length && !f.filter?.createdFrom) {
     conds.push(sql`(${schema.deals.status} = 'open' or coalesce(${schema.deals.closedAt}, ${schema.deals.lastActivityAt}) > now() - interval '30 days')`);
   }
   conds.push(...(await scopeConds(ex, user)));
   return conds;
 }
 
-export async function listDeals(ex: Executor, user: { id: string; permissions: Permissions }, f: ListFilter = {}) {
-  const conds = await listConds(ex, user, f);
-  const rows = await ex.select({
-    deal: schema.deals, clientName: schema.clients.displayName, clientAvatar: schema.clients.avatarUrl,
-    // Останнє повідомлення переписки (для картки на дошці) і чи чекає клієнт відповіді
-    lastText: sql<string | null>`(select m.text from messages m where m.client_id = ${schema.deals.clientId} order by m.sent_at desc limit 1)`,
-    lastDir: sql<string | null>`(select m.direction::text from messages m where m.client_id = ${schema.deals.clientId} order by m.sent_at desc limit 1)`,
-  })
-    .from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
-    .where(and(...conds)).orderBy(desc(schema.deals.lastActivityAt))
-    .limit(Math.min(f.limit ?? 100, f.board ? 3000 : 500)).offset(f.offset ?? 0);
-  // Для дошки додаткові поля угоди (дані Kommo тощо) не потрібні - менше даних по мережі
-  return f.board ? rows.map((r) => ({ ...r, deal: { ...r.deal, customFields: {} } })) : rows;
+export const BOARD_PAGE = 50;
+export type BoardCard = {
+  id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
+  inquiryType: InquiryType | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
+  responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
+};
+export type BoardColumn = { stageId: string; total: number; sum: number; cards: BoardCard[] };
+
+/**
+ * Дошка (запис 128): у кожній колонці - перші картки (limits: скільки вже догорнуто), а кількість і сума - по всіх угодах етапу.
+ * Сума - лише угоди з авансом (запис 82). Останнє повідомлення - лише з каналів, доступних користувачу.
+ */
+export async function boardDeals(ex: Executor, user: { id: string; permissions: Permissions }, f: BoardFilter = {}, limits: Record<string, number> = {}): Promise<BoardColumn[]> {
+  const conds = await boardConds(ex, user, f);
+  const wanted = Object.entries(limits).filter(([id, n]) => /^[0-9a-f-]{36}$/i.test(id) && n > 0);
+  const limit = wanted.length
+    ? sql`case x.stage_id ${sql.join(wanted.map(([id, n]) => sql`when ${id}::uuid then ${Math.min(Math.round(n), 5000)}::int`), sql` `)} else ${BOARD_PAGE}::int end` : sql`${BOARD_PAGE}::int`;
+  const channels = user.permissions.channels;
+  const channelCond = channels === "*" ? sql`` : channels.length
+    ? sql`and exists (select 1 from conversations cv where cv.id = m.conversation_id and cv.channel_account_id in (${sql.join(channels.map((c) => sql`${c}::uuid`), sql`, `)}))` : sql`and false`;
+  const rows = await ex.execute(sql`
+    with x as (
+      select ${schema.deals.id} as id, ${schema.deals.stageId} as stage_id, ${schema.deals.clientId} as client_id, ${schema.clients.displayName} as client_name,
+        ${schema.clients.avatarUrl} as client_avatar, ${schema.deals.directionId} as direction_id, ${schema.deals.title} as title, ${schema.deals.inquiryType}::text as inquiry_type,
+        ${schema.deals.amountEur} as amount_eur, ${schema.deals.advancePaidAt} as advance_paid_at, ${schema.deals.lastActivityAt} as last_activity_at,
+        ${schema.deals.unreadCount} as unread_count, ${schema.deals.responsibleUserId} as responsible_user_id,
+        row_number() over (partition by ${schema.deals.stageId} order by ${BOARD_ORDER}) as rn,
+        count(*) over (partition by ${schema.deals.stageId}) as total,
+        coalesce(sum(${schema.deals.amountEur}) filter (where ${schema.deals.advancePaidAt} is not null) over (partition by ${schema.deals.stageId}), 0) as sum
+      from ${schema.deals} inner join ${schema.clients} on ${schema.clients.id} = ${schema.deals.clientId} where ${and(...conds)}
+    )
+    select x.id, x.stage_id as "stageId", x.client_id as "clientId", x.client_name as "clientName", x.client_avatar as "clientAvatar", dir.name as direction, x.title,
+      x.inquiry_type as "inquiryType", x.amount_eur as "amountEur", x.advance_paid_at as "advancePaidAt", x.last_activity_at as "lastActivityAt",
+      x.unread_count as "unreadCount", x.responsible_user_id as "responsibleUserId", lm.text as "lastText", lm.direction as "lastDir",
+      x.total::int as total, x.sum::float as sum
+    from x left join directions dir on dir.id = x.direction_id
+    left join lateral (
+      select m.direction::text as direction, coalesce(nullif(left(m.text, 160), ''), case when m.meta->>'type' = 'reaction' then 'Реакція ' || coalesce(m.meta->>'emoji', '') else 'Вкладення' end) as text
+      from messages m where m.client_id = x.client_id and (m.meta->>'dupOf') is null and m.deleted_at is null ${channelCond}
+      order by m.sent_at desc limit 1
+    ) lm on true
+    where x.rn <= ${limit} order by x.stage_id, x.rn`) as unknown as (BoardCard & { total: number; sum: number })[];
+  const cols = new Map<string, BoardColumn>();
+  for (const { total, sum, ...card } of rows) {
+    let c = cols.get(card.stageId);
+    if (!c) cols.set(card.stageId, c = { stageId: card.stageId, total, sum, cards: [] });
+    c.cards.push(card);
+  }
+  return [...cols.values()];
 }
 
-/** Відбиток списку угод: дошка опитує його кожні 5 с і тягне весь список лише коли щось змінилось */
-export async function dealsStamp(ex: Executor, user: { id: string; permissions: Permissions }, f: ListFilter) {
-  const conds = await listConds(ex, user, f);
+/** Відбиток дошки: вона опитує його кожні 5 с і тягне картки лише коли щось змінилось */
+export async function dealsStamp(ex: Executor, user: { id: string; permissions: Permissions }, f: BoardFilter = {}) {
+  const conds = await boardConds(ex, user, f);
   const [r] = await ex.select({
     s: sql<string>`count(*) || ':' || coalesce(max(${schema.deals.updatedAt})::text, '') || ':' || coalesce(max(${schema.clients.updatedAt})::text, '') || ':' || coalesce(sum(${schema.deals.unreadCount}), 0)`,
   }).from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId)).where(and(...conds));
@@ -250,14 +295,6 @@ export async function getPipelinesWithStages(ex: Executor, opts: { includeArchiv
   const ps = await ex.select().from(schema.pipelines).where(opts.includeArchived ? undefined : eq(schema.pipelines.isActive, true)).orderBy(asc(schema.pipelines.sort));
   const ss = await ex.select().from(schema.stages).where(eq(schema.stages.isActive, true)).orderBy(asc(schema.stages.sort));
   return ps.map((p) => ({ ...p, stages: ss.filter((s) => s.pipelineId === p.id) }));
-}
-
-export async function dealHistory(ex: Executor, dealId: string) {
-  const [stagesH, fields] = await Promise.all([
-    ex.select().from(schema.dealStageHistory).where(eq(schema.dealStageHistory.dealId, dealId)).orderBy(asc(schema.dealStageHistory.at)),
-    ex.select().from(schema.fieldHistory).where(and(eq(schema.fieldHistory.entity, "deal"), eq(schema.fieldHistory.entityId, dealId))).orderBy(asc(schema.fieldHistory.at)),
-  ]);
-  return { stages: stagesH, fields };
 }
 
 /**

@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "../../../../../db/client";
+import { assertDealAccess } from "../../../../../domain/access";
 import { enrollDeal } from "../../../../../domain/enroll";
 import { canSee } from "../../../../../lib/permissions";
 import { actorOf, body, handle, requireUser, uuid, type Ctx } from "../../../../../server/http";
@@ -23,6 +24,6 @@ export const POST = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) =>
     advance: z.object({ amountEur: money, paidAt: day, account: txt(120) }).nullish(),
     contractNo: txt(40),
   }));
-  const id = uuid.parse((await ctx.params).id);
+  const id = await assertDealAccess(db, u, (await ctx.params).id);
   return db.transaction((tx) => enrollDeal(tx, actorOf(u, req), id, b as Parameters<typeof enrollDeal>[3], { passport: canSee(u.permissions, "passport") }));
 });

@@ -30,6 +30,23 @@ export async function requireUser(req: NextRequest, section?: Section, action: A
 
 export const actorOf = (u: SessionUser, req: NextRequest): Actor => ({ userId: u.id, ip: ipOf(req) });
 
+/** Тіло запиту від зовнішнього сервісу з обмеженням розміру; null - завелике */
+export async function readLimited(req: NextRequest, maxBytes: number): Promise<string | null> {
+  if (Number(req.headers.get("content-length") ?? 0) > maxBytes) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) { await reader.cancel().catch(() => {}); return null; }
+    parts.push(value);
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
 export async function body<T extends z.ZodTypeAny>(req: NextRequest, schema: T): Promise<z.infer<T>> {
   let raw: unknown;
   try { raw = await req.json(); } catch { throw new AppError("bad_json", "Некоректний запит"); }

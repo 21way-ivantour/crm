@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "../../../../../db/client";
+import { assertBookingAccess } from "../../../../../domain/access";
 import { saveMember } from "../../../../../domain/members";
 import { forbidden } from "../../../../../lib/errors";
 import { canSee } from "../../../../../lib/permissions";
@@ -30,6 +31,6 @@ export const PUT = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
   if (b.client && (b.client.phone !== undefined || b.client.telegram !== undefined || b.client.instagram !== undefined) && !canSee(u.permissions, "contacts")) throw forbidden();
   const clean = b.passport ? Object.fromEntries(Object.entries(b.passport).map(([k, v]) => [k, v ?? ""])) : b.passport;
   const client = b.client ? { ...b.client, birthDate: b.client.birthDate || null } : undefined;
-  const id = (await ctx.params).id;
+  const id = await assertBookingAccess(db, u, (await ctx.params).id);
   return db.transaction((tx) => saveMember(tx, actorOf(u, req), id, { client, passport: clean as never, booking: b.booking }, { passport: pass }));
 });

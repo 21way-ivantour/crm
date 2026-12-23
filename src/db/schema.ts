@@ -72,7 +72,7 @@ export const loginEvents = pgTable("login_events", {
   userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
   login: text("login").notNull(),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-  /** ok / bad_password / locked / blocked / unknown_login / logout */
+  /** ok / bad_password / locked_now / locked / blocked / unknown_login / ip_blocked / logout */
   result: text("result").notNull(),
   ip: text("ip"),
   userAgent: text("user_agent"),
@@ -250,6 +250,7 @@ export const messages = pgTable("messages", {
   uniqueIndex("messages_ext_uq").on(t.conversationId, t.externalId),
   index("messages_conv_time_idx").on(t.conversationId, t.sentAt),
   index("messages_client_time_idx").on(t.clientId, t.sentAt),
+  index("messages_sent_idx").on(t.sentAt),
 ]);
 
 export const attachments = pgTable("attachments", {

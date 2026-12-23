@@ -2,7 +2,7 @@
  * Клієнти: створення, контакти, склейка (обʼєднання) і її скасування, підказки дублів,
  * редагування з перевіркою конфлікту (двоє менеджерів правлять одне поле одночасно).
  */
-import { and, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { AppError, ConflictError, notFound } from "../lib/errors";
 import { normalizeEmail, normalizePhone } from "../lib/contacts";
@@ -300,11 +300,11 @@ export async function withAdNames<T extends { adId: string | null; adTitle: stri
   });
 }
 
-export async function searchClients(ex: Executor, q: string, limit = 30, responsibleUserId?: string) {
+export async function searchClients(ex: Executor, q: string, limit = 30, scope: SQL | null = null) {
   const term = q.trim();
   const phone = normalizePhone(term);
   const conds = [isNull(schema.clients.deletedAt)];
-  if (responsibleUserId) conds.push(eq(schema.clients.responsibleUserId, responsibleUserId));
+  if (scope) conds.push(scope);
   if (term) {
     const like = `%${term}%`;
     const byContact = ex.select({ id: schema.clientContacts.clientId }).from(schema.clientContacts)

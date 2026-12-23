@@ -17,10 +17,27 @@ export type Referral = {
 };
 
 const AUDIENCE_TOKENS: [RegExp, Audience][] = [
-  [/^(rt|ret|rtg|retarget|retargeting|ретарг\w*|рт)$/i, "retarget"],
-  [/^(lal|lla|lookalike|схожі|look-alike)$/i, "lookalike"],
-  [/^(cold|холод\w*|broad|широк\w*|int|interests|інтереси)$/i, "cold"],
+  [/^(rt|ret|rtg|retarget|retargeting|ретарг\p{L}*|рт)$/iu, "retarget"],
+  [/^(lal|lla|lookalike|схож\p{L}*|look-alike)$/iu, "lookalike"],
+  [/^(cold|холод\p{L}*|broad|широк\p{L}*|int|interests|інтереси)$/iu, "cold"],
 ];
+/** Ціль кампанії в назві («16.12 Японія сакури / DM»). Ретаргет у таких назвах підписаний, тож без підпису - холодна аудиторія */
+const GOAL_TOKEN = /^(dm|трафік|трафик|traffic|лід|ліди|leads?)$/iu;
+const GEO_WORDS: [RegExp, string][] = [[/^(україна|украина|ukraine)$/iu, "UA"], [/^(європа|европа|europe)$/iu, "EU"]];
+
+/** Скорочення в назвах кампаній: НР - Новий Рік, НЗ і «Н. Зеландія» - Нова Зеландія */
+function expandAdName(name: string) {
+  return name.replace(/(^|[^\p{L}])нр(?=$|[^\p{L}])/giu, "$1Новий Рік").replace(/(^|[^\p{L}])(?:нз(?=$|[^\p{L}])|н\.\s*зеланд\p{L}*)/giu, "$1Нова Зеландія");
+}
+
+/** Напрямок за назвою реклами; «ПАР НР» → «Південна Африка Новий Рік», якщо такий напрямок є */
+function adDirection(name: string, directions: { id: string; name: string; aliases: string[] }[]) {
+  const text = expandAdName(name);
+  const id = matchDirection(text, directions);
+  if (!id || !/новий рік/iu.test(text)) return id;
+  const base = directions.find((d) => d.id === id)!.name;
+  return directions.find((d) => d.name.toLowerCase() === `${base} новий рік`.toLowerCase())?.id ?? id;
+}
 
 export function tokenize(name: string | null | undefined): string[] {
   if (!name) return [];
@@ -40,11 +57,12 @@ export function parseAdNames(names: (string | null | undefined)[], directions: {
       for (const [re, a] of AUDIENCE_TOKENS) if (re.test(t)) { audience = a; break; }
     }
     if (!geo) {
-      const last = [...tokens].reverse().find((t) => /^[A-Za-z]{2}$/.test(t) && !AUDIENCE_TOKENS.some(([re]) => re.test(t)));
-      if (last) geo = last.toUpperCase();
+      const last = [...tokens].reverse().find((t) => /^[A-Za-z]{2}$/.test(t) && !GOAL_TOKEN.test(t) && !AUDIENCE_TOKENS.some(([re]) => re.test(t)));
+      geo = last?.toUpperCase() ?? GEO_WORDS.find(([re]) => words.some((w) => re.test(w)))?.[1] ?? null;
     }
-    if (!directionId && n) directionId = matchDirection(n, directions);
+    if (!directionId && n) directionId = adDirection(n, directions);
   }
+  if (!audience && names.some((n) => tokenize(n).some((t) => GOAL_TOKEN.test(t)))) audience = "cold";
   return { audience, geo, directionId };
 }
 

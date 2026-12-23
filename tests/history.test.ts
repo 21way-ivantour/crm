@@ -160,7 +160,7 @@ describe("минула переписка (записи 40-41)", () => {
 describe("Unipile v2 (запис 40)", () => {
   it("підпис вебхука v2 перевіряється", () => {
     const raw = JSON.stringify({ id: "evt_1", type: "message.new" });
-    const t = "1765440000";
+    const t = String(Math.floor(Date.now() / 1000));
     const sig = createHmac("sha256", "sek").update(`${t}.${raw}`).digest("hex");
     const h = new Headers({ "unipile-signature": `t=${t},v0=${sig}` });
     expect(verifyUnipile(raw, h, new URL("https://x/api/webhooks/unipile"), "sek")).toBe(true);

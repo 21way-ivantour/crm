@@ -11,15 +11,18 @@ import { verifyTilda } from "../../../../connectors/tilda";
 import { parsePayload } from "../../../../connectors";
 import type { Provider } from "../../../../connectors/types";
 import { processEvent, storeEvent } from "../../../../domain/events";
-import type { Ctx } from "../../../../server/http";
+import { readLimited, type Ctx } from "../../../../server/http";
 import { getSecret } from "../../../../lib/settings";
 
 const PROVIDERS = new Set(["zernio", "unipile", "chatplace", "tilda"]);
+/** Події месенджерів - це кілька кілобайтів тексту; файли приходять посиланнями */
+const MAX_BODY = 5 * 1024 * 1024;
 
 export async function POST(req: NextRequest, ctx: Ctx<{ provider: string }>) {
   const { provider } = await ctx.params;
   if (!PROVIDERS.has(provider)) return NextResponse.json({ error: "unknown provider" }, { status: 404 });
-  const raw = await req.text();
+  const raw = await readLimited(req, MAX_BODY);
+  if (raw === null) return NextResponse.json({ error: "too large" }, { status: 413 });
   const url = new URL(req.url);
   const ok = provider === "zernio" ? verifyZernio(raw, req.headers, await getSecret("ZERNIO_WEBHOOK_SECRET"))
     : provider === "unipile" ? verifyUnipile(raw, req.headers, url, await getSecret("UNIPILE_WEBHOOK_SECRET"))

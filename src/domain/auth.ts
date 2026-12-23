@@ -6,7 +6,7 @@
  */
 import bcrypt from "bcryptjs";
 import { createHash, randomBytes } from "node:crypto";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { db, schema, type Executor } from "../db/client";
 import { AppError, notFound } from "../lib/errors";
 import { effectivePermissions, permissionsSchema, permissionsOverrideSchema, type Permissions } from "../lib/permissions";
@@ -48,33 +48,58 @@ export type SessionUser = {
   id: string; login: string; fullName: string; roleId: string; roleCode: string; mustChangePassword: boolean; permissions: Permissions;
 };
 
+/** Перебір з однієї адреси: стільки невдалих спроб за вікно - і вхід з неї на цей час закрито */
+export const IP_MAX_FAILED = 20;
+export const IP_WINDOW_MINUTES = 15;
+
+async function ipBlocked(ip: string | undefined) {
+  if (!ip) return false;
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.loginEvents)
+    .where(and(eq(schema.loginEvents.ip, ip), gt(schema.loginEvents.at, new Date(Date.now() - IP_WINDOW_MINUTES * 60_000)),
+      inArray(schema.loginEvents.result, ["unknown_login", "bad_password", "locked_now"])));
+  return (r?.n ?? 0) >= IP_MAX_FAILED;
+}
+
 export async function login(loginName: string, password: string, meta: { ip?: string; userAgent?: string } = {}) {
-  const u = await db.query.users.findFirst({ where: eq(schema.users.login, loginName.trim().toLowerCase()) });
+  const name = loginName.trim().toLowerCase();
+  if (await ipBlocked(meta.ip)) {
+    await logLogin(db, { userId: null, login: name, result: "ip_blocked", ...meta });
+    throw new AppError("too_many", `Забагато невдалих спроб з цієї адреси. Спробуйте через ${IP_WINDOW_MINUTES} хв`, 429);
+  }
+  const u = await db.query.users.findFirst({ where: eq(schema.users.login, name) });
   const genericError = new AppError("bad_credentials", "Невірний логін або пароль", 401);
   if (!u) {
     await bcrypt.compare(password, "$2b$11$invalidinvalidinvalidinvalidinvalidinvalidinvalidinva"); // вирівнювання часу
-    await logLogin(db, { userId: null, login: loginName.trim().toLowerCase(), result: "unknown_login", ...meta });
+    await logLogin(db, { userId: null, login: name, result: "unknown_login", ...meta });
     throw genericError;
   }
-  if (!u.isActive) {
-    await logLogin(db, { userId: u.id, login: u.login, result: "blocked", ...meta });
-    throw new AppError("blocked", "Обліковий запис заблоковано. Зверніться до адміністратора", 403);
-  }
-  if (u.lockedUntil && u.lockedUntil > new Date()) {
+  const locked = async (until: Date) => {
     await logLogin(db, { userId: u.id, login: u.login, result: "locked", ...meta });
-    const mins = Math.max(1, Math.ceil((u.lockedUntil.getTime() - Date.now()) / 60_000));
-    throw new AppError("locked", `Забагато невдалих спроб. Спробуйте через ${mins} хв або попросіть адміністратора розблокувати вхід`, 429);
+    const mins = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60_000));
+    return new AppError("locked", `Забагато невдалих спроб. Спробуйте через ${mins} хв або попросіть адміністратора розблокувати вхід`, 429);
+  };
+  if (u.lockedUntil && u.lockedUntil > new Date()) throw await locked(u.lockedUntil);
+  // Спробу рахуємо ДО перевірки пароля і одним запитом: паралельні спроби не проскочать повз ліміт
+  const [attempt] = await db.update(schema.users).set({ failedAttempts: sql`${schema.users.failedAttempts} + 1` })
+    .where(and(eq(schema.users.id, u.id), lt(schema.users.failedAttempts, MAX_FAILED))).returning({ n: schema.users.failedAttempts });
+  const lockUntil = new Date(Date.now() + LOCK_MINUTES * 60_000);
+  if (!attempt) {
+    await db.update(schema.users).set({ failedAttempts: 0, lockedUntil: lockUntil }).where(eq(schema.users.id, u.id));
+    throw await locked(lockUntil);
   }
   const ok = await bcrypt.compare(password, u.passwordHash);
   if (!ok) {
-    const failed = u.failedAttempts + 1;
-    await db.update(schema.users).set({
-      failedAttempts: failed >= MAX_FAILED ? 0 : failed,
-      lockedUntil: failed >= MAX_FAILED ? new Date(Date.now() + LOCK_MINUTES * 60_000) : u.lockedUntil,
-    }).where(eq(schema.users.id, u.id));
-    await logLogin(db, { userId: u.id, login: u.login, result: failed >= MAX_FAILED ? "locked_now" : "bad_password", ...meta });
-    await audit(db, { userId: u.id, ip: meta.ip }, failed >= MAX_FAILED ? "auth.locked" : "auth.failed", "user", u.id);
+    const lockNow = attempt.n >= MAX_FAILED;
+    if (lockNow) await db.update(schema.users).set({ failedAttempts: 0, lockedUntil: lockUntil }).where(eq(schema.users.id, u.id));
+    await logLogin(db, { userId: u.id, login: u.login, result: lockNow ? "locked_now" : "bad_password", ...meta });
+    await audit(db, { userId: u.id, ip: meta.ip }, lockNow ? "auth.locked" : "auth.failed", "user", u.id);
     throw genericError;
+  }
+  // Про блокування обліковки кажемо лише тому, хто знає пароль
+  if (!u.isActive) {
+    await db.update(schema.users).set({ failedAttempts: 0 }).where(eq(schema.users.id, u.id));
+    await logLogin(db, { userId: u.id, login: u.login, result: "blocked", ...meta });
+    throw new AppError("blocked", "Обліковий запис заблоковано. Зверніться до адміністратора", 403);
   }
   const token = randomBytes(32).toString("base64url");
   await db.transaction(async (tx) => {
@@ -111,6 +136,12 @@ export async function getSessionUser(token: string | undefined | null): Promise<
   };
 }
 
+/** Прострочені сесії нікому не потрібні - фоновий обробник прибирає їх раз на годину */
+export async function dropExpiredSessions() {
+  const r = await db.delete(schema.sessions).where(lt(schema.sessions.expiresAt, new Date())).returning({ id: schema.sessions.userId });
+  return r.length;
+}
+
 export async function logout(token: string, meta: { ip?: string; userAgent?: string } = {}) {
   const [s] = await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, hashToken(token))).returning({ userId: schema.sessions.userId });
   if (s) {
@@ -119,7 +150,8 @@ export async function logout(token: string, meta: { ip?: string; userAgent?: str
   }
 }
 
-export async function changeOwnPassword(userId: string, current: string, next: string) {
+/** Зміна власного пароля; сесії на інших пристроях завершуються, поточна (keepToken) лишається */
+export async function changeOwnPassword(userId: string, current: string, next: string, keepToken?: string) {
   const u = await db.query.users.findFirst({ where: eq(schema.users.id, userId) });
   if (!u) throw notFound("Користувача");
   if (!(await bcrypt.compare(current, u.passwordHash))) throw new AppError("bad_credentials", "Поточний пароль невірний", 400);
@@ -127,6 +159,7 @@ export async function changeOwnPassword(userId: string, current: string, next: s
   if (current === next) throw new AppError("same_password", "Новий пароль має відрізнятися від поточного");
   await db.update(schema.users).set({ passwordHash: await hashPassword(next), mustChangePassword: false, updatedAt: new Date() })
     .where(eq(schema.users.id, userId));
+  await db.delete(schema.sessions).where(and(eq(schema.sessions.userId, userId), keepToken ? ne(schema.sessions.tokenHash, hashToken(keepToken)) : undefined));
   await audit(db, { userId }, "auth.password_changed", "user", userId);
 }
 

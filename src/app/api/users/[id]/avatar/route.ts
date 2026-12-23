@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../../../../../db/client";
 import { notFound } from "../../../../../lib/errors";
+import { fileResponse } from "../../../../../lib/files";
 import { storage } from "../../../../../lib/storage";
 import { handle, requireUser, type Ctx } from "../../../../../server/http";
 
@@ -11,5 +12,5 @@ export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
   const u = await db.query.users.findFirst({ where: eq(schema.users.id, (await ctx.params).id) });
   if (!u?.avatarKey) throw notFound("Аватарку");
   const data = await storage().get(u.avatarKey);
-  return new Response(new Uint8Array(data), { headers: { "Content-Type": u.avatarMime ?? "image/jpeg", "Cache-Control": "private, max-age=300" } });
+  return fileResponse(data, u.avatarMime ?? "image/jpeg", { cache: "private, max-age=300" });
 });

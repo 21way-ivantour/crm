@@ -8,7 +8,6 @@ import { db, schema, sqlClient } from "../src/db/client";
 import { seedReference } from "../src/domain/seed";
 import { createUser } from "../src/domain/auth";
 import { SYSTEM } from "../src/domain/audit";
-import { purgeDemo } from "../src/domain/purgeDemo";
 
 async function main() {
   await db.transaction(async (tx) => {
@@ -23,14 +22,6 @@ async function main() {
     }
   });
   console.log("Довідники заповнено.");
-
-  // Демо-записи більше не потрібні (прохання власника 11.12): прибираємо їх із тестової копії.
-  // Лише адреса test-… ; у робочій копії (crm.…) не виконується. Справжні переписки не зачіпаються.
-  const url = process.env.APP_URL ?? "";
-  if ((url.includes("://test-") || process.env.PURGE_DEMO === "1") && !url.includes("://crm.")) {
-    const r = await db.transaction((tx) => purgeDemo(tx));
-    if (r.accounts) console.log(`Тестова копія: видалено демо-записи (клієнтів: ${r.clients}, демо-акаунтів: ${r.accounts}).`);
-  }
   await sqlClient.end();
 }
 main().catch(async (e) => { console.error(e); await sqlClient.end(); process.exit(1); });

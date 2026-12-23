@@ -50,18 +50,26 @@ export async function addReview(ex: Executor, actor: Actor, clientId: string, in
   return r!;
 }
 
-export async function deleteReview(ex: Executor, actor: Actor, id: string) {
+/** Чий відгук - для перевірки прав */
+export async function reviewInfo(ex: Executor, id: string) {
   const r = await ex.query.clientReviews.findFirst({ where: eq(schema.clientReviews.id, id) });
   if (!r || r.deletedAt) throw notFound("Відгук");
+  return r;
+}
+
+export async function deleteReview(ex: Executor, actor: Actor, id: string) {
+  const r = await reviewInfo(ex, id);
   await ex.update(schema.clientReviews).set({ deletedAt: new Date() }).where(eq(schema.clientReviews.id, id));
   await audit(ex, actor, "review.delete", "client", r.clientId, { reviewId: id });
   return { ok: true };
 }
 
-export async function reviewFile(ex: Executor, fileId: string) {
-  const [row] = await ex.select({ f: schema.clientReviewFiles, deleted: schema.clientReviews.deletedAt }).from(schema.clientReviewFiles)
+/** allow - перевірка прав на людину до читання самого файлу */
+export async function reviewFile(ex: Executor, fileId: string, allow: (clientId: string) => Promise<unknown>) {
+  const [row] = await ex.select({ f: schema.clientReviewFiles, clientId: schema.clientReviews.clientId, deleted: schema.clientReviews.deletedAt }).from(schema.clientReviewFiles)
     .innerJoin(schema.clientReviews, eq(schema.clientReviews.id, schema.clientReviewFiles.reviewId))
     .where(eq(schema.clientReviewFiles.id, fileId)).limit(1);
   if (!row || row.deleted) throw notFound("Файл");
+  await allow(row.clientId);
   return { data: await storage().get(row.f.storageKey), mime: row.f.mime, name: row.f.fileName };
 }

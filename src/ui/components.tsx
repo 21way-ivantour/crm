@@ -50,7 +50,7 @@ export function Avatar({ name, platform, size, src }: { name: string | null | un
     <div className={`avatar ${size ?? ""}`} style={{ background: colorFor(name ?? "?") }}>
       {src && !broken
         // Аватарка з Instagram/Facebook; якщо посилання застаріло - показуємо ініціали
-        ? <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
+        ? <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
         : initials(name)}
       {p && <span className="platform" style={{ background: p.color }} title={p.name}>{p.short}</span>}
     </div>

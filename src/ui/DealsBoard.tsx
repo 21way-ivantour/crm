@@ -1,32 +1,28 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as RMouseEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent as RMouseEvent } from "react";
 import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, Modal, SourcePill, toast } from "./components";
 import { LostReasonModal } from "./ClientDealPanel";
 import { ActivitySelect, FilterButton, fq, type Filter } from "./FilterPanel";
 import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
-import { dateTime, eur, timeShort } from "./format";
+import { dateTime, eur, num, timeShort } from "./format";
 import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
 import type { Deal, Pipeline, UserLite } from "./types";
 import { invalidateRef, useData, useRef0, useStored } from "./useData";
 
-type Row = { deal: Deal & { closedAt: string | null }; clientName: string; clientAvatar?: string | null; lastText?: string | null; lastDir?: "in" | "out" | null };
-const CLOSED_DAYS = 30;
+type Card = {
+  id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
+  inquiryType: string | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
+  responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
+};
+type Column = { stageId: string; total: number; sum: number; cards: Card[] };
+type Board = { columns: Column[]; stamp: string };
+/** Скільки карток колонка завантажує одразу і додає під час прокрутки */
+const PAGE = 50;
 const EDGE = 110; // зона біля краю, де дошка сама прокручується під час перетягування
 const MAX_SPEED = 26;
 
 /** Воронка угод: колонки-етапи, перетягування картки змінює етап, дошку можна тягнути рукою */
-/** Колонка дошки: спершу нові/без місця (за активністю), далі - як менеджер розставив (запис 85) */
-function sortColumn(items: Row[]) {
-  return [...items].sort((a, b) => {
-    const pa = a.deal.boardPosition ?? null, pb = b.deal.boardPosition ?? null;
-    if (pa == null && pb == null) return new Date(b.deal.lastActivityAt).getTime() - new Date(a.deal.lastActivityAt).getTime();
-    if (pa == null) return -1;
-    if (pb == null) return 1;
-    return pa - pb;
-  });
-}
-
 export function DealsBoard() {
   const me = useMe();
   const tabs = useTabs();
@@ -43,14 +39,24 @@ export function DealsBoard() {
     ...filter, q: term || undefined,
     ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}),
   };
-  const { data: page, reload, setData: setPage } = useData<{ rows: Row[]; stamp: string }>(`/api/deals?board=1&pipeline=${pipe}&limit=3000&f=${fq(fullFilter)}`, 5000, { stamped: true });
-  const data = page?.rows ?? null;
-  const setData = (rows: Row[] | null) => setPage(rows ? { rows, stamp: "" } : null);
+  const query = `pipeline=${pipe}&f=${fq(fullFilter)}`;
+  // Скільки карток показано в колонках, які менеджер догорнув; нова воронка чи фільтр - знову з першої порції
+  const [shown, setShown] = useState<{ query: string; limits: Record<string, number> }>({ query, limits: {} });
+  const limits = shown.query === query ? shown.limits : {};
+  const limitsParam = Object.entries(limits).map(([id, n]) => `${id}:${n}`).join(",");
+  const { data, reload, setData } = useData<Board>(`/api/deals/board?${query}${limitsParam ? `&limits=${limitsParam}` : ""}`, 5000, { stamped: true, keep: true });
+  const columns = new Map((data?.columns ?? []).map((c) => [c.stageId, c]));
+  function loadMore(col: Column | undefined) {
+    if (!col || col.cards.length >= col.total) return;
+    const want = col.cards.length + PAGE;
+    if ((limits[col.stageId] ?? PAGE) >= want) return;
+    setShown({ query, limits: { ...limits, [col.stageId]: want } });
+  }
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  // Куди впаде картка всередині колонки: перед цією угодою (null - в кінець) - запис 85
-  const [dropBefore, setDropBefore] = useState<{ stageId: string; id: string | null } | null>(null);
-  const [lost, setLost] = useState<{ row: Row; stageId: string } | null>(null);
+  // Куди впаде картка всередині колонки: після цієї угоди (null - на початок) - запис 85
+  const [dropAfter, setDropAfter] = useState<{ stageId: string; id: string | null } | null>(null);
+  const [lost, setLost] = useState<{ card: Card; stageId: string } | null>(null);
   const [settings, setSettings] = useState(false);
   const [newPipe, setNewPipe] = useState(false);
   const [trash, setTrash] = useState(false);
@@ -58,12 +64,6 @@ export function DealsBoard() {
   const canEdit = canDo(me, "deals", "edit");
   const canSetup = canExtra(me, "pipelines_setup");
   useEffect(() => { if (pipelines && !pipelines.some((x) => x.code === pipe) && pipelines[0]) setPipe(pipelines[0].code); }, [pipelines, pipe]);
-
-  const rows = useMemo(() => {
-    const since = Date.now() - CLOSED_DAYS * 86400000;
-    const hasStatusFilter = (filter.status?.length ?? 0) > 0 || !!filter.createdFrom;
-    return (data ?? []).filter((r) => hasStatusFilter || r.deal.status === "open" || new Date(r.deal.closedAt ?? r.deal.lastActivityAt).getTime() > since);
-  }, [data, filter]);
 
   // ---------- Рука: тягнемо дошку за порожнє місце (запис 21) ----------
   const board = useRef<HTMLDivElement>(null);
@@ -120,37 +120,30 @@ export function DealsBoard() {
     } else speed.current.y = 0;
   }
 
-  async function move(row: Row, stageId: string, lostReason?: string) {
-    if (row.deal.stageId === stageId) return;
-    const st = p?.stages.find((s) => s.id === stageId);
-    if (st?.kind === "lost" && !lostReason) return setLost({ row, stageId });
-    const prev = data;
-    setData((data ?? []).map((r) => r.deal.id === row.deal.id ? { ...r, deal: { ...r.deal, stageId } } : r));
-    try {
-      await api(`/api/deals/${row.deal.id}/stage`, { body: { stageId, expectedStageId: row.deal.stageId, lostReason } });
-      reload();
-    } catch (e) {
-      setData(prev);
-      toast((e as ApiError).message, true);
-    }
+  /** Картка одразу стає на нове місце, не чекаючи сервера */
+  function show(card: Card, stageId: string, afterId: string | null) {
+    if (!data) return;
+    const sum = card.advancePaidAt ? Number(card.amountEur ?? 0) : 0;
+    const known = data.columns.some((c) => c.stageId === stageId) ? data.columns : [...data.columns, { stageId, total: 0, sum: 0, cards: [] }];
+    setData({ stamp: "", columns: known.map((c) => {
+      const had = c.stageId === card.stageId, gets = c.stageId === stageId;
+      if (!had && !gets) return c;
+      const cards = c.cards.filter((x) => x.id !== card.id);
+      if (gets) cards.splice(afterId ? cards.findIndex((x) => x.id === afterId) + 1 : 0, 0, { ...card, stageId });
+      return { ...c, cards, total: c.total - (had ? 1 : 0) + (gets ? 1 : 0), sum: c.sum - (had ? sum : 0) + (gets ? sum : 0) };
+    }) });
   }
 
-  /** Кинули картку в колонку: зміна етапу (якщо інший) і місце в колонці */
-  async function drop(row: Row, stageId: string, column: Row[], beforeId: string | null) {
-    const ids = column.map((x) => x.deal.id).filter((id) => id !== row.deal.id);
-    const at = beforeId ? ids.indexOf(beforeId) : -1;
-    ids.splice(at < 0 ? ids.length : at, 0, row.deal.id);
-    const sameStage = row.deal.stageId === stageId;
-    if (!sameStage) {
-      const st = p?.stages.find((x) => x.id === stageId);
-      // Етап «Втрачено» потребує причини - там порядок не важливий
-      if (st?.kind === "lost") return move(row, stageId);
-      await move(row, stageId);
-    }
-    const pos = new Map(ids.map((id, i) => [id, i + 1]));
-    setData((data ?? []).map((r) => (pos.has(r.deal.id) ? { ...r, deal: { ...r.deal, stageId, boardPosition: pos.get(r.deal.id)! } } : r)));
-    try { await api("/api/deals/order", { body: { stageId, ids } }); reload(); }
-    catch (e) { toast((e as ApiError).message, true); reload(); }
+  /** Кинули картку в колонку: зміна етапу (якщо інший) і місце після картки afterId (null - на початку) */
+  async function drop(card: Card, stageId: string, afterId: string | null, lostReason?: string) {
+    const moved = card.stageId !== stageId;
+    if (moved && !lostReason && p?.stages.find((s) => s.id === stageId)?.kind === "lost") return setLost({ card, stageId });
+    show(card, stageId, afterId);
+    try {
+      if (moved) await api(`/api/deals/${card.id}/stage`, { body: { stageId, expectedStageId: card.stageId, lostReason } });
+      await api("/api/deals/order", { body: { dealId: card.id, stageId, afterId } });
+    } catch (e) { toast((e as ApiError).message, true); }
+    reload();
   }
 
   function onPipelinesChanged(code?: string) {
@@ -185,69 +178,73 @@ export function DealsBoard() {
         <div ref={board} className={`board ${grabbing ? "grabbing" : ""}`} onMouseDown={onMouseDown} onDragOver={onBoardDragOver}
           style={{ flex: 1, height: "auto", minHeight: 0 }}>
           {p.stages.map((s) => {
-            const items = sortColumn(rows.filter((r) => r.deal.stageId === s.id));
-            // Сума - лише для угод з авансом (запис 82)
-            const sum = items.reduce((a, r) => a + (r.deal.advancePaidAt ? Number(r.deal.amountEur ?? 0) : 0), 0);
+            const col = columns.get(s.id);
+            const items = col?.cards ?? [];
+            const lastId = items.at(-1)?.id ?? null;
             return (
               <div key={s.id} className={`col ${over === s.id ? "drop" : ""}`}
                 onDragOver={(e) => {
                   if (!canEdit || !dragId) return;
                   e.preventDefault(); setOver(s.id);
-                  if (!(e.target as HTMLElement).closest(".deal") && (dropBefore?.stageId !== s.id || dropBefore.id !== null)) setDropBefore({ stageId: s.id, id: null });
+                  if (!(e.target as HTMLElement).closest(".deal") && (dropAfter?.stageId !== s.id || dropAfter.id !== lastId)) setDropAfter({ stageId: s.id, id: lastId });
                 }}
                 onDragLeave={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(null); }}
                 onDrop={(e) => {
                   e.preventDefault(); setOver(null);
-                  const r = rows.find((x) => x.deal.id === dragId);
-                  const before = dropBefore?.stageId === s.id ? dropBefore.id : null;
-                  setDropBefore(null); setDragId(null);
-                  if (r) drop(r, s.id, items, before);
+                  const card = data?.columns.flatMap((c) => c.cards).find((x) => x.id === dragId);
+                  let after = dropAfter?.stageId === s.id ? dropAfter.id : lastId;
+                  // Кинули на своє ж місце - орієнтир на картку вище
+                  if (card && after === card.id) after = items[items.findIndex((x) => x.id === card.id) - 1]?.id ?? null;
+                  setDropAfter(null); setDragId(null);
+                  if (card) drop(card, s.id, after);
                 }}>
-                <div className="col-head" style={{ borderTop: `3px solid ${s.color ?? "var(--hairline)"}`, borderRadius: "var(--r-md) var(--r-md) 0 0" }}>
-                  <span className="dot" style={{ background: s.color ?? "var(--muted)" }} />
+                <div className="col-head" style={{ borderTopColor: s.color ?? "var(--hairline)" }}>
                   <span className="ellipsis" style={{ flex: 1 }}>{s.name}</span>
-                  <span className="small muted">{items.length}</span>
+                  {!!col?.sum && <span className="small muted">{eur(col.sum)}</span>}
+                  <span className="col-count">{num(col?.total ?? 0)}</span>
                 </div>
-                {sum > 0 && <div className="small muted" style={{ padding: "0 14px 8px" }}>{eur(sum)}</div>}
-                <div className="col-body">
-                  {items.map((r) => (
-                    <div key={r.deal.id} className={`deal ${dragId === r.deal.id ? "dragging" : ""} ${dropBefore?.stageId === s.id && dropBefore.id === r.deal.id && dragId !== r.deal.id ? "drop-before" : ""}`} draggable={canEdit}
-                      onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.deal.id); e.dataTransfer.effectAllowed = "move"; setDragId(r.deal.id); }}
-                      onDragEnd={() => { setDragId(null); setOver(null); setDropBefore(null); }}
-                      onDragOver={(e) => {
-                        if (!canEdit || !dragId || dragId === r.deal.id) return;
-                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                        const after = e.clientY > rect.top + rect.height / 2;
-                        const idx = items.findIndex((x) => x.deal.id === r.deal.id);
-                        const id = after ? items[idx + 1]?.deal.id ?? null : r.deal.id;
-                        if (dropBefore?.stageId !== s.id || dropBefore.id !== id) setDropBefore({ stageId: s.id, id });
-                      }}
-                      onClick={() => tabs.open(r.deal.clientId, r.clientName, { deal: r.deal.id })}>
-                      <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                        <Avatar name={r.clientName} src={r.clientAvatar} size="sm" />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div className="deal-title ellipsis">{r.clientName}</div>
-                          <div className="small muted ellipsis">{r.deal.title.split(" · ").slice(1).join(" · ") || r.deal.title}</div>
+                <div className="col-body" onScroll={(e) => { const el = e.currentTarget; if (el.scrollHeight - el.scrollTop - el.clientHeight < 600) loadMore(col); }}>
+                  {items.map((r, i) => {
+                    const prevId = items[i - 1]?.id ?? null;
+                    const mark = dragId && dragId !== r.id && over === s.id && dropAfter?.stageId === s.id;
+                    return (
+                      <div key={r.id} className={`deal ${dragId === r.id ? "dragging" : ""} ${mark && dropAfter.id === prevId ? "drop-before" : ""}`} draggable={canEdit}
+                        onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; setDragId(r.id); }}
+                        onDragEnd={() => { setDragId(null); setOver(null); setDropAfter(null); }}
+                        onDragOver={(e) => {
+                          if (!canEdit || !dragId || dragId === r.id) return;
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          const id = e.clientY > rect.top + rect.height / 2 ? r.id : prevId;
+                          if (dropAfter?.stageId !== s.id || dropAfter.id !== id) setDropAfter({ stageId: s.id, id });
+                        }}
+                        onClick={() => tabs.open(r.clientId, r.clientName, { deal: r.id })}>
+                        <div className="deal-top">
+                          <Avatar name={r.clientName} src={r.clientAvatar} size="sm" />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="deal-title ellipsis">{r.clientName}</div>
+                            {r.direction && <div className="small muted ellipsis">{r.direction}</div>}
+                          </div>
+                          {r.unreadCount > 0 && <span className="unread">{r.unreadCount}</span>}
                         </div>
-                        {r.deal.unreadCount > 0 && <span className="unread">{r.deal.unreadCount}</span>}
+                        {r.lastText && <div className={`deal-last ${r.lastDir === "in" ? "waiting" : ""}`} title={r.lastDir === "in" ? "Клієнт чекає відповіді" : undefined}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
+                        <div className="deal-foot">
+                          <SourcePill type={r.inquiryType} />
+                          {r.amountEur && r.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.amountEur)}</span>}
+                          <span className="small muted" style={{ marginLeft: "auto" }}>{timeShort(r.lastActivityAt)}</span>
+                          {r.responsibleUserId && <Avatar name={users?.find((u) => u.id === r.responsibleUserId)?.fullName} size="sm" />}
+                        </div>
                       </div>
-                      {r.lastText && <div className={`deal-last ${r.lastDir === "in" ? "waiting" : ""}`} title={r.lastDir === "in" ? "Останнє повідомлення від клієнта" : "Останнє повідомлення від нас"}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
-                      <div className="deal-foot">
-                        <SourcePill type={r.deal.inquiryType} />
-                        {r.deal.amountEur && r.deal.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.deal.amountEur)}</span>}
-                        <span className="small muted" style={{ marginLeft: "auto" }}>{timeShort(r.deal.lastActivityAt)}</span>
-                        {r.deal.responsibleUserId && <Avatar name={users?.find((u) => u.id === r.deal.responsibleUserId)?.fullName} size="sm" />}
-                      </div>
-                    </div>
-                  ))}
-                  {dragId && over === s.id && dropBefore?.stageId === s.id && dropBefore.id === null && items.length > 0 && <div className="drop-end" />}
+                    );
+                  })}
+                  {dragId && over === s.id && dropAfter?.stageId === s.id && dropAfter.id === lastId && lastId !== dragId && <div className="drop-end" />}
+                  {col && items.length < col.total && <button className="btn btn-sm btn-ghost" onClick={() => loadMore(col)}>Ще {num(col.total - items.length)}</button>}
                 </div>
               </div>
             );
           })}
         </div>
       )}
-      {lost && <LostReasonModal onClose={() => setLost(null)} onSave={(reason) => { const l = lost; setLost(null); move(l.row, l.stageId, reason); }} />}
+      {lost && <LostReasonModal onClose={() => setLost(null)} onSave={(reason) => { const l = lost; setLost(null); drop(l.card, l.stageId, null, reason); }} />}
       {settings && p && <PipelineSettingsModal pipeline={p} onClose={() => setSettings(false)} onSaved={(code) => { setSettings(false); onPipelinesChanged(code); }} />}
       {newPipe && <NewPipelineModal pipelines={pipelines ?? []} onClose={() => setNewPipe(false)} onCreated={(code) => { setNewPipe(false); onPipelinesChanged(code); }} />}
       {trash && <DeletedDealsModal onClose={() => { setTrash(false); reload(); }} />}

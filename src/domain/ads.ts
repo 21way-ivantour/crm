@@ -8,9 +8,9 @@ import { db, schema } from "../db/client";
 import { remote } from "../connectors/remote";
 import { getSecret } from "../lib/settings";
 import { applyAdToDeal } from "./ingest";
-import { findOpenDeal } from "./deals";
+import { findOpenDeal, tagDeal } from "./deals";
 import { adForShare } from "./adMatch";
-import { loadDirections, parseAdNames } from "./touchpoints";
+import { loadDirections, parseAdNames, tagForInquiry, type InquiryType } from "./touchpoints";
 
 const s = (v: unknown) => (v == null || v === "" ? null : String(v));
 const day = (d: Date) => d.toISOString().slice(0, 10);
@@ -51,14 +51,10 @@ export async function syncAdCatalog() {
       const { adId, ...rest } = row;
       await db.insert(schema.adCatalog).values(row).onConflictDoUpdate({ target: schema.adCatalog.adId, set: { ...rest, updatedAt: new Date() } });
       n++;
-      // Аудиторія, напрямок і гео з назв (за шаблоном «RT|COLD|LAL | Напрямок | ГЕО»); вручну задане не перезаписуємо
-      const cur = await db.query.adCatalog.findFirst({ where: eq(schema.adCatalog.adId, adId) });
-      if (cur && (!cur.audience || !cur.directionId || !cur.geo)) {
-        const p = parseAdNames([row.adsetName, row.campaignName, row.adName], await loadDirections(db));
-        await db.update(schema.adCatalog).set({
-          audience: cur.audience ?? p.audience ?? null, directionId: cur.directionId ?? p.directionId, geo: cur.geo ?? p.geo,
-        }).where(eq(schema.adCatalog.adId, adId));
-      }
+      // Аудиторія, напрямок і гео - з назв («RT | Мадейра | UA», «16.12 Японія сакури / DM»); якщо назва нічого не каже, лишаємо те, що було
+      const p = parseAdNames([row.adsetName, row.campaignName, row.adName], await loadDirections(db));
+      const named = { ...(p.audience ? { audience: p.audience } : {}), ...(p.directionId ? { directionId: p.directionId } : {}), ...(p.geo ? { geo: p.geo } : {}) };
+      if (Object.keys(named).length) await db.update(schema.adCatalog).set(named).where(eq(schema.adCatalog.adId, adId));
     }
     if (!r.more || page >= 50) break;
     page++;
@@ -120,12 +116,29 @@ export async function runAdSpendSync(limit = 15) {
   return n;
 }
 
+/**
+ * Реклама стала відома точніше (запис 128): дотикам і угодам «Реклама» без аудиторії ставимо холодну чи ретаргет з каталогу,
+ * а дотикам і угодам без напрямку - напрямок оголошення.
+ */
+export async function reclassifyAdTouches() {
+  await db.execute(sql`update touchpoints tp set inquiry_type = ('ad_' || case c.audience when 'cold' then 'cold' when 'retarget' then 'retarget' else 'lookalike' end)::inquiry_type,
+      audience = c.audience from ad_catalog c where c.ad_id = tp.ad_id and tp.inquiry_type = 'ad_other' and c.audience in ('cold', 'retarget', 'lookalike')`);
+  await db.execute(sql`update touchpoints tp set direction_id = c.direction_id from ad_catalog c
+    where c.ad_id = tp.ad_id and tp.direction_id is null and c.direction_id is not null`);
+  await db.execute(sql`update deals d set direction_id = tp.direction_id from touchpoints tp
+    where tp.id = d.first_touchpoint_id and d.direction_id is null and tp.direction_id is not null and tp.ad_id is not null and d.deleted_at is null`);
+  const deals = await db.execute(sql`update deals d set inquiry_type = tp.inquiry_type from touchpoints tp
+    where tp.id = d.first_touchpoint_id and d.inquiry_type = 'ad_other' and tp.inquiry_type in ('ad_cold', 'ad_retarget', 'ad_lookalike') returning d.id, d.inquiry_type`) as unknown as { id: string; inquiry_type: InquiryType }[];
+  for (const d of deals) await tagDeal(db, d.id, tagForInquiry(d.inquiry_type));
+  return deals.length;
+}
+
 let lastSync = 0;
 /** Для worker: каталог раз на 30 хвилин, потім звірка пересланих постів */
 export async function runAdSync(force = false) {
   if (!force && Date.now() - lastSync < 30 * 60_000) return 0;
   lastSync = Date.now();
   const n = await syncAdCatalog();
-  if (n) await matchSharedPosts();
+  if (n) { await matchSharedPosts(); await reclassifyAdTouches(); }
   return n;
 }

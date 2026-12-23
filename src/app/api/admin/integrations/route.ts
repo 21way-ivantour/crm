@@ -16,7 +16,7 @@ export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "settings", "edit");
   await ensureWebhookSecrets(u.id);
   const base = (process.env.APP_URL || req.nextUrl.origin).replace(/\/$/, "");
-  const keys = await Promise.all((Object.keys(SECRET_KEYS) as SecretKey[]).map(async (k) => {
+  const keys = await Promise.all((Object.keys(SECRET_KEYS) as SecretKey[]).filter((k) => SECRET_KEYS[k].kind !== "internal").map(async (k) => {
     const v = await getSecret(k);
     const meta = SECRET_KEYS[k];
     return {
@@ -48,6 +48,7 @@ export const POST = handle(async (req: NextRequest) => {
   const b = await body(req, z.object({ key: z.string(), value: z.string().trim().max(2000).nullable().optional(), regenerate: z.boolean().optional() }));
   if (!isSecretKey(b.key)) throw new AppError("bad_key", "Невідомий ключ");
   const meta = SECRET_KEYS[b.key];
+  if (meta.kind === "internal") throw new AppError("bad_key", "Це значення CRM оновлює сама");
   if (b.regenerate) {
     if (meta.kind !== "webhook") throw new AppError("bad_key", "Новий секрет можна створити лише для вебхука");
     await setSecret(b.key, randomBytes(24).toString("base64url"), u.id);

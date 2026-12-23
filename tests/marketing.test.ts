@@ -62,7 +62,7 @@ describe("швидке опитування: відбитки дошки й ро
     const { feedStamp, addNote } = await import("../src/domain/workspace");
     const admin = { id: "00000000-0000-0000-0000-000000000000", permissions: { scope: "all", pipelines: "*" } } as never;
     const r = await ingest(igMessage({ user: "stamp-user", text: "Привіт" }));
-    const f = { pipelineCode: "main", board: true };
+    const f = { pipelineCode: "main" };
     const d1 = await dealsStamp(db, admin, f), s1 = await feedStamp(db, r.clientId!, null);
     expect(await dealsStamp(db, admin, f)).toBe(d1);
     expect(await feedStamp(db, r.clientId!, null)).toBe(s1);

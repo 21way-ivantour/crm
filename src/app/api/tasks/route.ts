@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { inArray } from "drizzle-orm";
 import { db, schema } from "../../../db/client";
+import { assertClientAccess, assertDealAccess } from "../../../domain/access";
 import { createTask, listTasks } from "../../../domain/tasks";
 import { actorOf, body, handle, qDate, qp, requireUser } from "../../../server/http";
 
@@ -25,5 +26,7 @@ export const POST = handle(async (req: NextRequest) => {
     title: z.string().min(1), description: z.string().nullish(), dueAt: z.coerce.date().nullish(),
     assigneeUserId: z.string().uuid().nullish(), clientId: z.string().uuid().nullish(), dealId: z.string().uuid().nullish(),
   }));
+  if (b.clientId) await assertClientAccess(db, u, b.clientId);
+  if (b.dealId) await assertDealAccess(db, u, b.dealId);
   return createTask(db, actorOf(u, req), b);
 });

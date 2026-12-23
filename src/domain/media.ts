@@ -4,11 +4,13 @@
  */
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { fileHeaders, fileResponse, fileType } from "../lib/files";
 import { storage } from "../lib/storage";
 import { zernioAttachmentUrl } from "../connectors/send";
 import { unipileFetch } from "../connectors/unipileApi";
-import { canUseChannel, type Permissions } from "../lib/permissions";
+import type { Permissions } from "../lib/permissions";
 import { notFound } from "../lib/errors";
+import { assertConversationAccess } from "./access";
 
 const MAX_BYTES = 60 * 1024 * 1024;
 /** Свіжі посилання Zernio живуть недовго - кешуємо в памʼяті на 10 хвилин */
@@ -18,11 +20,7 @@ function passThrough(res: Response, fallbackType: string | null): Response {
   const len = Number(res.headers.get("content-length") ?? 0);
   if (!res.ok || !res.body || len > MAX_BYTES) return new Response(null, { status: 404 });
   return new Response(res.body, {
-    headers: {
-      "Content-Type": res.headers.get("content-type") ?? fallbackType ?? "application/octet-stream",
-      "Cache-Control": "private, max-age=3600",
-      ...(len ? { "Content-Length": String(len) } : {}),
-    },
+    headers: { ...fileHeaders(fileType(res.headers.get("content-type"), fallbackType)), ...(len ? { "Content-Length": String(len) } : {}) },
   });
 }
 
@@ -55,12 +53,12 @@ async function unipileStream(ref: string, mime: string | null): Promise<Response
   return r ? passThrough(r, mime) : new Response(null, { status: 404 });
 }
 
-export async function attachmentResponse(user: { permissions: Permissions }, attachmentId: string): Promise<Response> {
+export async function attachmentResponse(user: { id: string; permissions: Permissions }, attachmentId: string): Promise<Response> {
   const a = await db.query.attachments.findFirst({ where: eq(schema.attachments.id, attachmentId) });
   if (!a?.messageId) throw notFound("Файл");
   const m = await db.query.messages.findFirst({ where: eq(schema.messages.id, a.messageId), columns: { conversationId: true } });
-  const conv = m ? await db.query.conversations.findFirst({ where: eq(schema.conversations.id, m.conversationId), columns: { channelAccountId: true } }) : null;
-  if (!conv || !canUseChannel(user.permissions, conv.channelAccountId)) throw notFound("Файл");
+  if (!m) throw notFound("Файл");
+  await assertConversationAccess(db, user, m.conversationId);
   return attachmentStream(a);
 }
 
@@ -68,7 +66,7 @@ export async function attachmentResponse(user: { permissions: Permissions }, att
 export async function attachmentStream(a: typeof schema.attachments.$inferSelect): Promise<Response> {
   if (a.storageKey) {
     const data = await storage().get(a.storageKey);
-    return new Response(new Uint8Array(data), { headers: { "Content-Type": a.mime ?? "application/octet-stream", "Cache-Control": "private, max-age=3600" } });
+    return fileResponse(data, a.mime);
   }
   const ref = a.originalUrl ?? "";
   if (ref.startsWith("zernio://")) return zernioStream(ref, a.mime);
