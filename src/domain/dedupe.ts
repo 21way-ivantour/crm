@@ -113,6 +113,9 @@ async function mergeDuplicateConversations(ex: Executor, clientId?: string) {
       // Повідомлення переносимо; однакові ID (те саме повідомлення в обох) лишаються в дублі
       await ex.execute(sql`update messages m set conversation_id = ${keep} where m.conversation_id = ${other}
         and not exists (select 1 from messages k where k.conversation_id = ${keep} and k.external_id = m.external_id)`);
+      // Копії, що лишились, належать тому самому клієнту - без позначки вони задвоюють переписку в пошуку й підрахунках (запис 130)
+      await ex.execute(sql`update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', k.id::text)
+        from messages k where m.conversation_id = ${other} and k.conversation_id = ${keep} and k.external_id = m.external_id and coalesce(m.meta->>'dupOf', '') = ''`);
       await ex.execute(sql`update outbound_messages set conversation_id = ${keep} where conversation_id = ${other}`);
       await ex.execute(sql`update notes set conversation_id = ${keep} where conversation_id = ${other}`);
       await ex.execute(sql`update conversations k set

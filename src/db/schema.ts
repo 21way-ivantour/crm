@@ -717,6 +717,8 @@ export const kommoLeadsTable = pgTable("kommo_leads", {
   pipelineId: integer("pipeline_id").notNull(),
   pipeline: text("pipeline").notNull(),
   status: text("status").notNull(),
+  /** Мітки Kommo; «Subscribe_…» ставить бот новому підписнику Instagram (запис 130) */
+  tags: jsonb("tags").$type<string[]>().notNull().default([]),
   createdAt: ts("created_at").notNull(),
   updatedAt: ts("updated_at").notNull(),
 }, (t) => [index("kommo_leads_contact_idx").on(t.contactId)]);

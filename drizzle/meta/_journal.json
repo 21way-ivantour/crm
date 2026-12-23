@@ -176,6 +176,13 @@
       "when": 1798045514850,
       "tag": "0024_kommo_people",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798047246266,
+      "tag": "0025_kommo_tags",
+      "breakpoints": true
     }
   ]
 }

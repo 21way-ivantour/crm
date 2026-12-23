@@ -121,7 +121,10 @@ const TOOLS: Tool[] = [
         bookingsOf(ex, id),
         messagesOf(ex, id, n(a.messages, 300, 1000)),
       ]);
-      return { client, channels, deals, kommo_leads: kommo, bookings, messages };
+      // Чи вся стара переписка з Kommo вже в CRM - щоб не зробити висновок «раніше не спілкувались» з неповної історії
+      const k = kommo.length ? await kommoPeopleStatus(ex) : null;
+      const kommo_history = k && { loaded_messages: k.texts_loaded, chats_left: k.talks_left, access_denied: k.historyDenied, error: k.error };
+      return { client, channels, deals, kommo_leads: kommo, kommo_history, bookings, messages };
     },
   },
   {

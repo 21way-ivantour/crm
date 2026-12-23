@@ -22,7 +22,7 @@ import { tryAutoMerge } from "./autolink";
 import { addContact, createClient, resolveClientId } from "./clients";
 import { applyEvent, isPlaceholderName } from "./ingest";
 import { findKommoClient, KOMMO_MAIN_PIPELINE } from "./kommo";
-import { fixFirstContact } from "./firstContact";
+import { fixFirstContact, SUBSCRIBED } from "./firstContact";
 import { loadState, saveState } from "./syncState";
 
 /** Воронки інших проєктів і партнерів - не клієнти турів */
@@ -39,7 +39,7 @@ const DENIED_RETRY_MS = 60 * 60_000;
 type State = {
   liveTo?: number; liveAt?: number;
   back?: { to: number; page: number; empty: number; done?: boolean };
-  pipes?: { i: number; page: number; done?: boolean };
+  pipes?: { i: number; page: number; done?: boolean; tags?: boolean };
   leadsTo?: number;
   clientsDone?: boolean; linkedAt?: number;
   historyDeniedAt?: number | null; historyDone?: number;
@@ -73,9 +73,12 @@ async function step(st: State, now: number): Promise<number> {
       await storeEvents(r.events);
       if (!r.hasNext) break;
     }
+    // Нові угоди Kommo з мітками: підписник має отримати свій тип одразу, а не за пів години (запис 130)
+    await loadUpdatedLeads(st, sec);
     st.back ??= { to: from, page: 1, empty: 0 };
     st.liveTo = sec; st.liveAt = now;
-    return 1 + await linkKommoChats(db, { from: new Date((sec - 2 * DAY) * 1000), loadedFrom: new Date(st.back.to * 1000) });
+    const linked = await linkKommoChats(db, { from: new Date((sec - 2 * DAY) * 1000), loadedFrom: new Date(st.back.to * 1000) });
+    return 1 + linked + await linkSubscribers(db, new Date((sec - 2 * DAY) * 1000));
   }
   // 2. Минуле: день за днем назад
   const b = st.back!;
@@ -98,7 +101,8 @@ async function step(st: State, now: number): Promise<number> {
     return 1;
   }
   // 3. Люди з усіх воронок турів
-  st.pipes ??= { i: 0, page: 1 };
+  // Угоди, прочитані до запису 130, зберігались без міток - проходимо воронки ще раз
+  if (!st.pipes?.tags) st.pipes = { i: 0, page: 1, tags: true };
   if (!st.pipes.done) {
     const pipelines = (await cachedPipelines()).filter((p) => !FOREIGN_PIPELINE.test(p.name));
     const p = pipelines[st.pipes.i];
@@ -109,25 +113,20 @@ async function step(st: State, now: number): Promise<number> {
     return 1;
   }
   if (!st.clientsDone) {
-    const n = await attachKommoContacts(150);
+    const n = await linkSubscribers(db, new Date(0)) || await attachKommoContacts(150);
     if (!n) st.clientsDone = true;
     return 1;
   }
   // Повний прохід раз на пів години: у CRM могла догрузитись історія чатів, у Kommo - зʼявитись нові угоди
   if (now - st.linkedAt > 30 * 60_000) {
-    for (let page = 1; page <= 20; page++) {
-      const r = await kommoLeadsUpdated(st.leadsTo ?? sec - DAY, page);
-      await storeLeads(r.leads);
-      if (!r.hasNext || !r.leads.length) break;
-    }
-    st.leadsTo = sec - 600;
+    await loadUpdatedLeads(st, sec);
     if (await linkAll() < LINK_LIMIT) { st.linkedAt = now; st.clientsDone = false; }
     return 1;
   }
   // 4. Тексти: лише якщо в інтеграції Kommo дозволено історію чатів
   if (st.historyDeniedAt && now - st.historyDeniedAt < DENIED_RETRY_MS) return 0;
   try {
-    const n = await loadKommoTexts(5);
+    const n = await loadKommoTexts(10);
     st.historyDeniedAt = null;
     st.historyDone = (st.historyDone ?? 0) + n;
     return n;
@@ -136,6 +135,15 @@ async function step(st: State, now: number): Promise<number> {
     st.historyDeniedAt = now;
     return 0;
   }
+}
+
+async function loadUpdatedLeads(st: State, sec: number) {
+  for (let page = 1; page <= 20; page++) {
+    const r = await kommoLeadsUpdated(st.leadsTo ?? sec - DAY, page);
+    await storeLeads(r.leads);
+    if (!r.hasNext || !r.leads.length) break;
+  }
+  st.leadsTo = sec - 600;
 }
 
 let pipeCache: { at: number; list: Awaited<ReturnType<typeof kommoPipelines>> } | null = null;
@@ -194,10 +202,10 @@ async function storeLeads(leads: KommoLead[]) {
   const main = (l: KommoLead) => { const c = l._embedded?.contacts ?? []; return (c.find((x) => x.is_main) ?? c[0])?.id ?? null; };
   await db.insert(schema.kommoLeadsTable).values(leads.map((l) => ({
     leadId: l.id, contactId: main(l), pipelineId: l.pipeline_id, pipeline: names.get(`p${l.pipeline_id}`) ?? "Kommo",
-    status: names.get(`${l.pipeline_id}:${l.status_id}`) ?? "", createdAt: new Date(l.created_at * 1000), updatedAt: new Date(l.updated_at * 1000),
+    status: names.get(`${l.pipeline_id}:${l.status_id}`) ?? "", tags: (l._embedded?.tags ?? []).map((t) => t.name), createdAt: new Date(l.created_at * 1000), updatedAt: new Date(l.updated_at * 1000),
   }))).onConflictDoUpdate({ target: schema.kommoLeadsTable.leadId, set: {
     contactId: sql`coalesce(excluded.contact_id, ${schema.kommoLeadsTable.contactId})`, pipelineId: sql`excluded.pipeline_id`, pipeline: sql`excluded.pipeline`,
-    status: sql`excluded.status`, updatedAt: sql`excluded.updated_at`,
+    status: sql`excluded.status`, tags: sql`excluded.tags`, updatedAt: sql`excluded.updated_at`,
   } });
   await storeContacts(leads.map(main).filter((x): x is number => !!x));
 }
@@ -295,17 +303,39 @@ async function bindChat(ex: Executor, c: Cand) {
   const [k] = await ex.select({ contactId: schema.kommoContactsTable.contactId, clientId: schema.kommoContactsTable.clientId, name: schema.kommoContactsTable.name })
     .from(schema.kommoTalks).innerJoin(schema.kommoContactsTable, eq(schema.kommoContactsTable.contactId, schema.kommoTalks.contactId))
     .where(eq(schema.kommoTalks.chatId, c.chat_id)).orderBy(sql`${schema.kommoTalks.talkId} desc`).limit(1);
-  if (!k) return;
+  if (k) await bindContact(ex, c.client_id, k);
+}
+
+async function bindContact(ex: Executor, client: string, k: { contactId: number; clientId: string | null; name: string | null }) {
   // За цей прохід картку могли вже склеїти з іншою
-  let clientId = await resolveClientId(ex, c.client_id);
+  let clientId = await resolveClientId(ex, client);
   const owner = k.clientId ? await resolveClientId(ex, k.clientId) : null;
   if (owner && owner !== clientId) {
     const merged = await tryAutoMerge(ex, owner, clientId, "той самий чат у Kommo і в месенджері");
-    if (!merged) return;
+    if (!merged) return false;
     clientId = merged;
   }
   await adoptContact(ex, clientId, k.contactId, k.name);
   await fixFirstContact(ex, clientId);
+  return true;
+}
+
+/**
+ * Новий підписник Instagram (запис 130): Kommo заводить угоду з міткою «Subscribe_…», названу його ніком, і за хвилину бот шле вітання.
+ * Час вітання в Kommo і в Instagram розходиться на 2-3 с, тому звʼязуємо за ніком і вітанням у перші 15 хвилин після підписки.
+ */
+export async function linkSubscribers(ex: Executor, from: Date): Promise<number> {
+  const rows = await ex.execute(sql`select distinct on (k.contact_id) k.contact_id as id, k.client_id as owner, k.name, i.client_id as client
+    from kommo_leads l join kommo_contacts k on k.contact_id = l.contact_id and k.name is not null
+    join channel_identities i on lower(i.username) = lower(ltrim(k.name, '@')) and i.client_id is distinct from k.client_id
+    join channel_accounts a on a.id = i.channel_account_id and a.platform = 'instagram'
+    where ${SUBSCRIBED} and l.created_at >= ${from.toISOString()}::timestamptz
+      and exists (select 1 from conversations c join messages m on m.conversation_id = c.id where c.identity_id = i.id and m.direction = 'out'
+        and m.sent_at between l.created_at - interval '1 minute' and l.created_at + interval '15 minutes')
+    order by k.contact_id, l.created_at limit ${LINK_LIMIT}`) as unknown as { id: number; owner: string | null; name: string; client: string }[];
+  let done = 0;
+  for (const r of rows) if (await ex.transaction((tx) => bindContact(tx, r.client, { contactId: r.id, clientId: r.owner, name: r.name }))) done++;
+  return done;
 }
 
 /** Картка отримує контакт Kommo: ідентифікатор, імʼя замість ніка, дату першого звернення */
@@ -357,18 +387,18 @@ async function attachKommoContacts(limit: number): Promise<number> {
 
 type TalkRow = { talk_id: number; chat_id: string; contact_id: number | null; source_id: number | null; origin: string | null; conv: string | null; client_id: string | null; name: string | null; gap: boolean };
 
-/** Догружає з Kommo тексти, яких у CRM немає: спершу звʼязані чати з прогалинами, потім чати, яких у CRM не було зовсім */
+/** Догружає з Kommo тексти, яких у CRM немає: спершу звʼязані чати, де останнім часом писали (зокрема розсилки), потім чати, яких у CRM не було зовсім */
 async function loadKommoTexts(limit: number): Promise<number> {
   const rows = await db.execute(sql`with next as (
-      select t.*, c.id as conv from kommo_talks t left join lateral (select c.id from kommo_chat_links l join conversations c on c.id = l.conversation_id and c.merged_into_id is null
+      select t.*, c.id as conv, c.last_message_at as active from kommo_talks t left join lateral (select c.id, c.last_message_at from kommo_chat_links l join conversations c on c.id = l.conversation_id and c.merged_into_id is null
         where l.chat_id = t.chat_id order by (c.external_id ~ '^(archive|kommo):'), c.created_at limit 1) c on true
       where t.history_at is null and t.talk_id > 0 and t.created_at < now() - interval '1 hour' and (c.id is not null or t.origin ilike '%instagram%' or t.origin ilike '%facebook%' or t.origin = 'waba')
         and (c.id is not null or exists (select 1 from kommo_contacts kc where kc.contact_id = t.contact_id and kc.client_id is not null))
-      order by (c.id is null), t.created_at desc limit 200)
+      order by (c.id is null), c.last_message_at desc nulls last, t.created_at desc limit 200)
     select n.talk_id, n.chat_id, n.contact_id, n.source_id, n.origin, n.conv, kc.client_id, kc.name,
       n.conv is null or exists (select 1 from kommo_messages k where k.talk_id = n.talk_id and k.at < now() - interval '1 hour' and not exists (
         select 1 from messages m where m.conversation_id = n.conv and m.direction = k.direction and m.sent_at >= k.at - interval '1 second' and m.sent_at < k.at + interval '2 seconds')) as gap
-    from next n left join kommo_contacts kc on kc.contact_id = n.contact_id order by (n.conv is null), n.created_at desc`) as unknown as TalkRow[];
+    from next n left join kommo_contacts kc on kc.contact_id = n.contact_id order by (n.conv is null), n.active desc nulls last, n.created_at desc`) as unknown as TalkRow[];
   const full = rows.filter((r) => !r.gap).map((r) => r.talk_id);
   if (full.length) await db.update(schema.kommoTalks).set({ historyAt: new Date() }).where(inArray(schema.kommoTalks.talkId, full));
   const todo = rows.filter((r) => r.gap).slice(0, limit);
