@@ -39,6 +39,7 @@ let archiveMore = false;
 let asleepMore = false;
 /** Відколи ще не перевіряли нові повідомлення на копії */
 let dupSince = new Date(Date.now() - 3600_000);
+let splitting = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function tick(n: number) {
@@ -70,7 +71,12 @@ async function tick(n: number) {
     }
   }
   // Різні люди з однаковим імʼям, яких обʼєднали за хибною підказкою (запис 144), - один раз
-  if (n > 2 && n % 2 === 0) history += await splitNamesakes(db).catch((e) => { console.error("Тезки в одній картці:", e); return 0; });
+  if (n > 2 && n % 2 === 0) {
+    const seen = await splitNamesakes(db).catch((e) => { console.error("Тезки в одній картці:", e); return 0; });
+    history += seen;
+    if (!seen && splitting) await measureDuplicates(db).catch((e) => console.error("Підрахунок дублів:", e));
+    splitting = seen > 0;
+  }
   if (n % 5 === 3) history += await runOldMailings(db).catch((e) => { console.error("Минулі розсилки:", e); return 0; });
   if (n % 5 === 1) history += await runMissedMailings().catch((e) => { console.error("Розсилки без угод:", e); return 0; });
   // Дублі переписки (записи 80-81): розмови-дублі - раз на ~10 хв; повний прохід по повідомленнях - після запуску і раз на ~5 год

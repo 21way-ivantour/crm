@@ -4,23 +4,27 @@
  * Один раз розділяємо такі картки: кожна людина повертається зі своїм чатом і угодою. Не чіпаємо обʼєднання, які підтверджує сама переписка,
  * і ті, де імʼя з прізвищем збіглось і нічого йому не суперечить. Розділене повторно не склеюється і знову не пропонується.
  * Другий прохід - автозвʼязка за «тією самою перепискою»: однакова розсилка в ту саму секунду двом людям теж виглядала як один чат.
+ * Поки картка була спільна, розмови цих людей зливались в одну - unfold.ts повертає кожному його переписку.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { recordFieldChanges, SYSTEM } from "./audit";
 import { differentPeople, profilesOf, SAME_ARCHIVE, SAME_KOMMO } from "./autolink";
 import { mergeClients, resolveClientId, undoMerge } from "./clients";
-import { markCopies } from "./copies";
 import { createDeal, findOpenDeal } from "./deals";
 import { PIPELINES } from "./refs";
 import { retitle } from "./signals";
 import { loadState, saveState } from "./syncState";
 import { loadDirections } from "./touchpoints";
+import { separateCopies, unfoldChats } from "./unfold";
 
 const KEY = "namesakes";
 const REASON = "Те саме імʼя%";
-type Pass = { before?: string; split?: number; done?: boolean };
-type State = Pass & { hints?: number; auto?: Pass };
+/** Змінились правила - проходимо все ще раз; лічильник розділених не скидається */
+const RULES = 2;
+type Pass = { before?: string; split?: number; done?: boolean; kept?: Record<string, number> };
+type State = Pass & { rules?: number; hints?: number; chats?: number; chatsDone?: boolean; auto?: Pass; failed?: string[] };
+type Verdict = "split" | "різного немає" | "підтверджує чат" | "збій";
 type Merge = { id: string; primary: string; merged: string; now: string; name: string; reason: string; at: string; contacts: number[]; identities: string[]; same_name: number };
 
 /** «Oleksandra», «Олена 🌸» - саме імʼя; «Олена Коваль», «olena.travel» - ні */
@@ -34,9 +38,20 @@ const KIND = (a: string) => sql.raw(`case when ${a}.external_user_id like 'archi
 
 /** Крок розділення: хибні підказки, потім обʼєднання за імʼям, потім автозвʼязка - від останнього до першого. Повертає, скільки переглянуто */
 export async function splitNamesakes(ex: Executor, limit = 40): Promise<number> {
-  const st = await loadState<State>(ex, KEY);
+  let st: State = await loadState<State>(ex, KEY);
+  if (st.rules !== RULES) st = { rules: RULES, hints: st.hints, split: st.split, auto: { split: st.auto?.split } };
   if (st.done && st.auto?.done) return 0;
   if (st.hints == null) { await saveState(ex, KEY, { ...st, hints: await closeNameHints(ex) }); return 1; }
+  if (!st.chatsDone) {
+    // Картки, розʼєднані раніше: переписка однієї людини могла лишитись у чаті іншої
+    const ids = await ex.transaction(async (tx) => {
+      const touched = await unfoldChats(tx, null, limit);
+      if (touched.length) await forgetMixedFields(tx, touched, await firstMergeAt(tx, touched));
+      return touched;
+    });
+    await saveState(ex, KEY, { ...st, chats: (st.chats ?? 0) + ids.length, chatsDone: !ids.length });
+    return ids.length || 1;
+  }
   const pass: Pass = (st.done ? st.auto : st) ?? {};
   // Автозвʼязок тисячі - дивимось лише картки, де в одному акаунті більше одного чату
   const scope = !st.done ? sql`g.reason like ${REASON}` : sql`g.reason in (${`Автозвʼязка: ${SAME_ARCHIVE}`}, ${`Автозвʼязка: ${SAME_KOMMO}`}) and exists (
@@ -44,40 +59,53 @@ export async function splitNamesakes(ex: Executor, limit = 40): Promise<number> 
   const rows = await ex.execute(sql`select g.id, g.created_at::text as at from client_merges g join clients p on p.id = g.primary_client_id where g.undone_at is null and ${scope}
     and g.created_at < ${pass.before ?? "infinity"}::timestamptz order by g.created_at desc limit ${limit}`) as unknown as { id: string; at: string }[];
   let split = 0;
+  const kept = { ...pass.kept }, failed = [...(st.failed ?? [])];
   for (const r of rows) {
     // Збій на одній картці не зупиняє решту
-    const ok = await ex.transaction((tx) => splitOne(tx, r.id)).catch((e) => { console.error("Різні люди, картку не розділено:", r.id, (e as Error).message); return false; });
-    if (ok) split++;
+    const verdict: Verdict = await ex.transaction((tx) => splitOne(tx, r.id)).catch((e) => {
+      console.error("Різні люди, картку не розділено:", r.id, (e as Error).message);
+      failed.push(`${r.id}: ${(e as Error).message.slice(0, 200)}`);
+      return "збій" as const;
+    });
+    if (verdict === "split") split++; else kept[verdict] = (kept[verdict] ?? 0) + 1;
   }
-  const next: Pass = { split: (pass.split ?? 0) + split, before: rows.at(-1)?.at ?? pass.before, done: rows.length < limit };
-  await saveState(ex, KEY, st.done ? { ...st, auto: next } : { ...st, ...next });
+  const next: Pass = { split: (pass.split ?? 0) + split, before: rows.at(-1)?.at ?? pass.before, done: rows.length < limit, kept };
+  await saveState(ex, KEY, st.done ? { ...st, auto: next, failed: failed.slice(-5) } : { ...st, ...next, failed: failed.slice(-5) });
   return rows.length || 1;
 }
 
 export const namesakesState = (ex: Executor) => loadState<State>(ex, KEY);
 
-async function splitOne(ex: Executor, id: string): Promise<boolean> {
+/** Коли ці картки вперше стали спільними */
+async function firstMergeAt(ex: Executor, clientIds: string[]): Promise<string> {
+  const [r] = await ex.execute(sql`select min(created_at)::text as at from client_merges where undone_at is not null and (primary_client_id = any (${uuids(clientIds)}) or merged_client_id = any (${uuids(clientIds)}))`) as unknown as { at: string | null }[];
+  return r?.at ?? new Date().toISOString();
+}
+
+async function splitOne(ex: Executor, id: string): Promise<Verdict> {
   const [g] = await ex.execute(sql`select g.id, g.primary_client_id as primary, g.merged_client_id as merged, coalesce(p.merged_into_id, p.id) as now, m.display_name as name, g.reason, g.created_at::text as at,
       array(select jsonb_array_elements_text(coalesce(g.snapshot->'identities', '[]'::jsonb))) as identities,
       (select coalesce(array_agg(distinct x), '{}') from (select v::int as x from jsonb_array_elements_text(coalesce(g.snapshot->'kommoContacts', '[]'::jsonb)) v
         union select (m.custom_fields->>'kommoContactId')::int where m.custom_fields->>'kommoContactId' ~ '^[0-9]{1,9}$') c) as contacts,
       (select count(*) from kommo_contacts k where lower(btrim(k.name)) = lower(btrim(m.display_name)))::int as same_name
     from client_merges g join clients m on m.id = g.merged_client_id join clients p on p.id = g.primary_client_id where g.id = ${id} and g.undone_at is null`) as unknown as Merge[];
-  if (!g) return false;
+  if (!g) return "різного немає";
   const profiles = await profilesOf(ex, [g.now]), theirs = profiles.filter((p) => g.identities.includes(p.id));
   const twoChats = differentPeople(theirs, profiles.filter((p) => !g.identities.includes(p.id)));
   const byName = g.reason.startsWith("Те саме імʼя");
-  if (!twoChats && !(byName && givenNameOnly(g.name) && g.same_name > 1)) return false;
-  // Чати цієї людини за Kommo. Якщо такий чат був у головній картці ще до обʼєднання - це справді одна людина
+  if (!twoChats && !(byName && givenNameOnly(g.name) && g.same_name > 1)) return "різного немає";
+  // Чати цієї людини за Kommo, що зараз на спільній картці. Якщо такий чат був там ще до обʼєднання - це справді одна людина.
+  // Звʼязок, який перейшов на основну розмову від злитої з нею, - не доказ: злились вони саме через спільну картку
   const own = sql.join(g.contacts.map((x) => sql`${x}::int`), sql`, `);
   const chats = g.contacts.length ? await ex.execute(sql`select distinct c.id, c.identity_id as identity, c.created_at > ${g.at}::timestamptz as later,
       (select l.id from client_merges l where l.id <> g.id and l.undone_at is null and l.created_at > g.created_at and l.snapshot->'conversations' ? c.id::text order by l.created_at desc limit 1) as came_with
     from client_merges g cross join (
         select k.conversation_id as id from kommo_talks t join kommo_chat_links k on k.chat_id = t.chat_id where t.contact_id in (${own})
+          and not exists (select 1 from kommo_chat_links k2 join conversations c2 on c2.id = k2.conversation_id where k2.chat_id = k.chat_id and c2.merged_into_id = k.conversation_id)
         union select o.id from kommo_talks t join conversations o on o.external_id = 'kommo:' || t.chat_id where t.contact_id in (${own})
       ) x join conversations c on c.id = x.id
-    where g.id = ${id} and c.kind = 'direct' and c.client_id is not null and c.client_id <> g.merged_client_id and not (g.snapshot->'conversations' ? c.id::text)`) as unknown as { id: string; identity: string | null; later: boolean; came_with: string | null }[] : [];
-  if (!twoChats && chats.some((c) => !c.later && !c.came_with)) return false;
+    where g.id = ${id} and c.kind = 'direct' and c.client_id = ${g.now} and not (g.snapshot->'conversations' ? c.id::text)`) as unknown as { id: string; identity: string | null; later: boolean; came_with: string | null }[] : [];
+  if (!twoChats && chats.some((c) => !c.later && !c.came_with)) return "підтверджує чат";
 
   // Картки, які приєднались пізніше через чат саме цієї людини, переходять до неї
   const follow = [...new Set(chats.flatMap((c) => (c.came_with ? [c.came_with] : [])))];
@@ -94,14 +122,11 @@ async function splitOne(ex: Executor, id: string): Promise<boolean> {
 
   const main = await resolveClientId(ex, g.primary);
   const both = [main, g.merged];
+  await unfoldChats(ex, both);
   await forgetMixedFields(ex, both, g.at);
-  // Повідомлення однієї людини не може бути копією повідомлення іншої
-  await ex.execute(sql`update messages m set meta = m.meta - 'dupOf' from messages k where m.client_id = any (${uuids(both)}) and m.meta->>'dupOf' ~ '^[0-9a-f-]{36}$'
-    and k.id = (m.meta->>'dupOf')::uuid and k.client_id is distinct from m.client_id`);
-  await markCopies(ex, both);
-  await ex.execute(sql`update clients c set last_activity_at = coalesce((select max(sent_at) from messages m where m.client_id = c.id), c.last_activity_at) where c.id = any (${uuids(both)})`);
+  await separateCopies(ex, both);
   for (const c of both) await dealForNews(ex, c, g.at);
-  return true;
+  return "split";
 }
 
 /** Чати, які завели вже після обʼєднання, лягли на спільну картку - повертаємо їх своїй людині */

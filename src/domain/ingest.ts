@@ -19,6 +19,7 @@ import { fixFirstContact } from "./firstContact";
 import { detectMailing, mailedWithoutDeal, repliedToMailing } from "./mailing";
 import { refreshSignals } from "./signals";
 import { loadState, saveState } from "./syncState";
+import { takeBack } from "./unfold";
 import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
 import {
@@ -218,7 +219,7 @@ export async function aliasConversation(ex: Executor, accountId: string, externa
   return main.id;
 }
 
-async function upsertConversation(ex: Executor, accountId: string, ev: MessageEvent, identityId: string | null, clientId: string | null) {
+async function upsertConversation(ex: Executor, accountId: string, ev: MessageEvent, identityId: string | null, clientId: string | null): Promise<typeof schema.conversations.$inferSelect & { via?: string }> {
   if (ev.conversationKind === "direct") await aliasConversation(ex, accountId, ev.conversationExternalId, identityId);
   const [c] = await ex.insert(schema.conversations).values({
     channelAccountId: accountId, externalId: ev.conversationExternalId, kind: ev.conversationKind,
@@ -234,7 +235,8 @@ async function upsertConversation(ex: Executor, accountId: string, ev: MessageEv
   // Розмову злито з іншою (дубль того самого чату) - нові повідомлення йдуть туди (записи 80-81)
   if (c!.mergedIntoId) {
     const [target] = await ex.select().from(schema.conversations).where(eq(schema.conversations.id, c!.mergedIntoId)).for("update");
-    if (target) return target;
+    // Чат іншого профілю тієї самої людини: памʼятаємо, звідки повідомлення, на випадок розʼєднання картки
+    if (target) return c!.identityId && c!.identityId !== target.identityId ? { ...target, via: c!.id } : target;
   }
   return c!;
 }
@@ -444,6 +446,7 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   }
 
   const conv = await upsertConversation(ex, account.id, ev, ev.conversationKind === "direct" ? identityId : null, ev.conversationKind === "direct" ? clientId : null);
+  if (conv.unfoldedFromId) await takeBack(ex, conv, conv.unfoldedFromId, m.externalId);
   // Відлуння повідомлення, відправленого з CRM: автор - користувач CRM, а не «з телефону»
   let senderType = m.senderType;
   let senderUserId: string | null = null;
@@ -487,7 +490,7 @@ export async function handleMessage(ex: Executor, ev: MessageEvent): Promise<Ing
   const inserted = await ex.insert(schema.messages).values({
     conversationId: conv.id, clientId, externalId: m.externalId, direction: m.direction, senderType, senderUserId,
     senderExternalId: m.senderExternalId ?? null, senderName: m.senderName ?? null, text: m.text, sentAt: m.sentAt,
-    source: ev.provider, replyToExternalId: m.replyToExternalId ?? null, meta: m.meta ?? null,
+    source: ev.provider, replyToExternalId: m.replyToExternalId ?? null, meta: conv.via ? { ...m.meta, fromConv: conv.via } : m.meta ?? null,
   }).onConflictDoNothing().returning();
   const msg = inserted[0];
   // Старі повідомлення розмови, що прийшли без клієнта (до виправлення розбору Zernio), привʼязуємо до нього

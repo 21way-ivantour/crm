@@ -112,8 +112,8 @@ async function mergeDuplicateConversations(ex: Executor, clientId?: string) {
   for (const g of groups) {
     const [keep, ...rest] = g.ids;
     for (const other of rest) {
-      // Повідомлення переносимо; однакові ID (те саме повідомлення в обох) лишаються в дублі
-      await ex.execute(sql`update messages m set conversation_id = ${keep} where m.conversation_id = ${other}
+      // Повідомлення переносимо і памʼятаємо звідки - якщо картку розʼєднають, вони повернуться (unfold.ts); однакові ID (те саме повідомлення в обох) лишаються в дублі
+      await ex.execute(sql`update messages m set conversation_id = ${keep}, meta = jsonb_build_object('fromConv', ${other}::text) || coalesce(m.meta, '{}'::jsonb) where m.conversation_id = ${other}
         and not exists (select 1 from messages k where k.conversation_id = ${keep} and k.external_id = m.external_id)`);
       // Копії, що лишились, належать тому самому клієнту - без позначки вони задвоюють переписку в пошуку й підрахунках (запис 130)
       await ex.execute(sql`update messages m set meta = coalesce(m.meta, '{}'::jsonb) || jsonb_build_object('dupOf', k.id::text)

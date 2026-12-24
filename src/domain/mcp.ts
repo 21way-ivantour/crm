@@ -134,7 +134,7 @@ const TOOLS: Tool[] = [
         id = c?.id ?? null;
       }
       if (!id || !uuidRe.test(id)) throw new Error("Клієнта не знайдено");
-      const [client, kommo, channels, deals, bookings, messages, merged_cards] = await Promise.all([
+      const [client, kommo, channels, deals, bookings, messages, merged_cards, hidden_deals] = await Promise.all([
         clientInfo(ex, id),
         kommoLeadsOf(ex, id),
         ex.execute(sql`select a.platform::text as channel, a.name as account, i.username, i.display_name as name, i.external_user_id like 'archive:%' as from_archive, i.external_user_id like 'kommo:%' as from_kommo, i.created_at
@@ -144,11 +144,13 @@ const TOOLS: Tool[] = [
         messagesOf(ex, id, n(a.messages, 300, 1000)),
         ex.execute(sql`select m.display_name as name, g.reason, coalesce(u.full_name, 'CRM') as by, g.created_at as at, g.undone_at from client_merges g join clients m on m.id = g.merged_client_id left join users u on u.id = g.by_user_id
           where g.primary_client_id = ${id}::uuid order by g.created_at`),
+        // Копії й угоди, приховані обʼєднанням: видно, куди поділась угода
+        ex.execute(sql`select d.id, d.title, d.status, d.created_at, d.deleted_at, d.delete_reason, d.custom_fields->>'mergedIntoDealId' as merged_into from deals d where d.client_id = ${id}::uuid and d.deleted_at is not null order by d.created_at`),
       ]);
       // Чи вся стара переписка з Kommo вже в CRM - щоб не зробити висновок «раніше не спілкувались» з неповної історії
       const k = kommo.length ? await kommoPeopleStatus(ex) : null;
       const kommo_history = k && { stage: k.stage, read_back_to: k.messages_from, loaded_messages: k.texts_loaded, chats_left: k.talks_left, access_denied: k.historyDenied, error: k.error };
-      return { client, channels, deals, merged_cards, kommo_leads: kommo, kommo_history, bookings, messages };
+      return { client, channels, deals, hidden_deals, merged_cards, kommo_leads: kommo, kommo_history, bookings, messages };
     },
   },
   {

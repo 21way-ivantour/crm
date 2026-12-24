@@ -221,6 +221,8 @@ export const conversations = pgTable("conversations", {
   isChannel: boolean("is_channel").notNull().default(false),
   /** Дубль тієї самої переписки (архів Instagram і Zernio, два записи одного чату): повідомлення перенесено в цю розмову (запис 80-81) */
   mergedIntoId: uuid("merged_into_id"),
+  /** Була злита з цією розмовою, поки картка двох людей була спільною: свої повідомлення забирає звідти, коли їх знову віддасть джерело (запис 144) */
+  unfoldedFromId: uuid("unfolded_from_id"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("conversations_ext_uq").on(t.channelAccountId, t.externalId),

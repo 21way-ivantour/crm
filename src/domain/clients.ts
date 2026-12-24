@@ -7,6 +7,7 @@ import { schema, type Executor } from "../db/client";
 import { AppError, ConflictError, notFound } from "../lib/errors";
 import { normalizeEmail, normalizePhone } from "../lib/contacts";
 import { audit, recordFieldChanges, type Actor } from "./audit";
+import { unfoldChats } from "./unfold";
 
 type ContactKind = "phone" | "email";
 type ContactOrigin = "profile" | "text" | "manual" | "import";
@@ -215,6 +216,8 @@ export async function undoMerge(ex: Executor, actor: Actor, mergeId: string) {
   }
   await ex.update(schema.clients).set({ mergedIntoId: null, deletedAt: null }).where(eq(schema.clients.id, back));
   await ex.update(schema.clientMerges).set({ undoneAt: new Date() }).where(eq(schema.clientMerges.id, mergeId));
+  // Розмови, які злились, поки картка була спільною, теж повертаються
+  await unfoldChats(ex, [await resolveClientId(ex, rec.primaryClientId), back]);
   await rereadChats(ex, [rec.primaryClientId, back]);
   await audit(ex, actor, "client.merge_undo", "client", rec.primaryClientId, { mergeId, restoredClientId: back });
 }

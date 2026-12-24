@@ -1,0 +1,1 @@
+ALTER TABLE "conversations" ADD COLUMN "unfolded_from_id" uuid;

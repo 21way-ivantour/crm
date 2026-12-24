@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../src/db/client";
-import { mergeClients, suggestDuplicate } from "../src/domain/clients";
+import { mergeClients, suggestDuplicate, undoMerge } from "../src/domain/clients";
+import { dedupeConversations } from "../src/domain/dedupe";
 import { recordFieldChanges, SYSTEM } from "../src/domain/audit";
 import { SAME_ARCHIVE, tryAutoMerge } from "../src/domain/autolink";
 import { ingest } from "../src/domain/ingest";
@@ -105,5 +106,84 @@ describe("запис 144: тезки в одній картці", () => {
     // Та сама людина з тим самим справжнім ніком - одна картка
     const nick1 = await archived(4, "anna.trip_7"), nick2 = await archived(5, "anna.trip_7");
     expect(await tryAutoMerge(db, nick1, nick2, SAME_ARCHIVE)).not.toBeNull();
+  });
+
+  const textsOf = async (clientId: string) => (await db.select().from(schema.messages).where(eq(schema.messages.clientId, clientId)))
+    .filter((m) => !(m.meta as { dupOf?: string } | null)?.dupOf).map((m) => m.text).sort();
+  const convOf = async (externalId: string) => (await db.query.conversations.findFirst({ where: eq(schema.conversations.externalId, externalId) }))!;
+
+  it("розʼєднання повертає кожному його переписку, навіть коли чати вже злились в один", async () => {
+    const at = new Date(Date.now() - 86400_000);
+    const a = await person("a", "Ганна", "Цікавить Перу", { username: "hanna.a", at }), b = await person("b", "Ганна", "Цікавить Ісландія", { username: "hanna.b", at });
+    const merge = await mergeClients(db, SYSTEM, a, b, WHY);
+    await dedupeConversations(db, { clientId: a });
+    // Поки картка спільна, друга людина пише ще раз - повідомлення лягає в основну розмову
+    await person("b", "Ганна", "А скільки коштує?", { username: "hanna.b" });
+    expect((await textsOf(a))).toHaveLength(3);
+    await undoMerge(db, SYSTEM, merge.id);
+    expect(await textsOf(a)).toEqual(["Цікавить Перу"]);
+    expect(await textsOf(b)).toEqual(["А скільки коштує?", "Цікавить Ісландія"].sort());
+    expect(await convOf("conv-ig-1-b")).toMatchObject({ clientId: b, mergedIntoId: null });
+    expect(await person("b", "Ганна", "Ще питання", { username: "hanna.b" })).toBe(b);
+    expect(await textsOf(a)).toHaveLength(1);
+    expect(await textsOf(b)).toHaveLength(3);
+  });
+
+  it("картки, розʼєднані раніше: архів повертається одразу, живий чат і чат Kommo - коли джерело віддасть історію ще раз", async () => {
+    const at = new Date(Date.now() - 5 * 86400_000);
+    const a = await person("a", "Дарина", "Цікавить Перу", { username: "dar.a", at }), b = await person("b", "Дарина", "Цікавить Норвегія", { username: "dar.b", at, id: "live-b" });
+    const main = await convOf("conv-ig-1-a");
+    const other = async (ext: string, msg: string, text: string) => {
+      const [c] = await db.insert(schema.clients).values({ displayName: "Дарина" }).returning();
+      const [i] = await db.insert(schema.channelIdentities).values({ clientId: c!.id, channelAccountId: main.channelAccountId, externalUserId: ext, displayName: "Дарина" }).returning();
+      const [k] = await db.insert(schema.conversations).values({ channelAccountId: main.channelAccountId, externalId: ext, kind: "direct", clientId: c!.id, identityId: i!.id }).returning();
+      // Старе злиття не памʼятало, звідки повідомлення
+      await db.insert(schema.messages).values({ conversationId: main.id, clientId: a, externalId: msg, direction: "in", senderType: "client", text, sentAt: at, source: "zernio" });
+      await db.update(schema.conversations).set({ mergedIntoId: main.id }).where(eq(schema.conversations.id, k!.id));
+      return { client: c!.id, conv: k!.id, identity: ext };
+    };
+    const past = await other("archive:77", "archive:77:1:0", "З архіву"), kommo = await other("kommo:chat-k", "kommo:m1", "З Kommo");
+    await db.insert(schema.kommoTalks).values({ talkId: 9, chatId: "chat-k", contactId: 9, origin: "instagram_business", historyAt: new Date() });
+    await db.insert(schema.kommoChatLinks).values([{ chatId: "chat-k", conversationId: kommo.conv, hits: 0 }, { chatId: "chat-k", conversationId: main.id, hits: 0 }]);
+    const live = await convOf("conv-ig-1-b");
+    await db.update(schema.messages).set({ conversationId: main.id, clientId: a }).where(eq(schema.messages.conversationId, live.id));
+    await db.update(schema.conversations).set({ mergedIntoId: main.id, historySyncedAt: new Date() }).where(eq(schema.conversations.id, live.id));
+
+    await run();
+    expect(await textsOf(past.client)).toEqual(["З архіву"]);
+    expect(await db.query.kommoTalks.findFirst()).toMatchObject({ historyAt: null });
+    expect(await db.select().from(schema.kommoChatLinks)).toMatchObject([{ conversationId: kommo.conv }]);
+    expect(await convOf("conv-ig-1-b")).toMatchObject({ mergedIntoId: null, historySyncedAt: null, unfoldedFromId: main.id });
+
+    // Джерела ще раз віддають історію
+    const again = (conv: string, user: string, id: string, text: string) => ingest({ ...igMessage({ user, conv, id, text, at }), history: true });
+    await again("conv-ig-1-b", "b", "live-b", "Цікавить Норвегія");
+    await again("kommo:chat-k", kommo.identity, "kommo:m1", "З Kommo");
+    expect(await textsOf(a)).toEqual(["Цікавить Перу"]);
+    expect(await textsOf(b)).toEqual(["Цікавить Норвегія"]);
+    expect(await textsOf(kommo.client)).toEqual(["З Kommo"]);
+    expect((await convOf("conv-ig-1-b")).lastInboundAt?.getTime()).toBe(at.getTime());
+    const [n] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.messages).where(and(eq(schema.messages.externalId, "live-b")));
+    expect(n!.n).toBe(1);
+  });
+
+  it("чат Kommo, догружений уже на спільну картку і злитий з основним, - не доказ, що це одна людина", async () => {
+    const a = await person("a", "Sofiia", "Цікавить Перу");
+    const [b] = await db.insert(schema.clients).values({ displayName: "Sofiia", customFields: { kommoContactId: "2" } }).returning();
+    await contact(1, "Sofiia", a); await contact(2, "Sofiia", b!.id);
+    await db.insert(schema.kommoTalks).values({ talkId: 20, chatId: "chat-b", contactId: 2, origin: "instagram_business", historyAt: new Date() });
+    await mergeClients(db, SYSTEM, a, b!.id, WHY);
+    const main = await convOf("conv-ig-1-a");
+    const [i] = await db.insert(schema.channelIdentities).values({ clientId: a, channelAccountId: main.channelAccountId, externalUserId: "kommo:2", displayName: "Sofiia" }).returning();
+    const [k] = await db.insert(schema.conversations).values({ channelAccountId: main.channelAccountId, externalId: "kommo:chat-b", kind: "direct", clientId: a, identityId: i!.id }).returning();
+    await db.insert(schema.messages).values({ conversationId: k!.id, clientId: a, externalId: "kommo:m2", direction: "in", senderType: "client", text: "Хочу в Японію", sentAt: new Date(Date.now() - 9e9), source: "zernio" });
+    await db.insert(schema.kommoChatLinks).values({ chatId: "chat-b", conversationId: k!.id, hits: 0 });
+    await dedupeConversations(db, { clientId: a });
+    expect(await textsOf(a)).toHaveLength(2);
+
+    await run();
+    expect(await alive()).toEqual([a, b!.id].sort());
+    expect(await textsOf(a)).toEqual(["Цікавить Перу"]);
+    expect(await textsOf(b!.id)).toEqual(["Хочу в Японію"]);
   });
 });
