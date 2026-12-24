@@ -4,12 +4,14 @@ import { api, ApiError } from "./api";
 import { ACCOUNTS, PaymentModal, type Booking } from "./BookingsBox";
 import { askConfirm, askText, toast } from "./components";
 import { eur } from "./format";
+import { RouteLine } from "./RouteLine";
 import { canDo, useMe } from "./Shell";
 import { useData } from "./useData";
 
 type Pay = { id: string; paidAt: string; amountEur: string; type: string; account: string | null; comment: string | null };
 type PlanPart = { amount?: number | null; due?: string | null };
 type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
+export type Ticket = { id: string; fileName: string | null; mime: string };
 export type Member = {
   /** Розбіжність з таблицею після імпорту (запис 110) */
   mismatch?: string | null;
@@ -20,7 +22,7 @@ export type Member = {
   managerName: string | null; account: string | null; paymentScheme: string | null; plan: { advance?: PlanPart; second?: PlanPart; final?: PlanPart } | null;
   priceEur: string | null; paidEur: string; balanceEur: string; dueDate: string | null; payerBookingId: string | null; payerName: string | null;
   visaSubmitted: string | null; visaSubmittedAt: string | null; visaReceived: boolean; visaReceivedAt: string | null;
-  extraDays: string | null; accommodation: string | null; payMethod: string | null; comment: string | null; contractChanges: string | null;
+  extraDays: string | null; accommodation: string | null; flyFrom: string | null; route: string | null; tickets: Ticket[]; payMethod: string | null; comment: string | null; contractChanges: string | null;
   cancelledAt: string | null; cancelReason: string | null; payments: Pay[];
 };
 
@@ -78,6 +80,7 @@ export function MembersBox({ dealId, hasDeparture, onChanged }: { dealId: string
               <span className="member-money">{m.status === "Дитина" ? <span className="muted">платять батьки</span> : <>{eur(m.paidEur)} <span className="muted">з {eur(m.priceEur)}</span></>}</span>
             </span>
           </button>
+          {m.status !== "Відміна" && <RouteLine m={m} people={people} onSaved={done} />}
           {open === m.id && <MemberEditor m={m} members={data} onSaved={done} onPay={() => setPay(m)} />}
         </div>
       ))}

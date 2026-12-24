@@ -5,6 +5,7 @@ import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, PlatformIcon, toast } from "./components";
 import { num, timeShort } from "./format";
 import { canDo, useMe, useTabs } from "./Shell";
+import { StarredList } from "./Stars";
 import type { UserLite } from "./types";
 import { useData, useRef0, useStored } from "./useData";
 
@@ -67,6 +68,7 @@ export function TodayScreen() {
       </div>
       {!data ? <div className="muted">Завантаження…</div> : (
         <>
+          <StarredList />
           {LISTS.map(({ key, title, empty }) => section(key, title, data[key].total, data[key].rows.length, empty, data[key].rows.map((r) => (
             <div key={r.dealId} className="today-row" onClick={() => tabs.open(r.clientId, r.name, { deal: r.dealId })}>
               <Avatar name={r.name} src={r.avatar} size="sm" />

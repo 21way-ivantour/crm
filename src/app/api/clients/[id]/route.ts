@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "../../../../db/client";
 import { assertClientAccess } from "../../../../domain/access";
 import { getClientCard, updateClient } from "../../../../domain/clients";
+import { isStarred } from "../../../../domain/stars";
 import { readPassport } from "../../../../domain/workspace";
 import { canSee, maskClient } from "../../../../lib/permissions";
 import { actorOf, body, handle, requireUser, type Ctx } from "../../../../server/http";
@@ -15,6 +16,7 @@ export const GET = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
   const passport = canSee(u.permissions, "passport") ? readPassport({ passportEnc }) : null;
   return {
     ...card, client: { ...maskClient(u.permissions, card.client), customFields },
+    starred: await isStarred(db, u.id, card.client.id),
     contacts: canContacts ? card.contacts : [], passport, hasPassport: !!passportEnc,
   };
 });

@@ -524,6 +524,13 @@ export const clientTags = pgTable("client_tags", {
   addedAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.clientId, t.tagId] })]);
 
+/** Зірочка на людині (запис 147): у кожного менеджера свої обрані */
+export const clientStars = pgTable("client_stars", {
+  userId: uuid("user_id").notNull().references(() => users.id),
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.clientId] }), index("client_stars_client_idx").on(t.clientId)]);
+
 export const dealTags = pgTable("deal_tags", {
   dealId: uuid("deal_id").notNull().references(() => deals.id),
   tagId: uuid("tag_id").notNull().references(() => tags.id),
@@ -853,6 +860,9 @@ export const bookings = pgTable("bookings", {
   extraDays: text("extra_days"),
   /** Проживання (з ким) */
   accommodation: text("accommodation"),
+  /** Дорога (запис 146): місто або аеропорт вильоту і рейси словами. У таблиці цього немає, вносить менеджер */
+  flyFrom: text("fly_from"),
+  route: text("route"),
   /** Як планує оплатити */
   payMethod: text("pay_method"),
   contractChanges: text("contract_changes"),

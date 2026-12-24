@@ -239,6 +239,13 @@
       "when": 1798123198503,
       "tag": "0033_unfolded_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798140028111,
+      "tag": "0034_route_and_stars",
+      "breakpoints": true
     }
   ]
 }

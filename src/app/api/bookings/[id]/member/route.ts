@@ -23,7 +23,7 @@ export const PUT = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) => 
       priceEur: money.nullish(), dueDate: day.nullish(), contractNo: t(40), contractDate: day.nullish(), contractUrl: t(500), payerBookingId: z.string().uuid().nullish(),
       seats: z.number().int().min(1).max(20).optional(),
       visaSubmitted: t(40), visaSubmittedAt: day.nullish(), visaReceived: z.boolean().optional(), visaReceivedAt: day.nullish(),
-      extraDays: t(500), accommodation: t(500), payMethod: t(500), comment: t(2000), contractChanges: t(4000),
+      extraDays: t(500), accommodation: t(500), flyFrom: t(200), route: t(2000), payMethod: t(500), comment: t(2000), contractChanges: t(4000),
     }).optional(),
   }));
   const pass = canSee(u.permissions, "passport");

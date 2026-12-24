@@ -263,7 +263,7 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 .deals-head { flex-wrap: nowrap; }
 .deals-head .pipe-chips { flex-wrap: nowrap; overflow-x: auto; min-width: 0; flex: 0 1 auto; scrollbar-width: none; }
 .deals-head .pipe-chips::-webkit-scrollbar { display: none; }
-.deals-head .search-trigger { flex: 0 1 260px; }
+.deals-head .search-trigger { flex: 0 20 260px; min-width: 150px; }
 .deals-head > .chip { flex: none; }
 .board { display: flex; gap: 12px; overflow-x: auto; margin: 0 -32px; padding: 0 32px 16px; flex: 1; min-height: 0; cursor: grab; user-select: none; }
 .board.grabbing, .board.grabbing * { cursor: grabbing !important; }
@@ -280,6 +280,13 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 .drop-end { height: 3px; border-radius: 2px; background: var(--accent); margin: 0 4px; flex-shrink: 0; }
 .deal-top { display: flex; align-items: center; gap: 10px; }
 .deal-title { font-weight: 600; }
+/* Зірочка «Обрані» */
+.star { border: 0; background: none; padding: 4px; margin: -4px; display: inline-grid; place-items: center; flex-shrink: 0; border-radius: var(--r-full); }
+.star svg { fill: none; stroke: var(--muted-soft); }
+.star:hover svg { stroke: var(--ink); }
+.star.on svg { fill: var(--warn); stroke: var(--warn); }
+.starred-list { margin-top: 16px; }
+.today-row.starred { grid-template-columns: 32px 260px minmax(0, 1fr) 96px 28px 26px; }
 .deal-last { font-size: var(--fs-13); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; overflow-wrap: anywhere; }
 /* Останнє слово за клієнтом: крапка і чорний текст, а не помаранчевий абзац */
 .deal-last.waiting { color: var(--ink); }
@@ -394,6 +401,21 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 .member-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .member-line > :first-child { flex: 1; min-width: 0; }
 .member-money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Дорога учасника */
+.route-line { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 10px; }
+.route-text { display: flex; gap: 8px; align-items: flex-start; background: none; border: 0; padding: 0; text-align: left; color: var(--ink); overflow-wrap: anywhere; }
+.route-text:not(:disabled):hover { text-decoration: underline; }
+.route-text svg { flex-shrink: 0; margin-top: 1px; color: var(--muted); }
+.route-legs { display: block; white-space: pre-line; }
+.route-files { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ticket { position: relative; display: inline-flex; }
+.ticket a { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; height: 48px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm); color: var(--ink); font-size: var(--fs-13); text-decoration: none; overflow: hidden; }
+.ticket a:has(img) { padding: 0; }
+.ticket img { width: 72px; height: 100%; object-fit: cover; }
+.ticket .icon-btn { position: absolute; top: -8px; right: -8px; }
+.route-form { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 12px; border-top: 1px solid var(--hairline-soft); }
+.route-form .field { margin: 0; }
+.route-acts { display: flex; gap: 8px; justify-content: flex-end; }
 .member-add { border: 1px dashed var(--border-strong); border-radius: var(--r-sm); padding: 12px; }
 .member-edit { border-top: 1px solid var(--hairline-soft); padding: 4px 12px 12px; display: flex; flex-direction: column; }
 .member-edit section { padding: 10px 0; border-bottom: 1px solid var(--hairline-soft); }

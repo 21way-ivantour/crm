@@ -7,6 +7,7 @@ import { cleanFilter, FilterButton, fq, type Filter } from "./FilterPanel";
 import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
 import { dateTime, eur, num, timeShort } from "./format";
 import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
+import { StarButton } from "./Stars";
 import type { Deal, Pipeline, UserLite } from "./types";
 import { invalidateRef, useData, useRef0, useStored } from "./useData";
 
@@ -14,7 +15,7 @@ type Card = {
   id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
   inquiryType: string | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
-  askedAt: string | null;
+  askedAt: string | null; starred: boolean;
 };
 type Column = { stageId: string; total: number; sum: number; cards: Card[] };
 type Board = { columns: Column[]; stamp: string };
@@ -35,11 +36,11 @@ export function DealsBoard() {
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   // «Непрочитані» і «Писали сьогодні» - кнопками над дошкою, «Мої» і «Чекають відповіді» - у вікні фільтрів (запис 140)
-  const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean }>("crm.deals.quick", {});
+  const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean; starred?: boolean }>("crm.deals.quick", {});
   const today = filter.activity === "today";
   const fullFilter: Filter = {
     ...filter, q: term || undefined,
-    ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}),
+    ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}), ...(quick.starred ? { starred: true } : {}),
   };
   const query = `pipeline=${pipe}&f=${fq(fullFilter)}`;
   // Скільки карток показано в колонках, які менеджер догорнув; нова воронка чи фільтр - знову з першої порції
@@ -148,6 +149,12 @@ export function DealsBoard() {
     reload();
   }
 
+  /** Зірочка видна одразу на всіх угодах людини; якщо відкриті «Обрані», знята картка зникне після перечитування */
+  function starCard(clientId: string, on: boolean, saved: boolean) {
+    if (saved) return reload();
+    if (data) setData({ stamp: "", columns: data.columns.map((c) => ({ ...c, cards: c.cards.map((x) => (x.clientId === clientId ? { ...x, starred: on } : x)) })) });
+  }
+
   function onPipelinesChanged(code?: string) {
     invalidateRef("/api/pipelines");
     reloadPipes();
@@ -164,6 +171,7 @@ export function DealsBoard() {
           {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>
         <span className="spacer" />
+        <button className={`chip star-chip ${quick.starred ? "active" : ""}`} aria-pressed={!!quick.starred} onClick={() => setQuick({ ...quick, starred: !quick.starred })}><Icon name="star" size={14} /> Обрані</button>
         <button className={`chip ${quick.unread ? "active" : ""}`} aria-pressed={!!quick.unread} onClick={() => setQuick({ ...quick, unread: !quick.unread })}>Непрочитані</button>
         <button className={`chip ${today ? "active" : ""}`} aria-pressed={today} onClick={() => setFilter(cleanFilter({ ...filter, activity: today ? undefined : "today" }))}>Писали сьогодні</button>
         <FilterButton value={filter} onChange={setFilter} pipelineCode={p?.code}
@@ -226,6 +234,7 @@ export function DealsBoard() {
                             {r.direction && <div className="small muted ellipsis">{r.direction}</div>}
                           </div>
                           {r.unreadCount > 0 && <span className="unread">{r.unreadCount}</span>}
+                          <StarButton clientId={r.clientId} on={r.starred} onChange={(on, saved) => starCard(r.clientId, on, saved)} />
                         </div>
                         {r.lastText && <div className={`deal-last ${r.askedAt ? "waiting" : ""}`} title={r.askedAt ? "Клієнт чекає відповіді" : undefined}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
                         <div className="deal-foot">

@@ -462,14 +462,16 @@ function EnrollForm({ deal, client, passport, departures, canPassport, onClose, 
 /** Угода клієнта (після авансу): учасники, оплати, паспорт і документи - в одному блоці, що згортається */
 function ClientDataBox({ deal, clientId, onChanged }: { deal: Deal; clientId: string; onChanged: () => void }) {
   const [open, setOpen] = useState(true);
+  // Квиток, доданий до маршруту, одразу видно і в документах
+  const [rev, setRev] = useState(0);
   return (
     <div className="fold">
       <button className="fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span>Дані клієнта й оплата</span><span className="fold-chev" aria-hidden>{open ? "−" : "+"}</span>
       </button>
       {open && <div className="fold-body">
-        <MembersBox dealId={deal.id} hasDeparture={!!deal.departureId} onChanged={onChanged} />
-        <DocumentsBox clientId={clientId} dealId={deal.id} />
+        <MembersBox dealId={deal.id} hasDeparture={!!deal.departureId} onChanged={() => { setRev(rev + 1); onChanged(); }} />
+        <DocumentsBox key={rev} clientId={clientId} dealId={deal.id} />
       </div>}
     </div>
   );

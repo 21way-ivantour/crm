@@ -15,6 +15,17 @@ const ALLOWED = /^(image\/(png|jpe?g|webp|gif|heic|heif)|application\/pdf|applic
 
 export type DocFileIn = { data: Buffer; name: string; type: string };
 
+/** Файли з форми завантаження (поле files) */
+export async function formFiles(fd: FormData): Promise<DocFileIn[]> {
+  const files: DocFileIn[] = [];
+  for (const f of fd.getAll("files")) {
+    if (!(f instanceof File) || !f.size) continue;
+    if (f.size > DOC_MAX_FILE) throw new AppError("too_large", `«${f.name}» завеликий (до 20 МБ)`);
+    files.push({ data: Buffer.from(await f.arrayBuffer()), name: f.name || "документ", type: f.type || "application/octet-stream" });
+  }
+  return files;
+}
+
 export async function listDocuments(ex: Executor, clientId: string) {
   const rows = await ex.select({ d: schema.clientDocuments, author: schema.users.fullName }).from(schema.clientDocuments)
     .leftJoin(schema.users, eq(schema.users.id, schema.clientDocuments.uploadedByUserId))

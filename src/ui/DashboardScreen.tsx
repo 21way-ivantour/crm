@@ -4,6 +4,7 @@ import { Empty, Modal } from "./components";
 import { PeriodPicker } from "./FilterPanel";
 import { eur, num, pct } from "./format";
 import { useTabs } from "./Shell";
+import { StarredList } from "./Stars";
 import type { Direction, Pipeline } from "./types";
 import { useData, useRef0 } from "./useData";
 
@@ -54,6 +55,8 @@ export function DashboardScreen() {
         <div className="card"><div className="small muted">Продажів (з авансом)</div><div className="stat">{num(tot.won)}</div></div>
         <div className="card"><div className="small muted">Виручка</div><div className="stat">{eur(tot.rev)}</div></div>
       </div>
+
+      <StarredList />
 
       <div className="card" style={{ marginTop: 16 }}>
         <h3 style={{ marginBottom: 12 }}>По напрямках</h3>

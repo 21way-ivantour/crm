@@ -276,7 +276,7 @@ async function clientInfo(ex: Executor, id: string) {
 }
 
 function bookingsOf(ex: Executor, clientId: string) {
-  return ex.execute(sql`select b.contract_no, dep.title as departure, dep.start_date, b.status, b.seats, b.price_eur, b.role, b.mismatch,
+  return ex.execute(sql`select b.contract_no, dep.title as departure, dep.start_date, b.status, b.seats, b.price_eur, b.role, b.fly_from, b.route, b.mismatch,
       (select json_agg(json_build_object('date', p.paid_at, 'type', p.type, 'eur', p.amount_eur) order by p.paid_at) from payments p where p.booking_id = b.id) as payments
     from bookings b left join departures dep on dep.id = b.departure_id where b.client_id = ${clientId}::uuid order by dep.start_date`);
 }

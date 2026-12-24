@@ -237,13 +237,18 @@ export async function placeOnBoard(ex: Executor, actor: Actor, dealId: string, s
   return { ok: true };
 }
 
+/** На клієнті угоди стоїть зірочка цього користувача */
+const starredBy = (userId: string) => sql`exists (select 1 from client_stars cs where cs.client_id = ${schema.deals.clientId} and cs.user_id = ${userId})`;
+
 type BoardFilter = { pipelineCode?: string; filter?: Filter };
 
 /** Умови дошки: відкриті угоди + закриті за останні 30 днів (якщо фільтр не задає статус чи дату), у межах прав користувача */
 async function boardConds(ex: Executor, user: { id: string; permissions: Permissions }, f: BoardFilter) {
   const conds: (SQL | undefined)[] = [isNull(schema.deals.deletedAt), ...dealFilterConds(f.filter ?? {})];
   if (f.pipelineCode) conds.push(eq(schema.deals.pipelineId, await pipelineId(ex, f.pipelineCode)));
-  if (!f.filter?.status?.length && !f.filter?.createdFrom) {
+  if (f.filter?.starred) conds.push(starredBy(user.id));
+  // Обраних видно й тоді, коли угоду закрили давно
+  if (!f.filter?.status?.length && !f.filter?.createdFrom && !f.filter?.starred) {
     conds.push(sql`(${schema.deals.status} = 'open' or coalesce(${schema.deals.closedAt}, ${schema.deals.lastActivityAt}) > now() - interval '30 days')`);
   }
   conds.push(...(await scopeConds(ex, user)));
@@ -255,7 +260,7 @@ export type BoardCard = {
   id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
   inquiryType: InquiryType | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
-  askedAt: string | null;
+  askedAt: string | null; starred: boolean;
 };
 export type BoardColumn = { stageId: string; total: number; sum: number; cards: BoardCard[] };
 
@@ -277,7 +282,7 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
         ${schema.clients.avatarUrl} as client_avatar, ${schema.deals.directionId} as direction_id, ${schema.deals.title} as title, ${schema.deals.inquiryType}::text as inquiry_type,
         ${schema.deals.amountEur} as amount_eur, ${schema.deals.advancePaidAt} as advance_paid_at, ${schema.deals.lastActivityAt} as last_activity_at,
         ${schema.deals.unreadCount} as unread_count, ${schema.deals.responsibleUserId} as responsible_user_id,
-        ${schema.deals.askedAt} as asked_at,
+        ${schema.deals.askedAt} as asked_at, ${starredBy(user.id)} as starred,
         row_number() over (partition by ${schema.deals.stageId} order by ${BOARD_ORDER}) as rn,
         count(*) over (partition by ${schema.deals.stageId}) as total,
         coalesce(sum(${schema.deals.amountEur}) filter (where ${schema.deals.advancePaidAt} is not null) over (partition by ${schema.deals.stageId}), 0) as sum
@@ -286,7 +291,7 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
     select x.id, x.stage_id as "stageId", x.client_id as "clientId", x.client_name as "clientName", x.client_avatar as "clientAvatar", dir.name as direction, x.title,
       x.inquiry_type as "inquiryType", x.amount_eur as "amountEur", x.advance_paid_at as "advancePaidAt", x.last_activity_at as "lastActivityAt",
       x.unread_count as "unreadCount", x.responsible_user_id as "responsibleUserId", lm.text as "lastText", lm.direction as "lastDir",
-      x.asked_at as "askedAt",
+      x.asked_at as "askedAt", x.starred,
       x.total::int as total, x.sum::float as sum
     from x left join directions dir on dir.id = x.direction_id
     left join lateral (
@@ -308,7 +313,8 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
 export async function dealsStamp(ex: Executor, user: { id: string; permissions: Permissions }, f: BoardFilter = {}) {
   const conds = await boardConds(ex, user, f);
   const [r] = await ex.select({
-    s: sql<string>`count(*) || ':' || coalesce(max(${schema.deals.updatedAt})::text, '') || ':' || coalesce(max(${schema.clients.updatedAt})::text, '') || ':' || coalesce(sum(${schema.deals.unreadCount}), 0)`,
+    s: sql<string>`count(*) || ':' || coalesce(max(${schema.deals.updatedAt})::text, '') || ':' || coalesce(max(${schema.clients.updatedAt})::text, '') || ':' || coalesce(sum(${schema.deals.unreadCount}), 0)
+      || ':' || (select count(*) || '.' || coalesce(max(cs.created_at)::text, '') from client_stars cs where cs.user_id = ${user.id})`,
   }).from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId)).where(and(...conds));
   return r?.s ?? "";
 }

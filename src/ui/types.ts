@@ -28,7 +28,7 @@ export type ClientCard = {
   identities: { identity: { id: string; username: string | null; displayName: string | null; externalUserId: string; isProvisional: boolean; avatarUrl?: string | null }; account: { id: string; name: string; platform: string } }[];
   deals: Deal[]; touchpoints: Touchpoint[]; tags: { code: string; name: string; color: string | null }[];
   merges: { id: string; mergedClientId: string; mergedName: string; reason: string; createdAt: string }[];
-  passport?: Passport | null; hasPassport?: boolean;
+  passport?: Passport | null; hasPassport?: boolean; starred?: boolean;
   kommo?: { id: number; pipeline: string; status: string; createdAt: string }[];
 };
 export type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };

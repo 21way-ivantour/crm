@@ -67,6 +67,14 @@ export async function assertBookingAccess(ex: Executor, user: U, bookingId: stri
   return bookingId;
 }
 
+/** Документ: доступна людина або угода, з якої його додали (квиток дружини в угоді чоловіка) */
+export async function assertDocumentAccess(ex: Executor, user: U, d: { clientId: string; dealId: string | null }) {
+  if (d.dealId) {
+    try { await assertDealAccess(ex, user, d.dealId); return; } catch { /* угода чужа - вирішує доступ до людини */ }
+  }
+  await assertClientAccess(ex, user, d.clientId);
+}
+
 /** Задача: своя, поставлена собою або по доступній людині */
 export async function assertTaskAccess(ex: Executor, user: U, taskId: string): Promise<string> {
   checkId(taskId, "Задачу");

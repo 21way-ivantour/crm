@@ -145,6 +145,10 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
   if (movedDealsFinal.length) await ex.update(schema.deals).set({ clientId: primaryId }).where(inArray(schema.deals.id, movedDealsFinal));
   if (addedTags.length) await ex.insert(schema.clientTags).values(addedTags.map((tagId) => ({ clientId: primaryId, tagId }))).onConflictDoNothing();
 
+  // Зірочки менеджерів: на приховану картку повертатись нікуди, тому вони переходять на головну
+  const addedStars = (await ex.execute(sql`insert into client_stars (user_id, client_id, created_at) select user_id, ${primaryId}::uuid, created_at from client_stars where client_id = ${mergedId}
+    on conflict do nothing returning user_id`) as unknown as { user_id: string }[]).map((r) => r.user_id);
+
   // Порожні поля головної картки заповнюємо з обʼєднаної
   const fill: Record<string, unknown> = {};
   for (const k of ["firstName", "lastName", "birthDate", "primaryPhone", "primaryEmail", "responsibleUserId"] as const) {
@@ -163,7 +167,7 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
     .where(or(and(eq(schema.duplicateSuggestions.clientA, primaryId), eq(schema.duplicateSuggestions.clientB, mergedId)),
       and(eq(schema.duplicateSuggestions.clientA, mergedId), eq(schema.duplicateSuggestions.clientB, primaryId))));
 
-  const snapshot = { identities, conversations, touchpoints, tasks, attachments, notes, bookings, reviews, documents, kommoContacts, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, filled: Object.keys(fill), before: p };
+  const snapshot = { identities, conversations, touchpoints, tasks, attachments, notes, bookings, reviews, documents, kommoContacts, movedContacts, movedDeals: movedDealsFinal, hiddenDeals, relinkedTouchpoints, addedTags, addedStars, filled: Object.keys(fill), before: p };
   const [rec] = await ex.insert(schema.clientMerges).values({ primaryClientId: primaryId, mergedClientId: mergedId, reason, byUserId: actor.userId, snapshot }).returning();
   await rereadChats(ex, [primaryId]);
   await audit(ex, actor, "client.merge", "client", primaryId, { mergedId, reason, mergeId: rec!.id });
@@ -177,7 +181,7 @@ async function rereadChats(ex: Executor, clientIds: string[]) {
 
 type MergeSnapshot = {
   identities: string[]; conversations: string[]; touchpoints: string[]; tasks: string[]; attachments: string[]; notes?: string[]; bookings?: string[]; reviews?: string[]; documents?: string[]; kommoContacts?: number[];
-  movedContacts: string[]; movedDeals: string[]; hiddenDeals: string[]; relinkedTouchpoints: { id: string; dealId: string }[]; addedTags: string[]; filled: string[];
+  movedContacts: string[]; movedDeals: string[]; hiddenDeals: string[]; relinkedTouchpoints: { id: string; dealId: string }[]; addedTags: string[]; addedStars?: string[]; filled: string[];
   before: Record<string, unknown>;
 };
 
@@ -206,6 +210,7 @@ export async function undoMerge(ex: Executor, actor: Actor, mergeId: string) {
   if (s.hiddenDeals.length) await ex.update(schema.deals).set({ deletedAt: null }).where(inArray(schema.deals.id, s.hiddenDeals));
   for (const t of s.relinkedTouchpoints ?? []) await ex.update(schema.touchpoints).set({ dealId: t.dealId }).where(eq(schema.touchpoints.id, t.id));
   if (s.addedTags.length) await ex.delete(schema.clientTags).where(and(eq(schema.clientTags.clientId, rec.primaryClientId), inArray(schema.clientTags.tagId, s.addedTags)));
+  if (s.addedStars?.length) await ex.delete(schema.clientStars).where(and(eq(schema.clientStars.clientId, rec.primaryClientId), inArray(schema.clientStars.userId, s.addedStars)));
   if (s.filled.length) {
     const restore: Record<string, unknown> = {};
     for (const k of s.filled) {

@@ -13,6 +13,7 @@ import { DeleteDealModal } from "./DealsBoard";
 import { dateTime, dayLabel, eur } from "./format";
 import { INQUIRY, PLATFORM } from "./labels";
 import { canDo, canExtra, useMe, useTabs } from "./Shell";
+import { StarButton } from "./Stars";
 import type { ClientCard, Deal, Duplicate, Message, UserLite } from "./types";
 import { emptySlots } from "../lib/quickFill";
 import { QuickReplies } from "./QuickReplies";
@@ -104,6 +105,7 @@ export function ClientWorkspace({ id, deal = null }: { id: string; deal?: string
               {phones.length > 0 && <> · {phones.join(", ")}</>}
             </div>
           </div>
+          <StarButton clientId={c.id} on={!!card.starred} size={22} onChange={(_, saved) => { if (saved) reload(); }} />
         </div>
         {igs.length > 0 && (
           <div className="chips">

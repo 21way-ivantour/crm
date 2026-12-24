@@ -29,6 +29,10 @@ async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { p
     .where(where).orderBy(asc(schema.bookings.contractNo), asc(schema.bookings.createdAt));
   const ids = rows.map((r) => r.b.id);
   const pays = ids.length ? await ex.select().from(schema.payments).where(inArray(schema.payments.bookingId, ids)).orderBy(asc(schema.payments.paidAt)) : [];
+  const people = [...new Set(rows.map((r) => r.c.id))];
+  const D = schema.clientDocuments;
+  const tickets = people.length ? await ex.select({ id: D.id, clientId: D.clientId, dealId: D.dealId, fileName: D.fileName, mime: D.mime }).from(D)
+    .where(and(inArray(D.clientId, people), eq(D.category, "Квитки"), isNull(D.deletedAt))).orderBy(asc(D.createdAt)) : [];
   const nameOf = new Map(rows.map((r) => [r.b.id, r.c.displayName]));
   const ownerIds = [...new Set(rows.map((r) => r.dealClientId).filter((x): x is string => !!x))];
   const owners = ownerIds.length ? await ex.select({ id: schema.clients.id, name: schema.clients.displayName }).from(schema.clients).where(inArray(schema.clients.id, ownerIds)) : [];
@@ -50,8 +54,9 @@ async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { p
       priceEur: b.priceEur, paidEur: paid.toFixed(2), balanceEur: b.status === "Відміна" ? "0.00" : (num(b.priceEur) - paid).toFixed(2), dueDate: b.dueDate,
       payerBookingId: b.payerBookingId, payerName: (b.payerBookingId && nameOf.get(b.payerBookingId)) || b.payerName,
       visaSubmitted: b.visaSubmitted, visaSubmittedAt: b.visaSubmittedAt, visaReceived: b.visaReceived, visaReceivedAt: b.visaReceivedAt,
-      extraDays: b.extraDays, accommodation: b.accommodation, payMethod: b.payMethod, comment: b.comment, contractChanges: b.contractChanges,
+      extraDays: b.extraDays, accommodation: b.accommodation, flyFrom: b.flyFrom, route: b.route, payMethod: b.payMethod, comment: b.comment, contractChanges: b.contractChanges,
       cancelledAt: b.cancelledAt, cancelReason: b.cancelReason, payments: ps, mismatch: b.mismatch,
+      tickets: tickets.filter((t) => t.clientId === c.id && (!t.dealId || t.dealId === b.dealId)).map(({ id, fileName, mime }) => ({ id, fileName, mime })),
     };
   });
 }
@@ -106,7 +111,7 @@ export type MemberPatch = {
     role?: string | null; account?: string | null; paymentScheme?: string | null; plan?: BookingPlan | null; priceEur?: string | null; dueDate?: string | null;
     contractNo?: string | null; contractDate?: string | null; contractUrl?: string | null; payerBookingId?: string | null; seats?: number;
     visaSubmitted?: string | null; visaSubmittedAt?: string | null; visaReceived?: boolean; visaReceivedAt?: string | null;
-    extraDays?: string | null; accommodation?: string | null; payMethod?: string | null; comment?: string | null; contractChanges?: string | null;
+    extraDays?: string | null; accommodation?: string | null; flyFrom?: string | null; route?: string | null; payMethod?: string | null; comment?: string | null; contractChanges?: string | null;
   };
 };
 
