@@ -57,8 +57,23 @@ run() {
   echo "Копію зроблено: $deals угод, $messages повідомлень"
 }
 
+# Копія бази перед оновленням CRM: лишаємо 10 останніх. Код завершення 1 зупиняє оновлення
+before_update() {
+  mkdir -p "$DIR/before-update"
+  rm -f "$DIR"/before-update/*.part
+  # Порожня база (перший запуск) - копіювати нічого
+  has=$(q -c "select to_regclass('public.deals') is not null") || { echo "База не відповідає"; return 1; }
+  [ "$has" = "t" ] || { echo "База порожня, копія не потрібна"; return 0; }
+  f="$DIR/before-update/$(date -u +%Y-%m-%d_%H-%M-%S).dump"
+  pg_dump -Fc -Z 6 -f "$f.part" && pg_restore -f /dev/null "$f.part" || { rm -f "$f.part"; echo "Копія перед оновленням не зробилась"; return 1; }
+  mv "$f.part" "$f"
+  ls -1 "$DIR"/before-update/*.dump | sort -r | tail -n +11 | while read -r old; do rm -f "$old"; done
+  echo "Копія перед оновленням: $f"
+}
+
 trap "exit 0" TERM INT
 mkdir -p "$DIR"
+if [ "${1:-}" = "before-update" ]; then before_update; exit $?; fi
 if [ "${1:-}" = "once" ]; then run; exit 0; fi
 while :; do
   [ "$(due 2>/dev/null)" = "1" ] && run

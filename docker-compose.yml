@@ -1,5 +1,7 @@
 # Запуск на сервері: docker compose up -d --build
-# Для тестової копії - окремий каталог з іншим COMPOSE_PROJECT_NAME, портом і базою (див. README).
+# Робоча CRM - https://crm.21way.com.ua. Каталог на сервері історично зветься ~/crm-test, база в ньому робоча (див. README).
+x-app-url: &app-url ${MAIN_URL:-https://crm.21way.com.ua}
+
 services:
   db:
     image: postgres:16-alpine
@@ -15,14 +17,32 @@ services:
       interval: 5s
       retries: 10
 
+  # Копія бази перед кожним оновленням: якщо вона не зробилась, міграції не запускаються і лишається попередня версія
+  before-update:
+    image: postgres:16-alpine
+    command: sh /backup.sh before-update
+    environment:
+      PGHOST: db
+      PGUSER: crm
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: crm
+    volumes:
+      - backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
   migrate:
     build: .
     command: sh -c "npx tsx scripts/migrate.ts && npx tsx scripts/seed.ts"
     env_file: .env
     environment:
       DATABASE_URL: postgres://crm:${POSTGRES_PASSWORD}@db:5432/crm
+      APP_URL: *app-url
     depends_on:
       db: { condition: service_healthy }
+      before-update: { condition: service_completed_successfully }
     restart: "no"
 
   app:
@@ -31,9 +51,12 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://crm:${POSTGRES_PASSWORD}@db:5432/crm
+      APP_URL: *app-url
       NODE_ENV: production
     ports:
-      - "127.0.0.1:${APP_PORT:-3000}:3000"
+      # 3000 - основна адреса crm.21way.com.ua, APP_PORT (3001) - колишня test-crm: на неї ще ведуть вебхуки й надіслані гайди
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${APP_PORT:-3001}:3000"
     volumes:
       - files:/app/storage
       - backups:/app/backups:ro
@@ -47,6 +70,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://crm:${POSTGRES_PASSWORD}@db:5432/crm
+      APP_URL: *app-url
       NODE_ENV: production
     volumes:
       - files:/app/storage
