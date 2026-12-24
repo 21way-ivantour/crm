@@ -131,6 +131,16 @@ export async function unipileListAccounts() {
   return out.map((a) => ({ id: String(a.id), name: str(a.name) ?? String(a.id), status: str(a.status), provider: String(a.provider ?? "telegram").toLowerCase(), initialSync: str(a?.initial_sync?.status) }));
 }
 
+export async function unipileListWebhooks(): Promise<{ id: string; url: string }[]> {
+  const b = await json(`/webhooks/endpoints/`);
+  return ((b?.data ?? []) as any[]).filter((w) => w?.id && typeof w?.url === "string").map((w) => ({ id: String(w.id), url: w.url }));
+}
+
+export async function unipileDeleteWebhook(id: string) {
+  const res = await unipileFetch(`/webhooks/endpoints/${enc(id)}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new Error(`Unipile ${res.status}: вебхук не видалено`);
+}
+
 /** Створює вебхук у Unipile на адресу CRM і повертає секрет для перевірки підпису */
 export async function unipileCreateWebhook(url: string) {
   const list = await json(`/webhooks/endpoints/`).catch(() => null);

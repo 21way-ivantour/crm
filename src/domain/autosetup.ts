@@ -5,23 +5,17 @@
  */
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
-import { getSecret, setSecret } from "../lib/settings";
-import { unipileCreateWebhook, unipileListAccounts } from "../connectors/unipileApi";
+import { getSecret } from "../lib/settings";
+import { unipileListAccounts } from "../connectors/unipileApi";
+import { moveWebhooks } from "./webhookMove";
 
 let last = 0;
 export async function runAutoSetup(force = false) {
   if (!force && Date.now() - last < 10 * 60_000) return 0;
   last = Date.now();
-  let changes = 0;
+  // Вебхуки посередників завжди ведуть на основну адресу CRM (запис 148)
+  let changes = await moveWebhooks().catch((e) => { console.error("Адреси вебхуків:", (e as Error).message); return 0; });
   if (await getSecret("UNIPILE_API_KEY")) {
-    const base = (process.env.APP_URL ?? "").replace(/\/$/, "");
-    if (base && !(await getSecret("UNIPILE_WEBHOOK_SECRET"))) {
-      try {
-        const w = await unipileCreateWebhook(`${base}/api/webhooks/unipile`);
-        await setSecret("UNIPILE_WEBHOOK_SECRET", w.secret, null);
-        changes++;
-      } catch (e) { console.error("Автопідключення вебхука Unipile:", (e as Error).message); }
-    }
     try {
       for (const a of await unipileListAccounts()) {
         const r = await db.insert(schema.channelAccounts).values({ provider: "unipile", platform: "telegram", externalId: a.id, name: `Telegram ${a.name}` })

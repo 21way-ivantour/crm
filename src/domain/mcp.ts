@@ -5,6 +5,7 @@
  */
 import { DEFAULT_ROLES, permissionsSchema } from "../lib/permissions";
 import { backupState } from "./backup";
+import { webhookState } from "./webhookMove";
 import { duplicatesState } from "./dupStats";
 import { namesakesState } from "./namesakes";
 import { inviteList } from "./invite";
@@ -27,7 +28,7 @@ async function crmStatus(ex: Executor) {
     from deals d join stages s on s.id = d.stage_id where d.status = 'open' and d.deleted_at is null`) as unknown as object[];
   const twins = await ex.execute(sql`select status, count(*)::int as n from duplicate_suggestions where reason like '%домовились про Telegram%' group by 1`);
   const [quick] = await ex.execute(sql`select count(*)::int as n from quick_replies`) as unknown as { n: number }[];
-  return { backup: await backupState(ex), deals, telegram_pairs: twins, quick_replies: quick?.n ?? 0, duplicates: await duplicatesState(ex), namesakes: await namesakesState(ex) };
+  return { backup: await backupState(ex), deals, telegram_pairs: twins, quick_replies: quick?.n ?? 0, duplicates: await duplicatesState(ex), namesakes: await namesakesState(ex), webhooks: await webhookState(ex) };
 }
 
 type Tool = { name: string; description: string; inputSchema: Json; run: (ex: Executor, a: Json) => Promise<unknown> };

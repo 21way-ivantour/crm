@@ -28,6 +28,10 @@ const common = [
 const nextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["postgres", "bcryptjs", "sharp"],
+  // Колишня адреса (запис 148): сторінки - на основну; вебхуки, коннектор Claude і гайди /g/… працюють на обох
+  async redirects() {
+    return [{ source: "/:path((?!api/|g/|_next/).*)", has: [{ type: "host", value: "test-crm.21way.com.ua" }], destination: "https://crm.21way.com.ua/:path", permanent: false }];
+  },
   async headers() {
     return [
       { source: "/:path*", headers: common },
