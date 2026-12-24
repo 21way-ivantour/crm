@@ -11,7 +11,7 @@ export type Filter = {
   directionIds?: string[]; tagCodes?: string[]; status?: ("open" | "won" | "lost")[];
   createdFrom?: string; createdTo?: string; msgFrom?: string; msgTo?: string; msgClientOnly?: boolean;
   utmSource?: string; utmMedium?: string; utmCampaign?: string; campaign?: string; geo?: string;
-  platforms?: string[]; unreadOnly?: boolean; waitingOnly?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
+  platforms?: string[]; accountIds?: string[]; unreadOnly?: boolean; waitingOnly?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
   activity?: Activity;
 };
 export type Activity = "today" | "yesterday" | "5d" | "7d" | "14d" | "30d";
@@ -31,6 +31,12 @@ function ActivitySelect({ value, onChange }: { value?: Activity; onChange: (v?: 
     </select>
   );
 }
+type Account = { id: string; platform: string; name: string };
+/** «Instagram ivantour.blog»; якщо назва вже починається з месенджера - без повтору */
+const accountLabel = (a: Account) => {
+  const p = PLATFORM[a.platform]?.name ?? a.platform;
+  return a.name.toLowerCase().startsWith(p.toLowerCase()) ? a.name : `${p} ${a.name}`;
+};
 type Tag = { code: string; name: string; group: string | null };
 export type FilterField = "pipeline" | "interest" | "customers" | "stages" | "responsible" | "source" | "direction" | "tags" | "status" | "created" | "messages" | "utm" | "platforms" | "unread" | "excluded";
 
@@ -166,12 +172,16 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
   const directions = useRef0<Direction[]>("/api/directions");
   const tags = useRef0<Tag[]>("/api/tags");
   const pipelines = useRef0<Pipeline[]>("/api/pipelines");
+  const accounts = useRef0<Account[]>(fields.includes("platforms") ? "/api/channels" : null);
   const pipe = pipelines?.find((p) => p.code === (pipelineCode ?? f.pipelineCode));
   const has = (x: FilterField) => fields.includes(x);
   const set = (patch: Partial<Filter>) => onChange(cleanFilter({ ...f, ...patch }));
   return (
     <>
       <div className="filter-grid">
+        {has("platforms") && <div className="field"><label className="label">Канал</label>
+          <Multi options={(accounts ?? []).map((a) => ({ v: a.id, label: accountLabel(a) }))} onChange={(v) => set({ accountIds: v, platforms: undefined })}
+            value={f.accountIds ?? (accounts ?? []).filter((a) => f.platforms?.includes(a.platform)).map((a) => a.id)} /></div>}
         {has("responsible") && <div className="field"><label className="label">Менеджер</label>
           <Multi options={(users ?? []).map((u) => ({ v: u.id, label: u.fullName }))} value={f.responsibleUserIds} onChange={(v) => set({ responsibleUserIds: v })} /></div>}
         {has("pipeline") && <div className="field"><label className="label">Воронка</label>
@@ -188,8 +198,6 @@ export function FilterBody({ value: f, onChange, fields, pipelineCode, onClose, 
           <Multi options={[...(directions ?? []).map((d) => ({ v: d.id, label: d.name })), { v: "none", label: "Не визначено" }]} value={f.directionIds} onChange={(v) => set({ directionIds: v })} /></div>}
         {has("tags") && <div className="field"><label className="label">Мітки</label>
           <Multi options={(tags ?? []).map((t) => ({ v: t.code, label: t.name }))} value={f.tagCodes} onChange={(v) => set({ tagCodes: v })} /></div>}
-        {has("platforms") && <div className="field"><label className="label">Канал</label>
-          <Multi options={["instagram", "messenger", "whatsapp", "telegram", "site", "email"].map((p) => ({ v: p, label: PLATFORM[p]!.name }))} value={f.platforms} onChange={(v) => set({ platforms: v })} /></div>}
         {has("status") && <div className="field"><label className="label">Стан угоди</label>
           <Multi options={[{ v: "open", label: "Відкрита" }, { v: "won", label: "Успішна" }, { v: "lost", label: "Відмова" }]} value={f.status} onChange={(v) => set({ status: v as Filter["status"] })} /></div>}
         {has("created") && <div className="field"><label className="label">Дата створення угоди</label>

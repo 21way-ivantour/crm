@@ -30,6 +30,8 @@ export const filterSchema = z.object({
   campaign: z.string().optional(),
   geo: z.string().optional(),
   platforms: list,
+  /** Наші акаунти, де була переписка: Instagram IvanTour і Instagram 21 WAY - окремо (запис 145) */
+  accountIds: list,
   unreadOnly: z.boolean().optional(),
   departureId: z.string().optional(),
   /** Показати лише контакти «Поза воронкою» */
@@ -126,6 +128,9 @@ export function clientLevel(f: Filter, opts: { responsibleOnClient?: boolean } =
   }
   if (nonEmpty(f.platforms)) {
     out.push(sql`exists (select 1 from conversations cv join channel_accounts ca on ca.id = cv.channel_account_id where cv.client_id = ${C.id} and ca.platform::text in (${inList(f.platforms!)}))`);
+  }
+  if (nonEmpty(f.accountIds)) {
+    out.push(sql`exists (select 1 from conversations cv where cv.client_id = ${C.id} and cv.last_message_at is not null and cv.channel_account_id::text in (${inList(f.accountIds!)}))`);
   }
   return out;
 }
