@@ -12,6 +12,7 @@ import { tryAutoMerge } from "./autolink";
 import { createClient, suggestDuplicate } from "./clients";
 import { dedupeConversations } from "./dedupe";
 import { looksLikeName, nickKey } from "./igNick";
+import { givenNameOnly } from "./namesakes";
 import { loadState, saveState } from "./syncState";
 
 const KEY = "archive_links";
@@ -118,7 +119,7 @@ export async function linkArchive(ex: Executor, limit = 150): Promise<{ linked: 
     where ai.external_user_id like 'archive:%' and length(regexp_replace(lower(ai.folder_name), '[^a-z0-9]', '', 'g')) >= 4`) as unknown as { a: string; b: string; folder: string; name: string | null; live_name: string | null }[];
   for (const p of clear(names.map((n) => ({ ...n, hits: 1 })))) {
     if (!looksLikeName(p.folder, p.name)) await merge(p.a, p.b, "нік Instagram з архіву");
-    else if (p.name && p.live_name && p.name.trim().toLowerCase() === p.live_name.trim().toLowerCase()) {
+    else if (p.name && p.live_name && !givenNameOnly(p.name) && p.name.trim().toLowerCase() === p.live_name.trim().toLowerCase()) {
       await suggestDuplicate(ex, p.a, p.b, "Те саме імʼя в архіві Instagram і в чаті");
       suggested++;
     }

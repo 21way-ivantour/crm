@@ -47,8 +47,8 @@ export async function measureDuplicates(ex: Executor) {
   return out;
 }
 
-/** Причина обʼєднання без дати й імені - щоб рахувати однакові разом */
-const WHY = sql.raw(`regexp_replace(g.reason, ':.*$', '')`);
+/** Причина обʼєднання без дати - щоб рахувати однакові разом */
+const WHY = sql.raw(`case when g.reason like 'Автозвʼязка:%' then g.reason else regexp_replace(g.reason, ':.*$', '') end`);
 
 /**
  * Зворотна помилка - різні люди в одній картці. У людини в одному нашому акаунті один чат, тому дві розмови архіву чи два живі
@@ -60,7 +60,7 @@ async function measureMerges(ex: Executor) {
   const glued = await ex.execute(sql`with k as (
       select i.client_id, i.channel_account_id as account, case when i.external_user_id like 'archive:%' then 'archive' when i.external_user_id like 'kommo:%' then 'kommo' else 'live' end as kind, count(distinct i.external_user_id) as n
       from channel_identities i join clients c on c.id = i.client_id and c.deleted_at is null group by 1, 2, 3
-    ) select a.platform::text as platform, k.kind, count(distinct k.client_id)::int as cards, max(k.n)::int as most, w.reasons
+    ) select a.platform::text as platform, k.kind, count(distinct k.client_id)::int as cards, max(k.n)::int as most, w.reasons, (array_agg(k.client_id::text order by k.n desc))[1:3] as examples
     from k join channel_accounts a on a.id = k.account
       left join lateral (select coalesce(string_agg(distinct ${WHY}, ' + '), 'без обʼєднань') as reasons from client_merges g where g.primary_client_id = k.client_id and g.undone_at is null) w on true
     where k.n > 1 group by 1, 2, 5 order by cards desc limit 40`) as unknown as object[];

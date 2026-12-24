@@ -11,6 +11,7 @@ import { normalizeEmail, normalizePhone, normalizeUsername } from "../lib/contac
 import { SYSTEM } from "./audit";
 import { clientByUsername } from "./bookings";
 import { addContact, createClient, resolveClientId, suggestDuplicate } from "./clients";
+import { givenNameOnly } from "./namesakes";
 import { createDeal } from "./deals";
 import { pipelineId, PIPELINES, STAGE, stageId } from "./refs";
 
@@ -202,16 +203,17 @@ export async function runKommoNameMatch(limit = 300) {
     limit ${limit}`) as unknown as { id: string }[];
   if (!batch.length) return 0;
   const ids = batch.map((b) => b.id);
-  const pairs = await db.execute(sql`select k.id as kid, array_agg(o.id::text) as others from clients k
+  const pairs = await db.execute(sql`select k.id as kid, k.display_name as name, array_agg(o.id::text) as others from clients k
     join clients o on o.id <> k.id and ${norm("o.display_name")} = ${norm("k.display_name")}
       and o.deleted_at is null and o.merged_into_id is null
       and exists (select 1 from conversations c where c.client_id = o.id and c.kind = 'direct')
     where k.id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) and length(btrim(k.display_name)) >= 4
       and k.display_name not in ('Клієнт з Kommo', 'Новий клієнт')
-    group by k.id`) as unknown as { kid: string; others: string[] }[];
+    group by k.id`) as unknown as { kid: string; name: string; others: string[] }[];
   let n = 0;
   for (const p of pairs) {
-    if (p.others.length !== 1) continue; // однакове імʼя в кількох людей - не пропонуємо навмання
+    // Саме лише імʼя без прізвища чи однакове імʼя в кількох людей - не пропонуємо навмання (запис 144)
+    if (p.others.length !== 1 || givenNameOnly(p.name)) continue;
     await suggestDuplicate(db, p.kid, p.others[0]!, "Те саме імʼя: угода з Kommo без переписки і переписка в месенджері");
     n++;
   }

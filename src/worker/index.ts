@@ -26,6 +26,7 @@ import { runOldMailings } from "../domain/mailing";
 import { dedupeConversations, dedupeRecent } from "../domain/dedupe";
 import { measureDuplicates } from "../domain/dupStats";
 import { foldKommoDeals } from "../domain/dealDups";
+import { splitNamesakes } from "../domain/namesakes";
 import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
 import { runTourBackfill } from "../domain/tours";
 import { runSignals, runSleeping } from "../domain/signals";
@@ -68,6 +69,8 @@ async function tick(n: number) {
       await fixFirstContact(db).then((k) => { if (k) console.log("Повторні звернення замість перших:", k); }).catch((e) => console.error("Повторні звернення:", e));
     }
   }
+  // Різні люди з однаковим імʼям, яких обʼєднали за хибною підказкою (запис 144), - один раз
+  if (n > 2 && n % 2 === 0) history += await splitNamesakes(db).catch((e) => { console.error("Тезки в одній картці:", e); return 0; });
   if (n % 5 === 3) history += await runOldMailings(db).catch((e) => { console.error("Минулі розсилки:", e); return 0; });
   if (n % 5 === 1) history += await runMissedMailings().catch((e) => { console.error("Розсилки без угод:", e); return 0; });
   // Дублі переписки (записи 80-81): розмови-дублі - раз на ~10 хв; повний прохід по повідомленнях - після запуску і раз на ~5 год
