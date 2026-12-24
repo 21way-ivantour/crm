@@ -3,10 +3,13 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../src/db/client";
 import { autoLinkClients } from "../src/domain/autolink";
 import { ARCHIVE, KOMMO, LIVE, matchCopies, type Copy } from "../src/domain/copies";
+import { mergeClients } from "../src/domain/clients";
 import { foldKommoDeals } from "../src/domain/dealDups";
 import { restoreDeal } from "../src/domain/deals";
 import { dedupeConversations, dedupeRecent } from "../src/domain/dedupe";
+import { measureDuplicates } from "../src/domain/dupStats";
 import { ingest } from "../src/domain/ingest";
+import { mcpHandle } from "../src/domain/mcp";
 import { pipelineId, stageId } from "../src/domain/refs";
 import { dealsOf, igMessage } from "./helpers";
 
@@ -106,5 +109,16 @@ describe("запис 141: дублі угод і карток", () => {
     expect(left).toHaveLength(2);
     expect(left.map((x) => x.id)).toContain(c.clientId);
     expect(await db.select().from(schema.deals).where(and(eq(schema.deals.status, "open"), isNull(schema.deals.deletedAt)))).toHaveLength(2);
+  });
+
+  it("два живі профілі одного акаунта в одній картці видно в стані CRM разом з причиною обʼєднання", async () => {
+    const a = await ingest(igMessage({ user: "k1", name: "Oleksandra", text: "Цікавить Перу" })), b = await ingest(igMessage({ user: "k2", name: "Oleksandra", text: "Добрий день" }));
+    await mergeClients(db, { userId: null }, a.clientId!, b.clientId!, "Те саме імʼя: угода з Kommo");
+    const r = await measureDuplicates(db);
+    expect(r.merges).toMatchObject([{ reason: "Те саме імʼя", by_person: false, undone: false, n: 1 }]);
+    expect(r.glued).toMatchObject([{ platform: "instagram", kind: "live", cards: 1, most: 2, reasons: "Те саме імʼя" }]);
+    const card = JSON.stringify(await mcpHandle(db, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_client", arguments: { client_id: a.clientId } } }));
+    expect(card).toContain("merged_cards");
+    expect(card).toContain("Те саме імʼя: угода з Kommo");
   });
 });

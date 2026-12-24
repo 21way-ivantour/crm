@@ -133,19 +133,21 @@ const TOOLS: Tool[] = [
         id = c?.id ?? null;
       }
       if (!id || !uuidRe.test(id)) throw new Error("Клієнта не знайдено");
-      const [client, kommo, channels, deals, bookings, messages] = await Promise.all([
+      const [client, kommo, channels, deals, bookings, messages, merged_cards] = await Promise.all([
         clientInfo(ex, id),
         kommoLeadsOf(ex, id),
-        ex.execute(sql`select a.platform::text as channel, a.name as account, i.username, i.display_name as name, i.external_user_id like 'archive:%' as from_archive
+        ex.execute(sql`select a.platform::text as channel, a.name as account, i.username, i.display_name as name, i.external_user_id like 'archive:%' as from_archive, i.external_user_id like 'kommo:%' as from_kommo, i.created_at
           from channel_identities i join channel_accounts a on a.id = i.channel_account_id where i.client_id = ${id}::uuid`),
         ex.execute(sql`select d.id, d.title, d.status, p.name as pipeline, st.name as stage, d.created_at, d.advance_paid_at from deals d join pipelines p on p.id = d.pipeline_id join stages st on st.id = d.stage_id where d.client_id = ${id}::uuid and d.deleted_at is null order by d.created_at`),
         bookingsOf(ex, id),
         messagesOf(ex, id, n(a.messages, 300, 1000)),
+        ex.execute(sql`select m.display_name as name, g.reason, coalesce(u.full_name, 'CRM') as by, g.created_at as at, g.undone_at from client_merges g join clients m on m.id = g.merged_client_id left join users u on u.id = g.by_user_id
+          where g.primary_client_id = ${id}::uuid order by g.created_at`),
       ]);
       // Чи вся стара переписка з Kommo вже в CRM - щоб не зробити висновок «раніше не спілкувались» з неповної історії
       const k = kommo.length ? await kommoPeopleStatus(ex) : null;
       const kommo_history = k && { stage: k.stage, read_back_to: k.messages_from, loaded_messages: k.texts_loaded, chats_left: k.talks_left, access_denied: k.historyDenied, error: k.error };
-      return { client, channels, deals, kommo_leads: kommo, kommo_history, bookings, messages };
+      return { client, channels, deals, merged_cards, kommo_leads: kommo, kommo_history, bookings, messages };
     },
   },
   {

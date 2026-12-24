@@ -41,9 +41,30 @@ export async function measureDuplicates(ex: Executor) {
     where x.deleted_at is null and x.created_at > now() - interval '400 days' group by 1, 2, 3 order by n desc limit 30`) as unknown as object[];
   const [folded] = await ex.execute(sql`select count(*)::int as n from deals where delete_reason like 'Копія з Kommo%'`) as unknown as { n: number }[];
   const [marked] = await ex.execute(sql`select count(*)::int as n from messages where coalesce(meta->>'dupOf', '') <> ''`) as unknown as { n: number }[];
-  const out = { at: new Date().toISOString(), messages, people, deals, folded_deals: folded?.n ?? 0, marked: marked?.n ?? 0 };
+  const merges = await measureMerges(ex);
+  const out = { at: new Date().toISOString(), messages, people, deals, folded_deals: folded?.n ?? 0, marked: marked?.n ?? 0, ...merges };
   await saveState(ex, KEY, out);
   return out;
+}
+
+/** Причина обʼєднання без дати й імені - щоб рахувати однакові разом */
+const WHY = sql.raw(`regexp_replace(g.reason, ':.*$', '')`);
+
+/**
+ * Зворотна помилка - різні люди в одній картці. У людини в одному нашому акаунті один чат, тому дві розмови архіву чи два живі
+ * профілі того самого акаунта в одній картці означають, що склеїли тезок. Рахуємо такі картки і чим саме їх склеєно.
+ */
+async function measureMerges(ex: Executor) {
+  const merges = await ex.execute(sql`select ${WHY} as reason, g.by_user_id is not null as by_person, g.undone_at is not null as undone, count(*)::int as n, min(g.created_at) as first, max(g.created_at) as last
+    from client_merges g group by 1, 2, 3 order by n desc limit 40`) as unknown as object[];
+  const glued = await ex.execute(sql`with k as (
+      select i.client_id, i.channel_account_id as account, case when i.external_user_id like 'archive:%' then 'archive' when i.external_user_id like 'kommo:%' then 'kommo' else 'live' end as kind, count(distinct i.external_user_id) as n
+      from channel_identities i join clients c on c.id = i.client_id and c.deleted_at is null group by 1, 2, 3
+    ) select a.platform::text as platform, k.kind, count(distinct k.client_id)::int as cards, max(k.n)::int as most, w.reasons
+    from k join channel_accounts a on a.id = k.account
+      left join lateral (select coalesce(string_agg(distinct ${WHY}, ' + '), 'без обʼєднань') as reasons from client_merges g where g.primary_client_id = k.client_id and g.undone_at is null) w on true
+    where k.n > 1 group by 1, 2, 5 order by cards desc limit 40`) as unknown as object[];
+  return { merges, glued };
 }
 
 export const duplicatesState = (ex: Executor) => loadState<Awaited<ReturnType<typeof measureDuplicates>>>(ex, KEY);
