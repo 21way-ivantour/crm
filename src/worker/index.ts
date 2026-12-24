@@ -24,6 +24,7 @@ import { runKommoPeople } from "../domain/kommoPeople";
 import { runMissedMailings } from "../domain/ingest";
 import { runOldMailings } from "../domain/mailing";
 import { dedupeConversations } from "../domain/dedupe";
+import { measureDuplicates } from "../domain/dupStats";
 import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
 import { runSignals, runSleeping } from "../domain/signals";
 import { runTelegramTwins } from "../domain/telegramTwins";
@@ -68,6 +69,7 @@ async function tick(n: number) {
   // Дублі переписки (записи 80-81): розмови-дублі - раз на ~10 хв; повний прохід по повідомленнях - після запуску і раз на ~5 год
   if (n % 300 === 45 || n === 20) await dedupeConversations(db, { messages: n === 20 || n % 9000 === 45 })
     .then((r) => { if (r.conversations || r.messages) console.log("Дублі переписки:", r); }).catch((e) => console.error("Дублі переписки:", e));
+  if (n === 22 || n % 9000 === 47) await measureDuplicates(db).catch((e) => console.error("Підрахунок дублів:", e));
   // Реклама за заготовленими текстами і напрямки угод (записи 83-84) - порціями, поки є що перевіряти
   if (n % 10 === 6) history += await runCtaBackfill(db).then((r) => r.checked).catch((e) => { console.error("Заготовлені тексти реклами:", e); return 0; });
   if (n % 10 === 9) history += await runDirectionBackfill(db).then((r) => r.checked).catch((e) => { console.error("Напрямки угод:", e); return 0; });
