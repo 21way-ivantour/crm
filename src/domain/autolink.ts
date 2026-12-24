@@ -9,6 +9,7 @@ import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
 import { SYSTEM } from "./audit";
 import { mergeClients, suggestDuplicate } from "./clients";
+import { looksLikeName, nickKey } from "./igNick";
 import { isPlaceholderName } from "./ingest";
 
 const PHONE = "однаковий телефон";
@@ -57,6 +58,29 @@ export async function autoLinkClients(ex: Executor, limit = 200) {
   return { merged, skipped };
 }
 
+export const SAME_ARCHIVE = "та сама переписка в архіві Instagram", SAME_KOMMO = "той самий чат у Kommo і в месенджері";
+type Profile = { client_id: string; account: string; platform: string; ext: string; username: string | null; folder: string | null; name: string | null };
+
+/** Профілі месенджерів цих карток: живі й розмови архіву. Тимчасові й заведені за текстами Kommo не рахуються - це не окремий чат */
+export async function profilesOf(ex: Executor, clientIds: string[]): Promise<(Profile & { id: string })[]> {
+  return await ex.execute(sql`select i.id, i.client_id, i.channel_account_id as account, a.platform::text as platform, i.external_user_id as ext, i.username, i.folder_name as folder, i.display_name as name
+    from channel_identities i join channel_accounts a on a.id = i.channel_account_id
+    where i.client_id in (${sql.join(clientIds.map((x) => sql`${x}::uuid`), sql`, `)}) and i.external_user_id not like 'kommo:%' and not i.is_provisional`) as unknown as (Profile & { id: string })[];
+}
+
+/**
+ * Дві різні людини (запис 144): у людини в одному нашому акаунті один чат, тож дві розмови архіву або два живі профілі того самого акаунта
+ * належать різним людям. Виняток - той самий справжній нік: людина видалила чат і написала знову.
+ */
+export function differentPeople(a: Profile[], b: Profile[]): boolean {
+  const past = (p: Profile) => p.ext.startsWith("archive:");
+  return a.some((x) => b.some((y) => {
+    if (x.account !== y.account || past(x) !== past(y) || x.ext === y.ext) return false;
+    if (past(x)) return nickKey(x.folder) !== nickKey(y.folder) || looksLikeName(x.folder, x.name) || looksLikeName(y.folder, y.name);
+    return x.platform === "telegram" || (!!x.username && !!y.username && x.username.toLowerCase() !== y.username.toLowerCase());
+  }));
+}
+
 const words = (name: string) => name.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
 /** Імена не суперечать: спільне слово або в однієї з карток замість імені нік чи телефон */
 const sameName = (x: string, y: string) => isPlaceholderName(x) || isPlaceholderName(y) || !words(x).length || !words(y).length || words(x).some((w) => words(y).includes(w));
@@ -78,6 +102,11 @@ export async function tryAutoMerge(ex: Executor, a: string, b: string, why: stri
   if (info.length !== 2) return null;
   const [x, y] = info as [typeof info[0], typeof info[0]];
   if (x.undone || x.child || y.child || x.excluded_at || y.excluded_at || (x.sheet && y.sheet && x.sheet !== y.sheet)) return null;
+  if (why === SAME_ARCHIVE || why === SAME_KOMMO) {
+    // Однакова розсилка в ту саму секунду двом людям - не «та сама переписка»
+    const all = await profilesOf(ex, [a, b]);
+    if (differentPeople(all.filter((p) => p.client_id === a), all.filter((p) => p.client_id === b))) return null;
+  }
   if (why === PHONE && x.kommo && y.kommo && x.kommo !== y.kommo && !sameName(x.name, y.name)) {
     await suggestDuplicate(ex, x.id, y.id, "Однаковий телефон, але імена різні");
     return null;

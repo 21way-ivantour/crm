@@ -18,7 +18,7 @@ import type { MessageEvent } from "../connectors/types";
 import { normalizeEmail, normalizePhone } from "../lib/contacts";
 import { getSecret } from "../lib/settings";
 import { SYSTEM } from "./audit";
-import { tryAutoMerge } from "./autolink";
+import { SAME_KOMMO, tryAutoMerge } from "./autolink";
 import { addContact, createClient, resolveClientId } from "./clients";
 import { isStub, KOMMO, matchCopies, RANK, type Copy } from "./copies";
 import { applyEvent, isPlaceholderName } from "./ingest";
@@ -319,7 +319,7 @@ async function bindContact(ex: Executor, client: string, k: { contactId: number;
   let clientId = await resolveClientId(ex, client);
   const owner = k.clientId ? await resolveClientId(ex, k.clientId) : null;
   if (owner && owner !== clientId) {
-    const merged = await tryAutoMerge(ex, owner, clientId, "той самий чат у Kommo і в месенджері");
+    const merged = await tryAutoMerge(ex, owner, clientId, SAME_KOMMO);
     if (!merged) return false;
     clientId = merged;
   }

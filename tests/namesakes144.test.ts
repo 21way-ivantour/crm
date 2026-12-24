@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "../src/db/client";
 import { mergeClients, suggestDuplicate } from "../src/domain/clients";
 import { recordFieldChanges, SYSTEM } from "../src/domain/audit";
+import { SAME_ARCHIVE, tryAutoMerge } from "../src/domain/autolink";
 import { ingest } from "../src/domain/ingest";
 import { givenNameOnly, splitNamesakes } from "../src/domain/namesakes";
 import { dealsOf, igMessage } from "./helpers";
@@ -81,9 +82,28 @@ describe("запис 144: тезки в одній картці", () => {
   });
 
   it("два живі чати одного акаунта - різні люди, навіть якщо імʼя з прізвищем однакове", async () => {
-    const a = await person("a", "Олена Коваль", "Цікавить Перу"), b = await person("b", "Олена Коваль", "Цікавить Перу");
+    const a = await person("a", "Олена Коваль", "Цікавить Перу", { username: "olena.k" }), b = await person("b", "Олена Коваль", "Цікавить Перу", { username: "kovalolena" });
     await mergeClients(db, SYSTEM, a, b, WHY);
     await run();
     expect(await alive()).toEqual([a, b].sort());
+  });
+
+  it("автозвʼязка: дві розмови архіву в одній картці розділяються, а нова така склейка не відбувається", async () => {
+    const live = await person("a", "Анна", "Цікавить Перу");
+    const account = (await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.externalId, "ig-1") }))!;
+    const archived = async (n: number, folder: string) => {
+      const [c] = await db.insert(schema.clients).values({ displayName: "Анна" }).returning();
+      await db.insert(schema.channelIdentities).values({ clientId: c!.id, channelAccountId: account.id, externalUserId: `archive:${n}`, folderName: folder, displayName: "Анна" });
+      return c!.id;
+    };
+    const own = await archived(1, "anna"), other = await archived(2, "anna"), third = await archived(3, "anna");
+    await mergeClients(db, SYSTEM, live, own, `Автозвʼязка: ${SAME_ARCHIVE}`);
+    await mergeClients(db, SYSTEM, live, other, `Автозвʼязка: ${SAME_ARCHIVE}`);
+    expect(await tryAutoMerge(db, live, third, SAME_ARCHIVE)).toBeNull();
+    await run();
+    expect(await alive()).toEqual([live, other, third].sort());
+    // Та сама людина з тим самим справжнім ніком - одна картка
+    const nick1 = await archived(4, "anna.trip_7"), nick2 = await archived(5, "anna.trip_7");
+    expect(await tryAutoMerge(db, nick1, nick2, SAME_ARCHIVE)).not.toBeNull();
   });
 });

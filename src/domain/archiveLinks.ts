@@ -8,7 +8,7 @@
 import { eq, sql } from "drizzle-orm";
 import { db, schema, type Executor } from "../db/client";
 import { SYSTEM } from "./audit";
-import { tryAutoMerge } from "./autolink";
+import { SAME_ARCHIVE, tryAutoMerge } from "./autolink";
 import { createClient, suggestDuplicate } from "./clients";
 import { dedupeConversations } from "./dedupe";
 import { looksLikeName, nickKey } from "./igNick";
@@ -109,7 +109,7 @@ export async function linkArchive(ex: Executor, limit = 150): Promise<{ linked: 
     where a.external_id ~ '^(archive|kommo):' and a.merged_into_id is null and a.client_id is not null
     group by 1, 2`) as unknown as Pair[];
   for (const p of clear(same)) {
-    if (p.hits > 1 || p.has_in || p.len >= 12) await merge(p.a, p.b, "та сама переписка в архіві Instagram");
+    if (p.hits > 1 || p.has_in || p.len >= 12) await merge(p.a, p.b, SAME_ARCHIVE);
   }
   // Нік у назві папки
   const names = await ex.execute(sql`select distinct ai.client_id as a, li.client_id as b, ai.folder_name as folder, ai.display_name as name, li.display_name as live_name

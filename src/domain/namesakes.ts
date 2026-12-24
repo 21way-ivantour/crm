@@ -1,12 +1,14 @@
 /**
- * Тезки в одній картці (запис 144). Підказка «Те саме імʼя» пропонувала обʼєднати угоду з Kommo з людиною з чату, навіть коли збігалось саме
+ * Різні люди в одній картці (запис 144). Підказка «Те саме імʼя» пропонувала обʼєднати угоду з Kommo з людиною з чату, навіть коли збігалось саме
  * лише імʼя без прізвища. Після масового «Обʼєднати» в одну картку потрапляли різні Олександри і Тетяни, а далі на неї лягали й нові чати.
  * Один раз розділяємо такі картки: кожна людина повертається зі своїм чатом і угодою. Не чіпаємо обʼєднання, які підтверджує сама переписка,
  * і ті, де імʼя з прізвищем збіглось і нічого йому не суперечить. Розділене повторно не склеюється і знову не пропонується.
+ * Другий прохід - автозвʼязка за «тією самою перепискою»: однакова розсилка в ту саму секунду двом людям теж виглядала як один чат.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { recordFieldChanges, SYSTEM } from "./audit";
+import { differentPeople, profilesOf, SAME_ARCHIVE, SAME_KOMMO } from "./autolink";
 import { mergeClients, resolveClientId, undoMerge } from "./clients";
 import { markCopies } from "./copies";
 import { createDeal, findOpenDeal } from "./deals";
@@ -17,8 +19,9 @@ import { loadDirections } from "./touchpoints";
 
 const KEY = "namesakes";
 const REASON = "Те саме імʼя%";
-type State = { hints?: number; before?: string; split?: number; done?: boolean };
-type Merge = { id: string; primary: string; merged: string; name: string; at: string; contacts: number[]; same_name: number; other_chat: boolean };
+type Pass = { before?: string; split?: number; done?: boolean };
+type State = Pass & { hints?: number; auto?: Pass };
+type Merge = { id: string; primary: string; merged: string; now: string; name: string; reason: string; at: string; contacts: number[]; identities: string[]; same_name: number };
 
 /** «Oleksandra», «Олена 🌸» - саме імʼя; «Олена Коваль», «olena.travel» - ні */
 export function givenNameOnly(name: string | null | undefined): boolean {
@@ -29,35 +32,42 @@ export function givenNameOnly(name: string | null | undefined): boolean {
 const uuids = (ids: string[]) => sql`array[${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)}]::uuid[]`;
 const KIND = (a: string) => sql.raw(`case when ${a}.external_user_id like 'archive:%' then 'archive' when ${a}.external_user_id like 'kommo:%' then 'kommo' else 'live' end`);
 
-/** Крок розділення: спершу закриває хибні підказки, далі йде від останнього обʼєднання до першого. Повертає, скільки обʼєднань переглянуто */
+/** Крок розділення: хибні підказки, потім обʼєднання за імʼям, потім автозвʼязка - від останнього до першого. Повертає, скільки переглянуто */
 export async function splitNamesakes(ex: Executor, limit = 40): Promise<number> {
   const st = await loadState<State>(ex, KEY);
-  if (st.done) return 0;
+  if (st.done && st.auto?.done) return 0;
   if (st.hints == null) { await saveState(ex, KEY, { ...st, hints: await closeNameHints(ex) }); return 1; }
-  const rows = await ex.execute(sql`select g.id, g.created_at::text as at from client_merges g where g.undone_at is null and g.reason like ${REASON}
-    and g.created_at < ${st.before ?? "infinity"}::timestamptz order by g.created_at desc limit ${limit}`) as unknown as { id: string; at: string }[];
+  const pass: Pass = (st.done ? st.auto : st) ?? {};
+  // Автозвʼязок тисячі - дивимось лише картки, де в одному акаунті більше одного чату
+  const scope = !st.done ? sql`g.reason like ${REASON}` : sql`g.reason in (${`Автозвʼязка: ${SAME_ARCHIVE}`}, ${`Автозвʼязка: ${SAME_KOMMO}`}) and exists (
+      select 1 from channel_identities i where i.client_id = coalesce(p.merged_into_id, p.id) and i.external_user_id not like 'kommo:%' group by i.channel_account_id, i.external_user_id like 'archive:%' having count(*) > 1)`;
+  const rows = await ex.execute(sql`select g.id, g.created_at::text as at from client_merges g join clients p on p.id = g.primary_client_id where g.undone_at is null and ${scope}
+    and g.created_at < ${pass.before ?? "infinity"}::timestamptz order by g.created_at desc limit ${limit}`) as unknown as { id: string; at: string }[];
   let split = 0;
   for (const r of rows) {
     // Збій на одній картці не зупиняє решту
-    const ok = await ex.transaction((tx) => splitOne(tx, r.id)).catch((e) => { console.error("Тезки, картку не розділено:", r.id, (e as Error).message); return false; });
+    const ok = await ex.transaction((tx) => splitOne(tx, r.id)).catch((e) => { console.error("Різні люди, картку не розділено:", r.id, (e as Error).message); return false; });
     if (ok) split++;
   }
-  await saveState(ex, KEY, { ...st, split: (st.split ?? 0) + split, before: rows.at(-1)?.at ?? st.before, done: rows.length < limit });
-  return rows.length;
+  const next: Pass = { split: (pass.split ?? 0) + split, before: rows.at(-1)?.at ?? pass.before, done: rows.length < limit };
+  await saveState(ex, KEY, st.done ? { ...st, auto: next } : { ...st, ...next });
+  return rows.length || 1;
 }
 
 export const namesakesState = (ex: Executor) => loadState<State>(ex, KEY);
 
 async function splitOne(ex: Executor, id: string): Promise<boolean> {
-  const [g] = await ex.execute(sql`select g.id, g.primary_client_id as primary, g.merged_client_id as merged, m.display_name as name, g.created_at::text as at,
+  const [g] = await ex.execute(sql`select g.id, g.primary_client_id as primary, g.merged_client_id as merged, coalesce(p.merged_into_id, p.id) as now, m.display_name as name, g.reason, g.created_at::text as at,
+      array(select jsonb_array_elements_text(coalesce(g.snapshot->'identities', '[]'::jsonb))) as identities,
       (select coalesce(array_agg(distinct x), '{}') from (select v::int as x from jsonb_array_elements_text(coalesce(g.snapshot->'kommoContacts', '[]'::jsonb)) v
         union select (m.custom_fields->>'kommoContactId')::int where m.custom_fields->>'kommoContactId' ~ '^[0-9]{1,9}$') c) as contacts,
-      (select count(*) from kommo_contacts k where lower(btrim(k.name)) = lower(btrim(m.display_name)))::int as same_name,
-      -- У людини в одному нашому акаунті один чат: другий такий самий означає другу людину
-      exists (select 1 from channel_identities x join channel_identities y on y.client_id = x.client_id and y.channel_account_id = x.channel_account_id and y.external_user_id <> x.external_user_id
-        and ${KIND("y")} = ${KIND("x")} and not (g.snapshot->'identities' ? y.id::text) where g.snapshot->'identities' ? x.id::text and x.external_user_id not like 'kommo:%') as other_chat
-    from client_merges g join clients m on m.id = g.merged_client_id where g.id = ${id} and g.undone_at is null`) as unknown as Merge[];
-  if (!g || !(g.other_chat || (givenNameOnly(g.name) && g.same_name > 1))) return false;
+      (select count(*) from kommo_contacts k where lower(btrim(k.name)) = lower(btrim(m.display_name)))::int as same_name
+    from client_merges g join clients m on m.id = g.merged_client_id join clients p on p.id = g.primary_client_id where g.id = ${id} and g.undone_at is null`) as unknown as Merge[];
+  if (!g) return false;
+  const profiles = await profilesOf(ex, [g.now]), theirs = profiles.filter((p) => g.identities.includes(p.id));
+  const twoChats = differentPeople(theirs, profiles.filter((p) => !g.identities.includes(p.id)));
+  const byName = g.reason.startsWith("Те саме імʼя");
+  if (!twoChats && !(byName && givenNameOnly(g.name) && g.same_name > 1)) return false;
   // Чати цієї людини за Kommo. Якщо такий чат був у головній картці ще до обʼєднання - це справді одна людина
   const own = sql.join(g.contacts.map((x) => sql`${x}::int`), sql`, `);
   const chats = g.contacts.length ? await ex.execute(sql`select distinct c.id, c.identity_id as identity, c.created_at > ${g.at}::timestamptz as later,
@@ -67,7 +77,7 @@ async function splitOne(ex: Executor, id: string): Promise<boolean> {
         union select o.id from kommo_talks t join conversations o on o.external_id = 'kommo:' || t.chat_id where t.contact_id in (${own})
       ) x join conversations c on c.id = x.id
     where g.id = ${id} and c.kind = 'direct' and c.client_id is not null and c.client_id <> g.merged_client_id and not (g.snapshot->'conversations' ? c.id::text)`) as unknown as { id: string; identity: string | null; later: boolean; came_with: string | null }[] : [];
-  if (!g.other_chat && chats.some((c) => !c.later && !c.came_with)) return false;
+  if (!twoChats && chats.some((c) => !c.later && !c.came_with)) return false;
 
   // Картки, які приєднались пізніше через чат саме цієї людини, переходять до неї
   const follow = [...new Set(chats.flatMap((c) => (c.came_with ? [c.came_with] : [])))];
