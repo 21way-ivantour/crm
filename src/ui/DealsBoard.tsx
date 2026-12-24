@@ -3,8 +3,7 @@ import { useEffect, useRef, useState, type DragEvent, type MouseEvent as RMouseE
 import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, Modal, SourcePill, toast } from "./components";
 import { LostReasonModal } from "./ClientDealPanel";
-import { stepDay, stepLate } from "./StepField";
-import { ACTIVITY, FilterButton, fq, PresetSelect, type Activity, type Filter } from "./FilterPanel";
+import { cleanFilter, FilterButton, fq, type Filter } from "./FilterPanel";
 import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
 import { dateTime, eur, num, timeShort } from "./format";
 import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
@@ -15,7 +14,7 @@ type Card = {
   id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
   inquiryType: string | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
-  askedAt: string | null; nextStepAt: string | null; nextStepText: string | null; nextStepAuto: boolean;
+  askedAt: string | null;
 };
 type Column = { stageId: string; total: number; sum: number; cards: Card[] };
 type Board = { columns: Column[]; stamp: string };
@@ -35,12 +34,12 @@ export function DealsBoard() {
   const [q, setQ] = useStored("crm.deals.q", "");
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
-  // Швидкі фільтри, що переїхали з «Чатів» (запис 26)
-  const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean; step?: boolean }>("crm.deals.quick", {});
-  const preset = quick.unread ? "unread" as const : quick.waiting ? "waiting" as const : quick.step ? "step" as const : filter.activity;
+  // «Непрочитані» і «Писали сьогодні» - кнопками над дошкою, «Мої» і «Чекають відповіді» - у вікні фільтрів (запис 140)
+  const [quick, setQuick] = useStored<{ mine?: boolean; unread?: boolean; waiting?: boolean }>("crm.deals.quick", {});
+  const today = filter.activity === "today";
   const fullFilter: Filter = {
     ...filter, q: term || undefined,
-    ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}), ...(quick.step ? { stepDue: true } : {}),
+    ...(quick.mine ? { responsibleUserIds: [me.id] } : {}), ...(quick.unread ? { unreadOnly: true } : {}), ...(quick.waiting ? { waitingOnly: true } : {}),
   };
   const query = `pipeline=${pipe}&f=${fq(fullFilter)}`;
   // Скільки карток показано в колонках, які менеджер догорнув; нова воронка чи фільтр - знову з першої порції
@@ -165,14 +164,13 @@ export function DealsBoard() {
           {canSetup && <button className="chip" onClick={() => setNewPipe(true)} title="Створити нову воронку"><Icon name="plus" size={14} /></button>}
         </div>
         <span className="spacer" />
-        <PresetSelect value={preset} onChange={(v) => {
-          setQuick({ mine: quick.mine, ...(v && !ACTIVITY.some((a) => a.v === v) ? { [v]: true } : {}) });
-          setFilter({ ...filter, activity: ACTIVITY.some((a) => a.v === v) ? v as Activity : undefined });
-        }} />
+        <button className={`chip ${quick.unread ? "active" : ""}`} aria-pressed={!!quick.unread} onClick={() => setQuick({ ...quick, unread: !quick.unread })}>Непрочитані</button>
+        <button className={`chip ${today ? "active" : ""}`} aria-pressed={today} onClick={() => setFilter(cleanFilter({ ...filter, activity: today ? undefined : "today" }))}>Писали сьогодні</button>
         <FilterButton value={filter} onChange={setFilter} pipelineCode={p?.code}
           search={{ value: q, onChange: setQ, placeholder: "Пошук: імʼя, телефон, @нік" }}
           quick={<>
             <button className={`chip ${quick.mine ? "active" : ""}`} onClick={() => setQuick({ ...quick, mine: !quick.mine })}>Мої</button>
+            <button className={`chip ${quick.waiting ? "active" : ""}`} onClick={() => setQuick({ ...quick, waiting: !quick.waiting })}>Чекають відповіді</button>
           </>}
           footerExtra={isAdmin(me) ? <button className="btn btn-ghost" onClick={() => setTrash(true)}><Icon name="trash" size={14} /> Видалені угоди</button> : null}
           fields={["responsible", "stages", "source", "direction", "tags", "status", "created", "messages", "utm", "platforms"]} />
@@ -230,9 +228,6 @@ export function DealsBoard() {
                           {r.unreadCount > 0 && <span className="unread">{r.unreadCount}</span>}
                         </div>
                         {r.lastText && <div className={`deal-last ${r.askedAt ? "waiting" : ""}`} title={r.askedAt ? "Клієнт чекає відповіді" : undefined}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
-                        {r.nextStepAt && (!r.nextStepAuto || stepDay(r.nextStepAt) === "сьогодні" || stepLate(r.nextStepAt)) && (
-                          <div className={`deal-step ${stepLate(r.nextStepAt) ? "late" : ""}`}><Icon name="clock" size={14} /><span className="ellipsis">{stepDay(r.nextStepAt)}{r.nextStepText ? ` · ${r.nextStepText}` : " · нагадати"}</span></div>
-                        )}
                         <div className="deal-foot">
                           <SourcePill type={r.inquiryType} />
                           {r.amountEur && r.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.amountEur)}</span>}

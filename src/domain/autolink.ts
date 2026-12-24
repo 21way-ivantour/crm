@@ -28,6 +28,16 @@ export async function autoLinkClients(ex: Executor, limit = 200) {
       limit ${limit}`) as unknown as { a: string; b: string }[];
     pairs.push(...rows.map((r) => ({ ...r, why: platform === "telegram" ? "однаковий нік Telegram" : "однаковий нік Instagram" })));
   }
+  // Один нік у двох наших акаунтах - дві картки тієї самої людини (запис 141). Архів не беремо: там замість ніка імʼя латиницею
+  const nicks = await ex.execute(sql`select distinct least(x.client_id, y.client_id) as a, greatest(x.client_id, y.client_id) as b, ax.platform::text as platform
+    from channel_identities x join channel_accounts ax on ax.id = x.channel_account_id
+    join channel_identities y on lower(y.username) = lower(x.username) and y.client_id <> x.client_id
+    join channel_accounts ay on ay.id = y.channel_account_id and ay.platform = ax.platform
+    join clients cx on cx.id = x.client_id join clients cy on cy.id = y.client_id
+    where ax.platform in ('telegram', 'instagram') and coalesce(x.username, '') <> '' and cx.deleted_at is null and cy.deleted_at is null
+      and x.external_user_id !~ '^(archive|kommo):' and y.external_user_id !~ '^(archive|kommo):'
+    limit ${limit}`) as unknown as { a: string; b: string; platform: string }[];
+  pairs.push(...nicks.map((r) => ({ a: r.a, b: r.b, why: r.platform === "telegram" ? "однаковий нік Telegram" : "однаковий нік Instagram" })));
   // Телефон з профілю, таблиці, Kommo або внесений менеджером (не випадково згаданий у тексті)
   const phones = await ex.execute(sql`select distinct least(x.client_id, y.client_id) as a, greatest(x.client_id, y.client_id) as b
     from client_contacts x join client_contacts y on y.kind = 'phone' and y.value = x.value and y.client_id <> x.client_id

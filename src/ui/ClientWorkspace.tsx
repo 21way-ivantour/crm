@@ -133,7 +133,7 @@ export function ClientWorkspace({ id, deal = null }: { id: string; deal?: string
 
         {isClient && <ReviewsCard clientId={c.id} dealId={currentDeal?.id ?? null} canEdit={canEdit} />}
 
-        <MarketingCard card={card} deal={currentDeal} analytics={canDo(me, "analytics")} onOpenDeal={setFocusDeal} />
+        <MarketingCard card={card} deal={currentDeal} analytics={canDo(me, "analytics")} canEdit={canDo(me, "deals", "edit")} onOpenDeal={setFocusDeal} onChanged={reload} />
 
         {card.merges.length > 0 && (
           <div className="card">
@@ -677,16 +677,27 @@ function ExcludeModal({ clientId, name, onClose, onDone }: { clientId: string; n
  * Маркетинг (запис 98): усе про походження людини в одному блоці, згорнутому за замовчуванням -
  * джерело, створено, перша відповідь, реклама з превʼю, шлях клієнта і вартість залучення.
  */
-function MarketingCard({ card, deal, analytics, onOpenDeal }: { card: ClientCard; deal?: Deal; analytics: boolean; onOpenDeal: (id: string) => void }) {
+function MarketingCard({ card, deal, analytics, canEdit, onOpenDeal, onChanged }: { card: ClientCard; deal?: Deal; analytics: boolean; canEdit: boolean; onOpenDeal: (id: string) => void; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const first = [...card.touchpoints].sort((a, b) => +new Date(a.occurredAt) - +new Date(b.occurredAt))[0];
+  const threads = deal?.inquiryType === "threads";
+  const [busy, setBusy] = useState(false);
+  async function toggleThreads() {
+    if (!deal) return;
+    setBusy(true);
+    try { await api(`/api/deals/${deal.id}/threads`, { body: { on: !threads } }); toast(threads ? "Джерело повернуто" : "Джерело: Threads"); }
+    catch (e) { toast((e as ApiError).message, true); }
+    setBusy(false);
+    onChanged();
+  }
   return (
     <div className="card">
       <div className="fold">
         <button className="fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-          <span>Маркетинг{!open && first ? <span className="small muted" style={{ fontWeight: 400 }}> · {INQUIRY[first.inquiryType] ?? first.inquiryType}, {new Date(first.occurredAt).toLocaleDateString("uk-UA")}</span> : null}</span>
+          <span>Маркетинг{!open && first ? <span className="small muted" style={{ fontWeight: 400 }}> · {INQUIRY[threads ? "threads" : first.inquiryType] ?? first.inquiryType}, {new Date(first.occurredAt).toLocaleDateString("uk-UA")}</span> : null}</span>
           <span className="fold-chev" aria-hidden>{open ? "−" : "+"}</span>
         </button>
+        {deal && canEdit && <button className={`chip threads-chip ${threads ? "active" : ""}`} aria-pressed={threads} disabled={busy} onClick={toggleThreads}>{threads && <Icon name="check" size={14} stroke={2.4} />}Прийшов з Threads</button>}
         {open && <div className="fold-body">
           <Channels card={card} />
           {deal && <DealMarketing deal={deal} touchpoints={card.touchpoints} />}

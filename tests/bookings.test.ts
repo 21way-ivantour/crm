@@ -48,7 +48,8 @@ describe("таблиця бронювань і оплати (записи 53-54)
     const sheets = await readWorkbook(await workbook());
     const s1 = await importBookingSheet(db, SYSTEM, sheets);
     expect(s1).toMatchObject({ departures: 2, bookings: 2, payments: 3 });
-    const deps = await db.select().from(schema.departures);
+    // Заїзди, яких у таблиці немає (запис 139), лишаються
+    const deps = (await db.select().from(schema.departures)).filter((d) => !d.code.startsWith("crm-"));
     expect(deps).toHaveLength(2);
     const peru = deps.find((d) => d.code === "1")!;
     expect(peru.title).toBe("Перу 19–29 жовтня 2027");

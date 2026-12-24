@@ -11,7 +11,6 @@ import type { Client, ClientCard, Deal, Direction, Passport, Pipeline, Touchpoin
 import { COUNTRIES, countryByPhone } from "../lib/country";
 import { useData, useRef0 } from "./useData";
 import { PreviewCard } from "./PreviewCard";
-import { StepField } from "./StepField";
 
 const AUDIENCE: Record<string, string> = { cold: "холодна", retarget: "ретаргет", lookalike: "схожа", other: "інша" };
 
@@ -77,7 +76,6 @@ export function ClientDealPanel({ card, reload, focusDealId, onFocusDeal }: { ca
             </select>
           </div>
           {!isLead && <AdvanceBox deal={deal} />}
-          {deal.status === "open" && <StepField deal={deal} canEdit={canEdit} onSaved={reload} />}
           <div className="grid-2" style={{ gap: 10 }}>
             <div className="field">
               <label className="label">Напрямок</label>

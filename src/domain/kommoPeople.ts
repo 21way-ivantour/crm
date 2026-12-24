@@ -20,6 +20,7 @@ import { getSecret } from "../lib/settings";
 import { SYSTEM } from "./audit";
 import { tryAutoMerge } from "./autolink";
 import { addContact, createClient, resolveClientId } from "./clients";
+import { isStub, KOMMO, matchCopies, RANK, type Copy } from "./copies";
 import { applyEvent, isPlaceholderName } from "./ingest";
 import { findKommoClient, KOMMO_MAIN_PIPELINE } from "./kommo";
 import { fixFirstContact, SUBSCRIBED } from "./firstContact";
@@ -437,24 +438,31 @@ async function loadTalk(t: TalkRow) {
       const clientId = await resolveClientId(tx, conv?.clientId ?? t.client_id!);
       await tx.insert(schema.channelIdentities).values({ clientId, channelAccountId: account.id, externalUserId, displayName: t.name }).onConflictDoNothing();
     }
-    const have = conv ? await tx.select({ d: schema.messages.direction, at: schema.messages.sentAt, text: schema.messages.text }).from(schema.messages).where(eq(schema.messages.conversationId, conv.id)) : [];
-    const taken = new Map<string, string[]>();
-    for (const m of have) { const k = `${m.d}:${Math.floor(m.at.getTime() / 1000)}`; taken.set(k, [...(taken.get(k) ?? []), (m.text ?? "").trim()]); }
-    for (const m of good.sort((x, y) => x.created_at - y.created_at)) {
+    // Що вже є в цієї людини в цьому акаунті: у чаті й під дописами (коментар Kommo теж віддає як повідомлення)
+    const clientId = conv?.clientId ?? t.client_id;
+    const have = clientId ? await tx.execute(sql`select m.id, m.direction, extract(epoch from m.sent_at)::float8 * 1000 as at, ${RANK} as rank, m.text, c.external_id like 'comments:%' as comment,
+        m.meta->>'dupOf' as "dupOf", (select count(*) from attachments a where a.message_id = m.id)::int as files
+      from messages m join conversations c on c.id = m.conversation_id where m.client_id = ${clientId} and c.channel_account_id = ${account.id} and c.kind = 'direct'
+        and coalesce(m.meta->>'type', '') = ''`) as unknown as (Copy & { direction: "in" | "out" })[] : [];
+    const news = good.map((m) => {
       const direction = m.type === "incoming" ? "in" as const : "out" as const;
-      const text = m.text?.trim() || null;
-      // Є повідомлення в ту саму секунду: той самий текст або файл без тексту - це воно
-      const same = [-1, 0, 1].flatMap((d) => taken.get(`${direction}:${m.created_at + d}`) ?? []);
-      if (same.some((x) => !text || !x || x === text)) continue;
-      const kind = m.message_type === "picture" ? "photo" : m.message_type === "voice" ? "audio" : m.message_type;
-      if (!text && (!kind || kind === "text")) continue;
+      const media = m.message_type === "picture" ? "photo" : m.message_type === "voice" ? "audio" : m.message_type;
+      const stub = isStub(m.text);
+      return { m, direction, text: stub ? null : m.text?.trim() || null, kind: stub ? "file" : media && media !== "text" ? media : null };
+    }).filter((x) => x.text || x.kind).sort((x, y) => x.m.created_at - y.m.created_at);
+    const copies = new Set((["in", "out"] as const).flatMap((d) => [...matchCopies([
+      ...have.filter((r) => r.direction === d).map((r) => ({ ...r, at: Number(r.at) })),
+      ...news.filter((x) => x.direction === d).map((x) => ({ id: `new:${x.m.id}`, at: x.m.created_at * 1000, rank: KOMMO, text: x.text, files: x.kind ? 1 : 0, comment: false })),
+    ]).keys()]));
+    for (const { m, direction, text, kind } of news) {
+      if (copies.has(`new:${m.id}`)) continue;
       const ev: MessageEvent = {
         kind: "message", provider: account.provider as MessageEvent["provider"], platform: account.platform as MessageEvent["platform"],
         accountExternalId: account.externalId, accountName: account.name, conversationExternalId: conv?.externalId ?? `kommo:${t.chat_id}`, conversationKind: "direct",
         contact: { externalUserId }, history: true, referral: null,
         message: {
           externalId: `kommo:${m.id}`, direction, senderType: direction === "in" ? "client" : "native_app", text, sentAt: new Date(m.created_at * 1000), attachments: [],
-          meta: { archive: true, kommo: true, ...(kind && kind !== "text" ? { media: [kind] } : {}) },
+          meta: { archive: true, kommo: true, ...(kind ? { media: [kind] } : {}) },
         },
       };
       await applyEvent(tx, ev);

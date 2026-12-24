@@ -34,7 +34,7 @@ describe("учасники поїздки, автозвʼязка, Kommo (зап
     await importBookingSheet(db, SYSTEM, await sheet());
     const deals = await db.select().from(schema.deals).where(isNull(schema.deals.deletedAt));
     expect(deals).toHaveLength(1);
-    const dep = (await db.select().from(schema.departures))[0]!;
+    const dep = (await db.select().from(schema.departures)).find((d) => !d.code.startsWith("crm-"))!;
     const rows = await departureTravellers(db, dep.id, { passport: true, contacts: true });
     expect(rows).toHaveLength(2);
     const mama = rows.find((r) => r.name === "Мама Олена")!;

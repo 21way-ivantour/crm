@@ -15,7 +15,7 @@ type MRow = {
   cpl: number | null; costPerQualified: number | null; costPerBooking: number | null; roas: number | null; conversion: number | null;
 };
 type MTotal = Omit<MRow, "key" | "label" | "thumbnail" | "permalink" | "status">;
-type Organic = { deals: number; qualified: number; bookings: number; subscription: number; revenue: number; conversion: number | null };
+type Organic = { deals: number; qualified: number; bookings: number; subscription: number; threads: number; revenue: number; conversion: number | null };
 type Report = { rate: number; currency: string; rows: MRow[]; total: MTotal; organic: Organic; timeline: { day: string; spend: number; leads: number }[] | null };
 type Reach = Record<string, { reach: number; frequency: number; exact: boolean }>;
 
@@ -133,7 +133,7 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
         <div className="card organic-card">
           <div className="card-head"><h3>Органіка</h3></div>
           <div className="organic-grid">
-            <div><div className="small muted">Звернень</div><div className="stat-sm">{num(o.deals)}</div><div className="small muted">з них підписки {num(o.subscription)}</div></div>
+            <div><div className="small muted">Звернень</div><div className="stat-sm">{num(o.deals)}</div><div className="small muted">з них підписки {num(o.subscription)}{o.threads ? `, Threads ${num(o.threads)}` : ""}</div></div>
             <div><div className="small muted">Кваліфікованих</div><div className="stat-sm">{num(o.qualified)}</div></div>
             <div><div className="small muted">Броней</div><div className="stat-sm">{num(o.bookings)}</div><div className="small muted">конверсія {percent(o.conversion)}</div></div>
             <div><div className="small muted">Виручка</div><div className="stat-sm">{eur(o.revenue)}</div></div>

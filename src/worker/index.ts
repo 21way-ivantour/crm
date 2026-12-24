@@ -23,9 +23,11 @@ import { fixFirstContact } from "../domain/firstContact";
 import { runKommoPeople } from "../domain/kommoPeople";
 import { runMissedMailings } from "../domain/ingest";
 import { runOldMailings } from "../domain/mailing";
-import { dedupeConversations } from "../domain/dedupe";
+import { dedupeConversations, dedupeRecent } from "../domain/dedupe";
 import { measureDuplicates } from "../domain/dupStats";
+import { foldKommoDeals } from "../domain/dealDups";
 import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
+import { runTourBackfill } from "../domain/tours";
 import { runSignals, runSleeping } from "../domain/signals";
 import { runTelegramTwins } from "../domain/telegramTwins";
 
@@ -34,6 +36,8 @@ let stopping = false;
 let archiveMore = false;
 /** Порція «Сплячих» була повна - продовжуємо одразу */
 let asleepMore = false;
+/** Відколи ще не перевіряли нові повідомлення на копії */
+let dupSince = new Date(Date.now() - 3600_000);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function tick(n: number) {
@@ -69,12 +73,20 @@ async function tick(n: number) {
   // Дублі переписки (записи 80-81): розмови-дублі - раз на ~10 хв; повний прохід по повідомленнях - після запуску і раз на ~5 год
   if (n % 300 === 45 || n === 20) await dedupeConversations(db, { messages: n === 20 || n % 9000 === 45 })
     .then((r) => { if (r.conversations || r.messages) console.log("Дублі переписки:", r); }).catch((e) => console.error("Дублі переписки:", e));
+  if (n === 21 || n % 300 === 47) await foldKommoDeals(db).then((k) => { if (k) console.log("Дублі угод з Kommo:", k); }).catch((e) => console.error("Дублі угод з Kommo:", e));
+  if (n > 20 && n % 30 === 11) {
+    const from = new Date();
+    await dedupeRecent(db, dupSince).then((r) => { dupSince = r.next ?? new Date(from.getTime() - 60_000); if (r.marked) console.log("Нові копії повідомлень:", r.marked); })
+      .catch((e) => console.error("Нові копії повідомлень:", e));
+  }
   if (n === 22 || n % 9000 === 47) await measureDuplicates(db).catch((e) => console.error("Підрахунок дублів:", e));
   // Реклама за заготовленими текстами і напрямки угод (записи 83-84) - порціями, поки є що перевіряти
   if (n % 10 === 6) history += await runCtaBackfill(db).then((r) => r.checked).catch((e) => { console.error("Заготовлені тексти реклами:", e); return 0; });
   if (n % 10 === 9) history += await runDirectionBackfill(db).then((r) => r.checked).catch((e) => { console.error("Напрямки угод:", e); return 0; });
-  // Хто чекає відповіді, наступний крок, поля угоди з переписки; угоди без переписки 30 днів - у «Сплячі» (запис 133)
+  // Хто чекає відповіді, кому нагадати, поля угоди з переписки; угоди без переписки 30 днів - у «Сплячі» (запис 133)
   if (n % 3 === 0) history += await runSignals(db).catch((e) => { console.error("Переписка угод:", e); return 0; });
+  // Старі угоди туру, який щойно зʼявився в CRM окремим напрямком (запис 139), - один раз
+  if (n === 7) await runTourBackfill(db).then((k) => { if (k) console.log("Угоди туру з власною назвою:", k); }).catch((e) => console.error("Угоди туру з власною назвою:", e));
   if (asleepMore || n % 600 === 350 || n === 90) asleepMore = (await runSleeping(db).catch((e) => { console.error("Сплячі угоди:", e); return 0; })) >= 200;
   // Instagram і Telegram однієї людини - підказка менеджеру (запис 134), приблизно раз на 5 хв
   if (n % 150 === 75) await runTelegramTwins(db).catch((e) => console.error("Telegram і Instagram однієї людини:", e));

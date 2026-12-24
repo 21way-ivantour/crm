@@ -209,6 +209,7 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 .fold-head { width: 100%; display: flex; align-items: center; justify-content: space-between; background: none; border: 0; padding: 12px 0 8px; font-weight: 600; text-align: left; }
 .fold-chev { width: var(--h-xs); height: var(--h-xs); border-radius: 50%; display: inline-grid; place-items: center; background: var(--surface-strong); color: var(--muted); font-size: var(--fs-16); line-height: 1; }
 .fold-head:hover .fold-chev { background: var(--hairline-soft); }
+.threads-chip { margin: 2px 0 6px; }
 .fold-body { display: flex; flex-direction: column; gap: 14px; }
 .fold-sub { font-size: var(--fs-13); font-weight: 600; margin: 4px 0 6px; }
 .card > .fold:first-child { border-top: 0; margin-top: 0; }
@@ -252,8 +253,6 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 .filter-grid { columns: 2; column-gap: 20px; }
 .filter-grid > * { break-inside: avoid; margin: 0 0 16px; }
 .multi { display: flex; flex-wrap: wrap; gap: 6px; }
-.activity-select { width: auto; border-radius: var(--r-full); padding-left: 14px; }
-.activity-select.on { border-color: var(--ink); font-weight: 600; }
 .dup-name { width: auto; color: var(--ink); text-decoration: none; }
 .dup-name:hover { text-decoration: underline; }
 .channel-row { display: flex; gap: 8px; align-items: center; padding: 4px 0; min-width: 0; }
@@ -265,6 +264,7 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 .deals-head .pipe-chips { flex-wrap: nowrap; overflow-x: auto; min-width: 0; flex: 0 1 auto; scrollbar-width: none; }
 .deals-head .pipe-chips::-webkit-scrollbar { display: none; }
 .deals-head .search-trigger { flex: 0 1 260px; }
+.deals-head > .chip { flex: none; }
 .board { display: flex; gap: 12px; overflow-x: auto; margin: 0 -32px; padding: 0 32px 16px; flex: 1; min-height: 0; cursor: grab; user-select: none; }
 .board.grabbing, .board.grabbing * { cursor: grabbing !important; }
 .col { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--surface-soft); border-radius: var(--r-sm); min-height: 0; }
@@ -478,7 +478,7 @@ a.ig-card:hover { border-color: var(--border-strong); }
 .tpl-row { display: grid; grid-template-columns: 1fr 230px 32px; gap: 10px; align-items: center; margin-bottom: 8px; }
 .tpl-due { display: grid; grid-template-columns: auto 64px 1fr; gap: 6px; align-items: center; }
 
-/* ---------- «Сьогодні» і наступний крок (запис 133) ---------- */
+/* ---------- «Сьогодні» (запис 133) ---------- */
 .today-list { padding: 0; margin-bottom: 20px; }
 .today-list > header { display: flex; align-items: center; gap: 10px; padding: 16px 20px 12px; }
 .today-none { padding: 0 20px 16px; color: var(--muted); }
@@ -501,12 +501,9 @@ a.ig-card:hover { border-color: var(--border-strong); }
 .today-row.invite { grid-template-columns: 16px 32px 220px minmax(0, 1fr) 170px 80px 32px auto; }
 .today-row.invite:first-child { border-top: 0; }
 .today-row.invite.off { opacity: .55; }
-.step-line { display: grid; grid-template-columns: minmax(0, 1fr) 148px; gap: 8px; }
-.step-chips { margin-top: 8px; gap: 6px; }
-.step-chips .chip { padding: 0 10px; }
+.key-chips { margin-top: 8px; gap: 6px; }
+.key-chips .chip { padding: 0 10px; }
 .grid-people { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 10px; }
-.deal-step { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--fs-13); color: var(--body); min-width: 0; }
-.deal-step.late { color: var(--error); }
 
 /* ---------- Виїзди: колір рядка - заповнення або стан оплати (записи 102-103) ---------- */
 .page-wide { max-width: none; }

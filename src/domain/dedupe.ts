@@ -7,9 +7,11 @@
  * 3) Дві розмови одного клієнта в одному акаунті (архів + Zernio) - зливаються в одну.
  * 4) Вебхук і список чатів/історія посередника: те саме повідомлення під ID різного виду (запис 93).
  * 5) Те саме для фото, відео, дописів та історій без тексту: збіг ID платформи або пара за часом (запис 128).
+ * 6) Копії з Kommo й архіву проти живих повідомлень, зокрема змінених, пересланих дописів і коментарів - copies.ts (запис 141).
  */
 import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
+import { markAllCopies, markCopies } from "./copies";
 import { FREE_FILE } from "./ingest";
 
 type R = { id: string };
@@ -134,6 +136,17 @@ async function mergeDuplicateConversations(ex: Executor, clientId?: string) {
 /** Повне прибирання: worker раз на ~10 хв і після імпорту архіву / автозвʼязки */
 export async function dedupeConversations(ex: Executor, opts: { clientId?: string; messages?: boolean } = {}) {
   const conversations = await mergeDuplicateConversations(ex, opts.clientId);
-  const messages = opts.messages ? await markMessageDups(ex) : 0;
+  const messages = opts.messages ? await markMessageDups(ex) + await markAllCopies(ex) : 0;
   return { conversations, messages };
+}
+
+/** Переписки, куди щойно щось записалось: копію прибираємо за хвилину, а не з повним проходом раз на 5 годин (запис 141) */
+export async function dedupeRecent(ex: Executor, since: Date, limit = 200) {
+  const rows = await ex.execute(sql`select conversation_id as id, client_id, max(created_at) as at from messages where created_at > ${since.toISOString()}::timestamptz
+    group by 1, 2 order by 3 limit ${limit}`) as unknown as { id: string; client_id: string | null; at: string }[];
+  let marked = 0;
+  for (const id of new Set(rows.map((r) => r.id))) marked += await markMessageDups(ex, id);
+  marked += await markCopies(ex, [...new Set(rows.flatMap((r) => r.client_id ?? []))]);
+  // Порція повна - решта наступного разу з того самого місця
+  return { marked, next: rows.length === limit ? new Date(rows[rows.length - 1]!.at) : null };
 }

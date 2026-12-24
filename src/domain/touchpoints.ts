@@ -155,6 +155,7 @@ export function tagForInquiry(t: InquiryType): string | null {
     case "site": return "site";
     case "comment": return "comment";
     case "outbound": return "outbound";
+    case "threads": return "threads";
     default: return null;
   }
 }

@@ -1,45 +1,43 @@
 /**
  * «Сьогодні» (запис 133): з чого менеджеру почати день - хто чекає відповіді, хто отримав ціну або дати й замовк,
- * чий наступний крок настав, які задачі на сьогодні. Усе з полів угоди, які рахує signals.ts.
+ * які задачі на сьогодні. Перші два списки - з полів угоди, які рахує signals.ts.
  */
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { AppError, notFound } from "../lib/errors";
 import { addDays, kyivDay, kyivTime } from "../lib/kyiv";
 import type { Permissions } from "../lib/permissions";
-import { audit, recordFieldChanges, type Actor } from "./audit";
+import { audit, type Actor } from "./audit";
 import { scopeConds } from "./deals";
 import { refreshSignals } from "./signals";
+import { createTask, FOLLOW_UP } from "./tasks";
 
-const STEP_HOUR = 9;
+const REMIND_HOUR = 9;
 export const TODAY_PAGE = 50;
 type User = { id: string; permissions: Permissions };
 export type TodayRow = {
   dealId: string; clientId: string; name: string; avatar: string | null; direction: string | null; departure: string | null; stage: string; stageColor: string | null;
-  responsibleUserId: string | null; text: string | null; dir: "in" | "out" | null; platform: string | null; at: string | null; stepAt: string | null; stepText: string | null;
+  responsibleUserId: string | null; text: string | null; dir: "in" | "out" | null; platform: string | null; at: string | null;
 };
 export type TodayTask = { id: string; title: string; dueAt: string | null; clientId: string | null; dealId: string | null; clientName: string | null; assigneeUserId: string | null };
 export type TodayList<T> = { total: number; rows: T[] };
-export type TodayData = { asked: TodayList<TodayRow>; offered: TodayList<TodayRow>; steps: TodayList<TodayRow>; tasks: TodayList<TodayTask> };
+export type TodayData = { asked: TodayList<TodayRow>; offered: TodayList<TodayRow>; tasks: TodayList<TodayTask> };
 export type TodayKey = keyof TodayData;
 
 const iso = (d: Date) => sql`${d.toISOString()}::timestamptz`;
 
 /** Умови кожного списку; людина не повторюється у двох списках */
-function dealSets(now: Date): Record<"asked" | "offered" | "steps", { where: SQL; order: SQL }> {
+function dealSets(now: Date): Record<"asked" | "offered", { where: SQL; order: SQL }> {
   const D = schema.deals;
   const ago = (days: number) => iso(new Date(+now - days * 86400_000));
   const endOfDay = iso(kyivTime(addDays(kyivDay(now), 1)));
   const asked = sql`${D.askedAt} >= ${ago(30)}`;
-  const silent = sql`${D.nextStepAuto} and ${D.offeredAt} is not null and ${D.nextStepAt} >= ${ago(14)}`;
+  // Хто вже має задачу, той у списку задач
+  const planned = sql`exists (select 1 from tasks k where k.status = 'open' and k.kind = 'manual' and (k.deal_id = ${D.id} or (k.deal_id is null and k.client_id = ${D.clientId})))`;
   return {
     // Спершу ті, хто чекає до 3 днів (хто довше - той вище), потім давніші
     asked: { where: asked, order: sql`(${D.askedAt} < ${ago(3)}), case when ${D.askedAt} >= ${ago(3)} then ${D.askedAt} end, ${D.askedAt} desc` },
-    offered: { where: sql`not coalesce(${asked}, false) and ${D.nextStepAt} < ${endOfDay} and ${silent}`, order: sql`${D.offeredAt} desc` },
-    steps: {
-      where: sql`not coalesce(${asked}, false) and ${D.nextStepAt} < ${endOfDay} and (not ${D.nextStepAuto} or (${D.offeredAt} is null and ${D.nextStepAt} >= ${ago(7)}))`,
-      order: sql`${D.nextStepAuto}, ${D.nextStepAt}`,
-    },
+    offered: { where: sql`not coalesce(${asked}, false) and ${D.offeredAt} is not null and ${D.remindAt} < ${endOfDay} and ${D.remindAt} >= ${ago(14)} and not ${planned}`, order: sql`${D.offeredAt} desc` },
   };
 }
 
@@ -48,7 +46,7 @@ async function baseConds(ex: Executor, user: User, mine: boolean) {
     ...(mine ? [eq(schema.deals.responsibleUserId, user.id)] : []), ...(await scopeConds(ex, user))];
 }
 
-async function dealList(ex: Executor, user: User, key: "asked" | "offered" | "steps", base: SQL[], limit: number, now: Date): Promise<TodayList<TodayRow>> {
+async function dealList(ex: Executor, user: User, key: "asked" | "offered", base: SQL[], limit: number, now: Date): Promise<TodayList<TodayRow>> {
   const set = dealSets(now)[key];
   const ch = user.permissions.channels;
   const channel = ch === "*" ? sql`` : ch.length ? sql`and cv.channel_account_id in (${sql.join(ch.map((c) => sql`${c}::uuid`), sql`, `)})` : sql`and false`;
@@ -63,12 +61,12 @@ async function dealList(ex: Executor, user: User, key: "asked" | "offered" | "st
         where m.client_id = x.client_id and m.deleted_at is null and (m.meta->>'dupOf') is null and coalesce(m.meta->>'type', '') <> 'reaction' order by m.sent_at desc limit 1`;
   const rows = await ex.execute(sql`
     with x as (
-      select deals.id, deals.client_id, deals.asked_at, deals.next_step_at, deals.next_step_text, deals.responsible_user_id, deals.direction_id, deals.departure_id, deals.stage_id,
+      select deals.id, deals.client_id, deals.asked_at, deals.responsible_user_id, deals.direction_id, deals.departure_id, deals.stage_id,
         clients.display_name, clients.avatar_url, count(*) over () as total, row_number() over (order by ${set.order}) as rn
       from deals join clients on clients.id = deals.client_id where ${and(...base, set.where)} order by rn limit ${limit}
     )
     select x.id as "dealId", x.client_id as "clientId", x.display_name as name, x.avatar_url as avatar, dir.name as direction, dep.title as departure, s.name as stage, s.color as "stageColor",
-      x.responsible_user_id as "responsibleUserId", left(w.text, 400) as text, w.dir, w.platform, w.at, x.next_step_at as "stepAt", x.next_step_text as "stepText", x.total::int as total
+      x.responsible_user_id as "responsibleUserId", left(w.text, 400) as text, w.dir, w.platform, w.at, x.total::int as total
     from x join stages s on s.id = x.stage_id left join directions dir on dir.id = x.direction_id left join departures dep on dep.id = x.departure_id
     left join lateral (${words}) w on true order by x.rn`) as unknown as (TodayRow & { total: number })[];
   return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...r }) => r) };
@@ -88,11 +86,11 @@ async function taskList(ex: Executor, user: User, mine: boolean, limit: number, 
 export async function todayData(ex: Executor, user: User, opts: { mine: boolean; limits?: Partial<Record<TodayKey, number>>; tasks: boolean }, now = new Date()): Promise<TodayData> {
   const base = await baseConds(ex, user, opts.mine);
   const n = (k: TodayKey) => Math.min(Math.max(opts.limits?.[k] ?? TODAY_PAGE, 1), 1000);
-  const [asked, offered, steps, tasks] = await Promise.all([
-    dealList(ex, user, "asked", base, n("asked"), now), dealList(ex, user, "offered", base, n("offered"), now), dealList(ex, user, "steps", base, n("steps"), now),
+  const [asked, offered, tasks] = await Promise.all([
+    dealList(ex, user, "asked", base, n("asked"), now), dealList(ex, user, "offered", base, n("offered"), now),
     opts.tasks ? taskList(ex, user, opts.mine, n("tasks"), now) : { total: 0, rows: [] },
   ]);
-  return { asked, offered, steps, tasks };
+  return { asked, offered, tasks };
 }
 
 /** Скільки людей чекають відповіді - цифра біля «Сьогодні» в меню */
@@ -102,28 +100,25 @@ export async function askedCount(ex: Executor, user: User, now = new Date()): Pr
   return r?.n ?? 0;
 }
 
-export type StepInput = { day?: string | null; text?: string | null; done?: boolean; noReply?: boolean };
-
-/**
- * Наступний крок угоди: менеджер ставить дату і що зробити; «Зроблено» - CRM сама нагадає через 2 дні, якщо людина мовчатиме;
- * noReply - повідомлення клієнта відповіді не потребує.
- */
-export async function setStep(ex: Executor, actor: Actor, dealId: string, input: StepInput, now = new Date()) {
+async function openDeal(ex: Executor, dealId: string) {
   const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
   if (!d || d.deletedAt) throw notFound("Угоду");
   if (d.status !== "open") throw new AppError("deal_closed", "Угоду вже закрито");
-  if (input.noReply) {
-    await ex.update(schema.deals).set({ customFields: { ...((d.customFields ?? {}) as object), askedIgnoredAt: now.toISOString() }, unreadCount: 0 }).where(eq(schema.deals.id, dealId));
-    await audit(ex, actor, "deal.no_reply", "deal", dealId);
-    await refreshSignals(ex, [d.clientId], now);
-  } else {
-    const text = input.text?.trim() || null;
-    const set = input.done
-      ? { nextStepAt: kyivTime(addDays(kyivDay(now), 2), STEP_HOUR), nextStepText: null, nextStepAuto: true, signalsAt: now }
-      : { nextStepAt: input.day ? kyivTime(input.day, STEP_HOUR) : null, nextStepText: input.day ? text : null, nextStepAuto: false };
-    await ex.update(schema.deals).set({ ...set, updatedAt: now }).where(eq(schema.deals.id, dealId));
-    await recordFieldChanges(ex, actor, "deal", dealId, d as Record<string, unknown>, { nextStepAt: set.nextStepAt, nextStepText: set.nextStepText });
-    if (!input.done && !input.day) await refreshSignals(ex, [d.clientId], now);
-  }
-  return (await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) }))!;
+  return d;
+}
+
+/** «Відповідь не потрібна»: повідомлення клієнта прочитали, відповідати на нього не треба */
+export async function noReply(ex: Executor, actor: Actor, dealId: string, now = new Date()) {
+  const d = await openDeal(ex, dealId);
+  await ex.update(schema.deals).set({ customFields: { ...((d.customFields ?? {}) as object), askedIgnoredAt: now.toISOString() }, unreadCount: 0 }).where(eq(schema.deals.id, dealId));
+  await audit(ex, actor, "deal.no_reply", "deal", dealId);
+  await refreshSignals(ex, [d.clientId], now);
+  return { ok: true };
+}
+
+/** «Завтра» і «Через тиждень» у «Сьогодні»: задача «Повторний доторк» на цей день, до неї людина у списку не зʼявляється */
+export async function remindLater(ex: Executor, actor: Actor, dealId: string, days: number, now = new Date()) {
+  const d = await openDeal(ex, dealId);
+  await createTask(ex, actor, { title: FOLLOW_UP, clientId: d.clientId, dealId, assigneeUserId: actor.userId ?? d.responsibleUserId, dueAt: kyivTime(addDays(kyivDay(now), days), REMIND_HOUR) });
+  return { ok: true };
 }

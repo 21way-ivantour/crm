@@ -20,7 +20,7 @@ type Json = Record<string, unknown>;
 /** Стан CRM одним запитом: нічна копія, розбір переписки, «Сплячі», підказки «та сама людина» */
 async function crmStatus(ex: Executor) {
   const [deals] = await ex.execute(sql`select count(*)::int as open_deals, count(*) filter (where d.signals_at is null)::int as not_read_yet, count(*) filter (where d.asked_at is not null)::int as waiting_reply,
-      count(*) filter (where d.offered_at is not null)::int as got_price_or_dates, count(*) filter (where d.next_step_at is not null)::int as with_next_step, count(*) filter (where d.next_step_at is not null and not d.next_step_auto)::int as with_manager_step,
+      count(*) filter (where d.offered_at is not null)::int as got_price_or_dates,
       count(*) filter (where d.direction_id is not null)::int as with_direction, count(*) filter (where d.departure_id is not null)::int as with_departure, count(*) filter (where d.people_count is not null)::int as with_people_count,
       count(*) filter (where s.code = 'sleeping')::int as sleeping
     from deals d join stages s on s.id = d.stage_id where d.status = 'open' and d.deleted_at is null`) as unknown as object[];
@@ -58,7 +58,7 @@ async function findDeals(ex: Executor, a: Json) {
   return ex.execute(sql`select d.id, d.title, d.status, p.name as pipeline, st.name as stage, dir.name as direction, dep.title as departure, dep.start_date,
       cl.id as client_id, cl.display_name as client, cl.primary_phone as phone, u.full_name as responsible, d.inquiry_type as source,
       d.amount_eur, d.advance_paid_at, d.created_at, d.last_activity_at, d.lost_reason, d.people_count,
-      d.asked_at as waiting_reply_since, d.offered_at as price_or_dates_sent_at, d.next_step_at, d.next_step_text, d.next_step_auto,
+      d.asked_at as waiting_reply_since, d.offered_at as price_or_dates_sent_at,
       (select max(c.last_inbound_at) from conversations c where c.client_id = cl.id) as last_inbound_at,
       (select max(c.last_outbound_at) from conversations c where c.client_id = cl.id) as last_outbound_at,
       (select string_agg(t.name, ', ') from deal_tags dt join tags t on t.id = dt.tag_id where dt.deal_id = d.id) as tags
@@ -182,9 +182,9 @@ const TOOLS: Tool[] = [
   },
   {
     name: "today",
-    description: "Екран «Сьогодні»: хто чекає відповіді, хто отримав ціну або дати й замовк, чий наступний крок настав, задачі на сьогодні.",
+    description: "Екран «Сьогодні»: хто чекає відповіді, хто отримав ціну або дати й замовк, задачі на сьогодні.",
     inputSchema: { type: "object", properties: { limit: { type: "number", description: "Скільки рядків у кожному списку (типово 50)" } } },
-    run: (ex, a) => { const l = n(a.limit, 50, 300); return todayData(ex, ALL, { mine: false, tasks: true, limits: { asked: l, offered: l, steps: l, tasks: l } }); },
+    run: (ex, a) => { const l = n(a.limit, 50, 300); return todayData(ex, ALL, { mine: false, tasks: true, limits: { asked: l, offered: l, tasks: l } }); },
   },
   {
     name: "who_to_invite",
@@ -194,7 +194,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crm_status",
-    description: "Стан CRM: нічна копія бази, скільки угод уже розібрано за перепискою, скільки чекають відповіді, з наступним кроком і «Сплячих», підказки «та сама людина».",
+    description: "Стан CRM: нічна копія бази, скільки угод уже розібрано за перепискою, скільки чекають відповіді і «Сплячих», підказки «та сама людина».",
     inputSchema: { type: "object", properties: {} },
     run: (ex) => crmStatus(ex),
   },

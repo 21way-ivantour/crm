@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db, schema } from "../src/db/client";
 import { createUser } from "../src/domain/auth";
 import { mergeClients } from "../src/domain/clients";
 import { moveDeal, updateDeal } from "../src/domain/deals";
 import { ingest } from "../src/domain/ingest";
 import { stageId } from "../src/domain/refs";
-import { autoStep, readChat, refreshSignals, runSignals, runSleeping } from "../src/domain/signals";
-import { generateAutoTasks } from "../src/domain/tasks";
-import { askedCount, setStep, todayData } from "../src/domain/today";
+import { readChat, refreshSignals, remindAt, runSignals, runSleeping } from "../src/domain/signals";
+import { FOLLOW_UP, generateAutoTasks } from "../src/domain/tasks";
+import { askedCount, noReply, remindLater, todayData } from "../src/domain/today";
 import { addDays, kyivDay, kyivTime } from "../src/lib/kyiv";
 import { DEFAULT_ROLES, permissionsSchema } from "../src/lib/permissions";
 import { dealsOf, igMessage } from "./helpers";
@@ -24,7 +24,7 @@ describe("хто чекає відповіді", () => {
   it("хто відмовився, тому нагадати через 14 днів, а не через 2", () => {
     const at = (h: number) => new Date(Date.now() - h * 3600_000);
     const m = (direction: "in" | "out", text: string, h: number) => ({ id: text, clientId: "c", direction, auto: false, mailing: false, text, at: at(h), type: null, story: null, post: null, files: 0 });
-    const days = (last: string) => { const r = readChat([m("in", "Скільки коштує?", 9), m("out", "2 690 €", 8), m("in", last, 7), m("out", "Гарного дня!", 6), m("in", "Дякую", 5)]); return Math.round((+autoStep(r)! - +at(5)) / 86400_000); };
+    const days = (last: string) => { const r = readChat([m("in", "Скільки коштує?", 9), m("out", "2 690 €", 8), m("in", last, 7), m("out", "Гарного дня!", 6), m("in", "Дякую", 5)]); return Math.round((+remindAt(r)! - +at(5)) / 86400_000); };
     expect(days("Подумаю ще")).toBeLessThanOrEqual(3);
     expect(days("Дякую, але поки що ні")).toBeGreaterThanOrEqual(13);
   });
@@ -40,8 +40,7 @@ describe("хто чекає відповіді", () => {
     expect(d.askedAt).toBeNull();
     expect(d.offeredAt).not.toBeNull();
     // Ціну отримали, подякували й мовчать - нагадати через 2 дні о 9:00
-    expect(d.nextStepAuto).toBe(true);
-    expect(d.nextStepAt).toEqual(kyivTime(addDays(kyivDay(ago(0, -30)), 2), 9));
+    expect(d.remindAt).toEqual(kyivTime(addDays(kyivDay(ago(0, -30)), 2), 9));
   });
 
   it("питання в одному месенджері закриває відповідь в іншому; старе питання не губиться за подякою", async () => {
@@ -68,11 +67,11 @@ describe("хто чекає відповіді", () => {
   });
 });
 
-describe("наступний крок", () => {
+describe("коли нагадати про людину, яка замовкла", () => {
   it("за кожним нашим повідомленням без відповіді пауза довша: 2, 5, 14 днів", async () => {
     const c = await say("s", "Розкажіть про Ісландію", ago(12));
     await say("s", "Ось програма, 28.12", ago(12, 5), { out: true });
-    const at = async () => kyivDay((await deal(c)).d.nextStepAt!);
+    const at = async () => kyivDay((await deal(c)).d.remindAt!);
     expect(await at()).toBe(addDays(kyivDay(ago(12, 5)), 2));
     await say("s", "Чи вдалося глянути?", ago(9), { out: true });
     expect(await at()).toBe(addDays(kyivDay(ago(9)), 5));
@@ -80,29 +79,26 @@ describe("наступний крок", () => {
     expect(await at()).toBe(addDays(kyivDay(ago(3)), 14));
     await say("s", "Так, а які дати в лютому?", ago(0, -5));
     const d = (await deal(c)).d;
-    expect(d.nextStepAt).toBeNull();
+    expect(d.remindAt).toBeNull();
     expect(d.askedAt).not.toBeNull();
   });
 
-  it("крок менеджера тримається до повідомлення в його день; «Зроблено» - нагадати через 2 дні", async () => {
+  it("«нагадати пізніше» ставить задачу «Повторний доторк», а «відповідь не потрібна» прибирає людину з черги", async () => {
     const c = await say("m", "Хочу в Перу", ago(3));
     await say("m", "Ціна 4 100 €", ago(3, 5), { out: true });
     const id = (await deal(c)).d.id;
-    const later = addDays(kyivDay(new Date()), 5);
-    await setStep(db, { userId: null }, id, { day: later, text: "Надіслати програму" });
-    await say("m", "Добрий день!", ago(0, -30), { out: true });
-    let d = (await deal(c)).d;
-    expect([kyivDay(d.nextStepAt!), d.nextStepText, d.nextStepAuto]).toEqual([later, "Надіслати програму", false]);
-    await setStep(db, { userId: null }, id, { day: kyivDay(new Date()), text: "Подзвонити" });
-    await setStep(db, { userId: null }, id, { done: true });
-    d = (await deal(c)).d;
-    expect([kyivDay(d.nextStepAt!), d.nextStepText, d.nextStepAuto]).toEqual([addDays(kyivDay(new Date()), 2), null, true]);
-    // Наступний перегляд не повертає дату назад
+    await remindLater(db, { userId: null }, id, 7);
+    const [t] = await db.select().from(schema.tasks).where(eq(schema.tasks.dealId, id));
+    expect([t!.title, t!.kind, t!.status, t!.dueAt]).toEqual([FOLLOW_UP, "manual", "open", kyivTime(addDays(kyivDay(new Date()), 7), 9)]);
+    await say("m", "А скільки місць?", ago(0, -30));
+    await noReply(db, { userId: null }, id);
+    expect((await deal(c)).d.askedAt).toBeNull();
+    // Наступний перегляд не повертає людину в чергу
     await refreshSignals(db, [c]);
-    expect(kyivDay((await deal(c)).d.nextStepAt!)).toBe(addDays(kyivDay(new Date()), 2));
+    expect((await deal(c)).d.askedAt).toBeNull();
   });
 
-  it("отримувач розсилки, який мовчить, кроку не має", async () => {
+  it("отримувачу розсилки, який мовчить, не нагадуємо", async () => {
     const [cl] = await db.insert(schema.clients).values({ displayName: "Розсилка" }).returning();
     const [acc] = await db.insert(schema.channelAccounts).values({ platform: "instagram", provider: "zernio", externalId: "ig-m", name: "IG" }).returning();
     const [conv] = await db.insert(schema.conversations).values({ channelAccountId: acc!.id, externalId: "mail", kind: "direct", clientId: cl!.id }).returning();
@@ -111,7 +107,7 @@ describe("наступний крок", () => {
     await db.insert(schema.deals).values({ clientId: cl!.id, pipelineId: main.id, stageId: await stageId(db, "main", "in_work"), title: "x" });
     await runSignals(db);
     const d = (await deal(cl!.id)).d;
-    expect([d.nextStepAt, d.offeredAt, d.askedAt]).toEqual([null, null, null]);
+    expect([d.remindAt, d.offeredAt, d.askedAt]).toEqual([null, null, null]);
     expect(d.signalsAt).not.toBeNull();
   });
 });
@@ -154,9 +150,9 @@ describe("«Сплячі»", () => {
     expect((await db.select().from(schema.deals).where(eq(schema.deals.clientId, c))).length).toBe(1);
   });
 
-  it("написали ми - «В роботі»; майбутній крок і аванс не дають заснути", async () => {
+  it("написали ми - «В роботі»; майбутня задача і аванс не дають заснути", async () => {
     const c = await silent("y"), planned = await silent("p"), paid = await silent("r");
-    await setStep(db, { userId: null }, (await deal(planned)).d.id, { day: addDays(kyivDay(new Date()), 20), text: "Написати про весну" });
+    await remindLater(db, { userId: null }, (await deal(planned)).d.id, 20);
     await db.update(schema.deals).set({ advancePaidAt: ago(40) }).where(eq(schema.deals.clientId, paid));
     expect(await runSleeping(db)).toBe(1);
     expect([(await deal(c)).stage, (await deal(planned)).stage, (await deal(paid)).stage]).toEqual(["sleeping", "in_work", "in_work"]);
@@ -183,16 +179,14 @@ describe("екран «Сьогодні»", () => {
   it("людина лише в одному списку; «відповідь не потрібна», «завтра» прибирають зі списку", async () => {
     await say("t1", "Чи є місця?", ago(0, -90), { name: "Питає" });
     await say("t2", "Цікавить Перу", ago(4)); await say("t2", "Ціна 4 100 €", ago(4, 5), { out: true });
-    await say("t3", "Цікавить Перу", ago(4)); await say("t3", "Коли плануєте?", ago(4, 5), { out: true });
     let t = await todayData(db, admin, { mine: false, tasks: true });
-    expect([t.asked.total, t.offered.total, t.steps.total]).toEqual([1, 1, 1]);
+    expect([t.asked.total, t.offered.total]).toEqual([1, 1]);
     expect(t.asked.rows[0]).toMatchObject({ name: "Питає", text: "Чи є місця?", dir: "in", platform: "instagram" });
     expect(await askedCount(db, admin)).toBe(1);
-    await setStep(db, { userId: null }, t.asked.rows[0]!.dealId, { noReply: true });
-    await setStep(db, { userId: null }, t.offered.rows[0]!.dealId, { day: addDays(kyivDay(new Date()), 1) });
+    await noReply(db, { userId: null }, t.asked.rows[0]!.dealId);
+    await remindLater(db, { userId: null }, t.offered.rows[0]!.dealId, 1);
     t = await todayData(db, admin, { mine: false, tasks: true });
-    expect([t.asked.total, t.offered.total, t.steps.total]).toEqual([0, 0, 1]);
-    expect((await todayData(db, admin, { mine: true, tasks: true })).steps.total).toBe(0);
-    await db.execute(sql`select 1`);
+    // Задача на завтра сьогодні не показується, а людина з черги зникла
+    expect([t.asked.total, t.offered.total, t.tasks.total]).toEqual([0, 0, 0]);
   });
 });

@@ -20,6 +20,9 @@ export class KommoForbidden extends Error {
   constructor() { super("Kommo: в інтеграції немає цього доступу (403)"); }
 }
 
+/** Запису вже немає (чат або угоду видалили в Kommo) */
+export class KommoMissing extends Error {}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PAUSE_MS = process.env.NODE_ENV === "test" ? 0 : 180;
 let last = 0;
@@ -58,6 +61,7 @@ export async function kommoGet<T>(path: string): Promise<T | null> {
   if (res.status === 429) { await sleep(2000); return kommoGet<T>(path); }
   if (res.status === 401) throw new Error("Kommo не прийняв токен (401) - перевірте, що токен довгостроковий і не відкликаний");
   if (res.status === 403) throw new KommoForbidden();
+  if (res.status === 404) throw new KommoMissing(`Kommo 404: ${(await res.text()).slice(0, 200)}`);
   if (!res.ok) throw new Error(`Kommo ${res.status}: ${(await res.text()).slice(0, 200)}`);
   return (await res.json()) as T;
 }
@@ -148,7 +152,9 @@ function findKey(v: unknown, key: string): unknown {
 
 export type KommoMessage = { id: string; type: "incoming" | "outgoing"; message_type: string; text: string | null; created_at: number; delivery_status?: string | null; attachment?: { type?: string | null } | null };
 export async function kommoTalkMessages(talkId: number, page: number) {
-  const r = await kommoGet<{ _embedded: { messages: KommoMessage[] }; _links?: { next?: unknown } }>(`/talks/${talkId}/messages?limit=250&page=${page}`);
+  // Чат видалено в Kommo - текстів уже не буде, решта чатів від цього не чекає
+  const r = await kommoGet<{ _embedded: { messages: KommoMessage[] }; _links?: { next?: unknown } }>(`/talks/${talkId}/messages?limit=250&page=${page}`)
+    .catch((e) => { if (e instanceof KommoMissing) return null; throw e; });
   const messages = r?._embedded?.messages ?? [];
   return { messages, hasNext: messages.length > 0 && (!!r?._links?.next || messages.length >= 250) };
 }

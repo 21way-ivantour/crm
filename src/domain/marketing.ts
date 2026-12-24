@@ -185,20 +185,20 @@ export async function marketingReport(ex: Executor, from: Date, to: Date, group:
       where tp.deal_id = d.id and tp.inquiry_type in ${AD_TYPES} and tp.occurred_at >= ${f}::timestamptz and tp.occurred_at < ${t}::timestamptz
         and d.advance_paid_at >= tp.occurred_at - interval '1 day' ${dirLead})`) as unknown as { bookings: number; revenue: number }[];
   const adBookings = adTot?.bookings ?? 0, adRevenue = round(adTot?.revenue ?? 0);
-  // Органіка: підписники й люди, які написали самі (без реклами)
+  // Органіка: підписники, люди з Threads і ті, хто написав сам (без реклами)
   const [org] = await ex.execute(sql`select count(*)::int as deals, count(*) filter (where ${QUAL})::int as qualified,
       count(*) filter (where d.advance_paid_at is not null)::int as bookings,
-      count(*) filter (where d.inquiry_type = 'subscription')::int as subscription,
+      count(*) filter (where d.inquiry_type = 'subscription')::int as subscription, count(*) filter (where d.inquiry_type = 'threads')::int as threads,
       coalesce(sum(${REVENUE}) filter (where d.advance_paid_at is not null), 0)::float as revenue
     from deals d join clients cl on cl.id = d.client_id and cl.excluded_at is null
     left join touchpoints tp on tp.id = d.first_touchpoint_id
-    where d.deleted_at is null and d.inquiry_type in ('subscription', 'organic')
+    where d.deleted_at is null and d.inquiry_type in ('subscription', 'organic', 'threads')
       and d.created_at >= ${f}::timestamptz and d.created_at < ${t}::timestamptz ${dirDeal}`) as unknown as
-    { deals: number; qualified: number; bookings: number; subscription: number; revenue: number }[];
+    { deals: number; qualified: number; bookings: number; subscription: number; threads: number; revenue: number }[];
   const currency = await adCurrency(ex);
   return {
     rate, currency, rows: out,
-    organic: { deals: org?.deals ?? 0, qualified: org?.qualified ?? 0, bookings: org?.bookings ?? 0, subscription: org?.subscription ?? 0, revenue: round(org?.revenue ?? 0),
+    organic: { deals: org?.deals ?? 0, qualified: org?.qualified ?? 0, bookings: org?.bookings ?? 0, subscription: org?.subscription ?? 0, threads: org?.threads ?? 0, revenue: round(org?.revenue ?? 0),
       conversion: org?.deals ? Math.round((org.bookings / org.deals) * 1000) / 10 : null },
     total: {
       ...total, spend: round(total.spend), revenue: round(total.revenue), adBookings, adRevenue,

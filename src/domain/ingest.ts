@@ -275,7 +275,7 @@ export async function applyAdToDeal(ex: Executor, dealId: string, clientId: stri
   if (existing && isAdInquiry(deal.inquiryType)) return existing;
   const tp = existing ?? await adTouchpoint(ex, clientId, accountId, referral, at, dealId);
   const fresh = Math.abs(deal.createdAt.getTime() - at.getTime()) <= maxAgeMs;
-  if (!isAdInquiry(deal.inquiryType) && fresh && deal.inquiryType !== "subscription" && deal.inquiryType !== "site" && deal.inquiryType !== "lead_form") {
+  if (!isAdInquiry(deal.inquiryType) && fresh && deal.inquiryType !== "subscription" && deal.inquiryType !== "site" && deal.inquiryType !== "lead_form" && deal.inquiryType !== "threads") {
     const was = deal.inquiryType;
     await ex.update(schema.deals).set({
       inquiryType: tp.inquiryType, firstTouchpointId: tp.id, lastTouchpointId: tp.id, directionId: deal.directionId ?? tp.directionId,

@@ -172,6 +172,15 @@ async function importLead(ex: Executor, lead: KommoLead, contacts: Map<number, K
     await ex.update(schema.deals).set({ customFields: { ...(deal.customFields as object), kommo }, lastActivityAt: updated }).where(eq(schema.deals.id, deal.id));
     return { client, deal: true };
   }
+  // Це звернення вже є угодою CRM з переписки - закрита копія з Kommo поруч не потрібна (запис 141)
+  if (m.status === "lost") {
+    const [same] = await ex.select().from(schema.deals).where(and(eq(schema.deals.clientId, clientId), eq(schema.deals.pipelineId, pid), isNull(schema.deals.deletedAt),
+      sql`not ${schema.deals.customFields} ? 'kommo' and ${schema.deals.createdAt} between ${created.toISOString()}::timestamptz - interval '1 day' and ${created.toISOString()}::timestamptz + interval '1 day'`)).limit(1);
+    if (same) {
+      await ex.update(schema.deals).set({ customFields: { ...(same.customFields as object), kommo } }).where(eq(schema.deals.id, same.id));
+      return { client, deal: false };
+    }
+  }
   await ex.insert(schema.deals).values({
     clientId, pipelineId: pid, stageId: await stageId(ex, PIPELINES.main, m.stage), title: lead.name || `${cur?.displayName ?? "Клієнт"} · Kommo`,
     status: m.status, closedAt, lostReason, customFields: { kommo }, createdAt: created, lastActivityAt: updated, stageChangedAt: closedAt ?? updated,

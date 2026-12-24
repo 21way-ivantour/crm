@@ -9,6 +9,8 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import type { BookingPlan } from "../db/schema";
 import { normalizePhone, normalizeUsername } from "../lib/contacts";
+import { countriesIn, NAMED_TOURS, namedTour } from "../lib/countries";
+import { CRM_ONLY } from "../seed-data/departures";
 import { readXlsx } from "../lib/xlsx";
 import { AppError, notFound } from "../lib/errors";
 import { audit, SYSTEM, type Actor } from "./audit";
@@ -320,8 +322,8 @@ async function importTours(ex: Executor, sheets: SheetRows) {
   const dirs = await ex.select().from(schema.directions);
   const dirFor = async (name: string | null) => {
     if (!name) return null;
-    const n = norm(name);
-    let d = dirs.find((x) => norm(x.name) === n || (x.aliases ?? []).some((a) => norm(a) === n));
+    const n = norm(name), tour = namedTour(name);
+    let d = dirs.find((x) => x.code === tour?.direction) ?? dirs.find((x) => norm(x.name) === n || (x.aliases ?? []).some((a) => norm(a) === n));
     if (!d) {
       const [nd] = await ex.insert(schema.directions).values({ code: `t_${slug(name) || Date.now()}`, name, aliases: [n] }).onConflictDoNothing().returning();
       d = nd ?? (await ex.query.directions.findFirst({ where: eq(schema.directions.code, `t_${slug(name)}`) }));
@@ -348,13 +350,19 @@ async function importTours(ex: Executor, sheets: SheetRows) {
     } });
   }
   const existing = await ex.select().from(schema.departures);
+  const isCrmOnly = (e: { code: string }) => e.code.startsWith(CRM_ONLY);
+  const inTourCountry = (rowDir: string | null, tourDir: string | null) => {
+    const tour = NAMED_TOURS.find((t) => t.direction === dirs.find((x) => x.id === tourDir)?.code);
+    return !!tour && countriesIn(dirs.find((x) => x.id === rowDir)?.name).includes(tour.country);
+  };
   const used = new Set<string>();
   const match = new Map<string, typeof existing[number]>();
   for (const row of rows) {
     const v = row.values;
     const m = existing.find((e) => !used.has(e.id) && e.code === row.code && e.startDate === v.startDate)
       ?? existing.find((e) => !used.has(e.id) && v.startDate && e.startDate === v.startDate && e.directionId === v.directionId)
-      ?? existing.find((e) => !used.has(e.id) && norm(e.title) === norm(v.title));
+      ?? existing.find((e) => !used.has(e.id) && norm(e.title) === norm(v.title))
+      ?? existing.find((e) => !used.has(e.id) && isCrmOnly(e) && e.startDate === v.startDate && inTourCountry(v.directionId ?? null, e.directionId));
     if (m) { used.add(m.id); match.set(row.code, m); }
   }
   // Звільняємо номери, які в таблиці означають інший виїзд
@@ -367,15 +375,17 @@ async function importTours(ex: Executor, sheets: SheetRows) {
   const byCode = new Map<string, typeof schema.departures.$inferSelect>();
   for (const row of rows) {
     const m = match.get(row.code);
+    // Тур з власною назвою в таблиці записали просто країною - лишаємо його напрямок і назву
+    const own = m && inTourCountry(row.values.directionId ?? null, m.directionId) ? { directionId: m.directionId, title: m.title } : {};
     const [d] = m
-      ? await ex.update(schema.departures).set({ ...row.values, code: row.code }).where(eq(schema.departures.id, m.id)).returning()
+      ? await ex.update(schema.departures).set({ ...row.values, ...own, code: row.code }).where(eq(schema.departures.id, m.id)).returning()
       : await ex.insert(schema.departures).values({ ...row.values, code: row.code }).returning();
     byCode.set(row.code, d!);
   }
   // Виїзди, яких у таблиці немає: без угод і броней - видаляємо, інакше залишаємо з позначкою
   let removed = 0;
   if (rows.length) {
-    for (const e of existing.filter((x) => !used.has(x.id))) {
+    for (const e of existing.filter((x) => !used.has(x.id) && !isCrmOnly(x))) {
       const refs = await ex.execute(sql`select (select count(*) from deals where departure_id = ${e.id})::int + (select count(*) from bookings where departure_id = ${e.id})::int as n`) as unknown as { n: number }[];
       if (!refs[0]?.n) { await ex.delete(schema.departures).where(eq(schema.departures.id, e.id)); removed++; }
       else await ex.update(schema.departures).set({ status: "Немає в таблиці" }).where(eq(schema.departures.id, e.id));

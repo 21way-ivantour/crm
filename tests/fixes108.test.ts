@@ -46,7 +46,7 @@ describe("записи 108-119", () => {
 
   it("110: бронь, заведена в CRM, зіставляється з бронню таблиці за людиною і виїздом", async () => {
     await importBookingSheet(db, SYSTEM, await sheet({ history: "05.12.2026 · Аванс · +600 €" }));
-    const dep = (await db.query.departures.findFirst())!;
+    const dep = (await db.query.departures.findFirst({ where: sql`code not like 'crm-%'` }))!;
     const marko = (await db.query.clients.findFirst({ where: eq(schema.clients.displayName, "Петренко Марко") }))!;
     const [crm] = await db.insert(schema.bookings).values({ contractNo: "102", clientId: marko.id, departureId: dep.id, status: "Очікує оплати", priceEur: "2600.00" }).returning();
     await addPayment(db, SYSTEM, crm!.id, { paidAt: "2026-12-10", amountEur: "600.00", type: "Аванс" });

@@ -11,7 +11,7 @@ export type Filter = {
   directionIds?: string[]; tagCodes?: string[]; status?: ("open" | "won" | "lost")[];
   createdFrom?: string; createdTo?: string; msgFrom?: string; msgTo?: string; msgClientOnly?: boolean;
   utmSource?: string; utmMedium?: string; utmCampaign?: string; campaign?: string; geo?: string;
-  platforms?: string[]; unreadOnly?: boolean; stepDue?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
+  platforms?: string[]; unreadOnly?: boolean; waitingOnly?: boolean; departureId?: string; excludedOnly?: boolean; customersOnly?: boolean;
   activity?: Activity;
 };
 export type Activity = "today" | "yesterday" | "5d" | "7d" | "14d" | "30d";
@@ -21,24 +21,6 @@ export const ACTIVITY: { v: Activity; label: string }[] = [
   { v: "5d", label: "Переписка за 5 днів" }, { v: "7d", label: "Переписка за 7 днів" },
   { v: "14d", label: "Переписка за 14 днів" }, { v: "30d", label: "Переписка за місяць" },
 ];
-
-/** Чия черга (запис 136): на дошці вибираються в тому ж списку, що й час переписки */
-export type Preset = "unread" | "waiting" | "step";
-const PRESETS: { v: Preset; label: string }[] = [
-  { v: "unread", label: "Непрочитані" }, { v: "waiting", label: "Чекають відповіді" }, { v: "step", label: "Крок на сьогодні" },
-];
-
-/** Випадний список швидких фільтрів на дошці угод */
-export function PresetSelect({ value, onChange }: { value?: Preset | Activity; onChange: (v?: Preset | Activity) => void }) {
-  return (
-    <select className={`select activity-select ${value ? "on" : ""}`} aria-label="Швидкий фільтр" value={value ?? ""}
-      onChange={(e) => onChange((e.target.value || undefined) as Preset | Activity | undefined)}>
-      <option value="">Усі угоди</option>
-      <optgroup label="Черга">{PRESETS.map((p) => <option key={p.v} value={p.v}>{p.label}</option>)}</optgroup>
-      <optgroup label="Коли писали">{ACTIVITY.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}</optgroup>
-    </select>
-  );
-}
 
 /** Час переписки - у вікні фільтрів */
 function ActivitySelect({ value, onChange }: { value?: Activity; onChange: (v?: Activity) => void }) {

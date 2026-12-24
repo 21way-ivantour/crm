@@ -1,0 +1,1 @@
+ALTER TYPE "public"."inquiry_type" ADD VALUE 'threads';

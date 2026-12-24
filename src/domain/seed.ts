@@ -2,11 +2,11 @@
  * Начальне наповнення: ролі, воронки й етапи (українською), системні мітки, напрямки й виїзди з таблиці бронювань.
  * Повторний запуск безпечний: існуючі записи не дублюються і не перезаписуються (крім довідника виїздів).
  */
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { DEFAULT_ROLES } from "../lib/permissions";
 import { DIRECTIONS, directionCodeByName } from "../seed-data/directions";
-import { DEPARTURES } from "../seed-data/departures";
+import { CRM_DEPARTURES, DEPARTURES } from "../seed-data/departures";
 import { clearRefCache } from "./refs";
 import { clearDirectionCache } from "./touchpoints";
 import { seedTaskTemplates } from "./tasks";
@@ -72,6 +72,7 @@ export const TAG_DEFS = [
   { code: "lookalike", name: "Схожа аудиторія", group: "Джерело", color: "#818CF8" },
   { code: "subscription", name: "Підписка", group: "Джерело", color: "#9CA3AF" },
   { code: "organic", name: "Органіка", group: "Джерело", color: "#34D399" },
+  { code: "threads", name: "Threads", group: "Джерело", color: "#111827" },
   { code: "site", name: "Сайт", group: "Джерело", color: "#FBBF24" },
   { code: "comment", name: "Коментар", group: "Джерело", color: "#FF8336" },
   { code: "outbound", name: "Менеджер написав першим", group: "Джерело", color: "#94A3B8" },
@@ -110,6 +111,14 @@ export async function seedReference(ex: Executor) {
       seatLimit: d.seats, priceEur: d.price, advanceEur: d.advance, fullPaymentDaysBefore: d.fullDays, status: d.status,
     };
     await ex.insert(schema.departures).values(values).onConflictDoUpdate({ target: schema.departures.code, set: { ...values } });
+  }
+  // Заїзди, яких немає в таблиці бронювань. Якщо виїзд цього напрямку на цю дату вже є (зокрема з таблиці) - не дублюємо
+  for (const d of CRM_DEPARTURES) {
+    const directionId = dirs.find((x) => x.code === d.direction)?.id;
+    if (!directionId || await ex.query.departures.findFirst({ where: and(eq(schema.departures.directionId, directionId), eq(schema.departures.startDate, d.start)) })) continue;
+    await ex.insert(schema.departures).values({
+      code: d.code, directionId, title: d.title, startDate: d.start, endDate: d.end, seatLimit: d.seats, priceEur: d.price, advanceEur: d.advance, fullPaymentDaysBefore: 30, status: d.status,
+    }).onConflictDoNothing();
   }
   await seedTaskTemplates(ex);
   clearRefCache();

@@ -1,7 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import type { TodayData, TodayKey, TodayRow, TodayTask } from "../domain/today";
-import { addDays, kyivDay } from "../lib/kyiv";
 import { api, ApiError } from "./api";
 import { Avatar, Empty, Icon, PlatformIcon, toast } from "./components";
 import { num, timeShort } from "./format";
@@ -10,10 +9,9 @@ import type { UserLite } from "./types";
 import { useData, useRef0, useStored } from "./useData";
 
 const PAGE = 50;
-const LISTS: { key: "asked" | "offered" | "steps"; title: string; empty: string }[] = [
+const LISTS: { key: "asked" | "offered"; title: string; empty: string }[] = [
   { key: "asked", title: "Чекають відповіді", empty: "Усім відповіли" },
   { key: "offered", title: "Отримали ціну або дати й замовкли", empty: "Нікому нагадувати" },
-  { key: "steps", title: "Наступний крок", empty: "На сьогодні кроків немає" },
 ];
 
 /** «Сьогодні» (запис 133): перша сторінка менеджера - кому відповісти, кому нагадати, які задачі */
@@ -30,9 +28,9 @@ export function TodayScreen() {
   const more = (k: TodayKey) => setLimits({ ...limits, [k]: (limits[k] ?? PAGE) + PAGE });
 
   /** Рядок зникає одразу; якщо сервер відмовив - список перечитується */
-  async function act(key: "asked" | "offered" | "steps", r: TodayRow, body: object, done: string) {
+  async function act(key: "asked" | "offered", r: TodayRow, body: object, done: string) {
     if (data) setData({ ...data, [key]: { total: data[key].total - 1, rows: data[key].rows.filter((x) => x.dealId !== r.dealId) } });
-    try { await api(`/api/deals/${r.dealId}/step`, { body }); toast(done); }
+    try { await api(`/api/deals/${r.dealId}/today`, { body }); toast(done); }
     catch (e) { toast((e as ApiError).message, true); }
     reload();
   }
@@ -77,8 +75,7 @@ export function TodayScreen() {
                 <div className="small muted ellipsis">{r.departure ?? r.direction ?? r.stage}</div>
               </div>
               <div className="today-text">
-                {r.stepText && <b>{r.stepText}</b>}
-                <span className={r.stepText ? "muted" : ""}>{r.dir === "out" ? "Ви: " : ""}{r.text ?? ""}</span>
+                <span>{r.dir === "out" ? "Ви: " : ""}{r.text ?? ""}</span>
               </div>
               <div className="today-when small muted">
                 {r.platform && <PlatformIcon platform={r.platform} />}{timeShort(r.at)}
@@ -88,11 +85,10 @@ export function TodayScreen() {
               </div>
               {canEdit && (
                 <div className="today-acts" onClick={(e) => e.stopPropagation()}>
-                  {key === "asked" ? <button className="btn btn-xs btn-ghost" onClick={() => act(key, r, { noReply: true }, "Прибрано зі списку")}>Відповідь не потрібна</button> : (
+                  {key === "asked" ? <button className="btn btn-xs btn-ghost" onClick={() => act(key, r, { noReply: true }, "Прибрано зі списку")}>Відповідь не потрібна</button> : canDo(me, "tasks", "edit") && (
                     <>
-                      <button className="btn btn-xs btn-ghost" onClick={() => act(key, r, { day: addDays(kyivDay(new Date()), 1), text: r.stepText }, "Нагадаємо завтра")}>Завтра</button>
-                      <button className="btn btn-xs btn-ghost" onClick={() => act(key, r, { day: addDays(kyivDay(new Date()), 7), text: r.stepText }, "Нагадаємо через тиждень")}>Через тиждень</button>
-                      <button className="check" aria-label="Зроблено" title="Зроблено" onClick={() => act(key, r, { done: true }, "Зроблено")}><Icon name="check" size={14} stroke={2.4} /></button>
+                      <button className="btn btn-xs btn-ghost" onClick={() => act(key, r, { remindInDays: 1 }, "Задача на завтра")}>Завтра</button>
+                      <button className="btn btn-xs btn-ghost" onClick={() => act(key, r, { remindInDays: 7 }, "Задача через тиждень")}>Через тиждень</button>
                     </>
                   )}
                 </div>
@@ -107,7 +103,7 @@ export function TodayScreen() {
               <div className="today-user">{userName(t.assigneeUserId) && <Avatar name={userName(t.assigneeUserId)} size="xs" />}</div>
             </div>
           )))}
-          {!data.asked.total && !data.offered.total && !data.steps.total && !data.tasks.total && <Empty>На сьогодні все зроблено</Empty>}
+          {!data.asked.total && !data.offered.total && !data.tasks.total && <Empty>На сьогодні все зроблено</Empty>}
         </>
       )}
     </div>

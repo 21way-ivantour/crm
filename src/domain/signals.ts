@@ -1,12 +1,12 @@
 /**
- * Що відбувається в розмові (запис 133): чи чекає клієнт відповіді, чи отримав ціну або дати й замовк, коли писати наступного разу,
+ * Що відбувається в розмові (запис 133): чи чекає клієнт відповіді, чи отримав ціну або дати й замовк, коли про себе нагадати,
  * а також поля угоди, які видно з переписки: напрямок, заїзд, кількість людей. Рахується після кожного повідомлення
  * і фоном - для догруженої історії. Те, що менеджер заповнив або змінив сам, не перезаписується.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import { datesIn, hasOffer, isNoise, isRefusal, mentionsNewYear, peopleIn } from "../lib/chatFacts";
-import { countriesIn, sameCountry } from "../lib/countries";
+import { countriesIn, NAMED_TOURS, namedTour, sameCountry } from "../lib/countries";
 import { addDays, kyivDay, kyivTime } from "../lib/kyiv";
 import { matchCta } from "./cta";
 import { SYSTEM, recordFieldChanges } from "./audit";
@@ -24,7 +24,7 @@ const REFUSED_GAP = 14;
 export const SLEEP_DAYS = 30;
 /** Скільки останніх повідомлень людини читаємо */
 const DEPTH = 40;
-const STEP_HOUR = 9;
+const REMIND_HOUR = 9;
 
 export type ChatMsg = {
   id: string; clientId: string; direction: "in" | "out"; auto: boolean; mailing: boolean; text: string | null; at: Date;
@@ -68,15 +68,17 @@ export function readChat(msgs: ChatMsg[], ignoredAt: Date | null = null): Readin
   };
 }
 
-/** Дата, коли варто написати людині, що замовкла; null - крок не потрібен (чекає на нас, діалогу не було або минуло понад місяць) */
-export function autoStep(r: Reading, now = new Date()): Date | null {
+/** Коли людина, що замовкла, має зʼявитися в «Сьогодні»; null - не потрібно (чекає на нас, діалогу не було або минуло понад місяць) */
+export function remindAt(r: Reading, now = new Date()): Date | null {
   if (r.askedAt || !r.lastOut || !r.lastIn || !r.talkedAt) return null;
   if (+now - +r.talkedAt > SLEEP_DAYS * DAY || +r.talkedAt - +r.lastIn > 60 * DAY) return null;
-  return kyivTime(addDays(kyivDay(r.talkedAt), r.refused ? REFUSED_GAP : GAPS[Math.min(r.followUps, GAPS.length - 1)]!), STEP_HOUR);
+  return kyivTime(addDays(kyivDay(r.talkedAt), r.refused ? REFUSED_GAP : GAPS[Math.min(r.followUps, GAPS.length - 1)]!), REMIND_HOUR);
 }
 
 type Dir = { id: string; name: string; aliases: string[] };
-type Dep = { id: string; directionId: string | null; direction: string | null; startDate: string; endDate: string | null };
+type Dep = { id: string; directionId: string | null; direction: string | null; startDate: string; endDate: string | null; createdAt: string };
+/** Повідомлення про тур з власною назвою: сам текст або допис, на який людина відповіла */
+const tourIn = (m: ChatMsg) => (m.mailing || m.auto ? null : namedTour(m.text) ?? (m.direction === "in" ? namedTour(m.post) : null));
 
 /** Напрямок з переписки: останнє повідомлення клієнта, де названо одну країну; якщо таких немає - наше повідомлення */
 export function directionFrom(msgs: ChatMsg[], directions: Dir[]): string | null {
@@ -93,8 +95,11 @@ export function directionFrom(msgs: ChatMsg[], directions: Dir[]): string | null
       if (m.direction !== side || m.mailing || m.auto) continue;
       const id = byText(m.text) ?? (side === "in" ? byText(m.post) : null);
       if (!id) continue;
-      if (!msgs.some((x) => x.direction === "in" && (mentionsNewYear(x.text) || mentionsNewYear(x.post)))) return id;
       const name = directions.find((d) => d.id === id)!.name;
+      // Питали про ретрит з Шоптенко, а далі пишуть просто «Мадейра» - це той самий тур
+      const tour = NAMED_TOURS.find((t) => countriesIn(name).includes(t.country) && msgs.some((x) => x.direction === "in" && tourIn(x) === t));
+      if (tour) return directions.find((d) => namedTour(d.name) === tour)?.id ?? id;
+      if (!msgs.some((x) => x.direction === "in" && (mentionsNewYear(x.text) || mentionsNewYear(x.post)))) return id;
       return directions.find((d) => mentionsNewYear(d.name) && sameCountry(d.name, name))?.id ?? id;
     }
   }
@@ -106,6 +111,8 @@ export function departureFrom(msgs: ChatMsg[], direction: Dir | null, departures
   if (!direction) return null;
   const same = departures.filter((d) => sameCountry(d.direction, direction.name));
   const one = (list: Dep[]) => (list.length === 1 ? list[0]!.id : null);
+  // У туру з власною назвою заїзд один - людина питає саме про нього
+  if (namedTour(direction.name) && same.length === 1) return same[0]!.id;
   for (const m of [...msgs].reverse()) {
     if (m.direction !== "in" || !m.text) continue;
     const open = same.filter((d) => d.startDate >= kyivDay(m.at));
@@ -123,10 +130,43 @@ export function departureFrom(msgs: ChatMsg[], direction: Dir | null, departures
   return null;
 }
 
+/** Останнє повідомлення, де людина питає про тур з власною назвою, якщо після нього вона не перейшла на іншу країну */
+export function askedTour(msgs: ChatMsg[], directions: Dir[]): { direction: Dir; at: Date } | null {
+  const last = msgs.filter((m) => m.direction === "in" && tourIn(m)).at(-1);
+  if (!last) return null;
+  const direction = directions.find((d) => d.id === directionFrom(msgs, directions));
+  return direction && namedTour(direction.name) ? { direction, at: last.at } : null;
+}
+
+/** «Анна · Мадейра» → «Анна · Мадейра з Оленою Шоптенко»: назву, яку дала CRM, оновлюємо разом з напрямком */
+export function retitle(title: string, from: string | null | undefined, to: string): string {
+  const tail = [from, "Звернення"].find((x) => x && title.endsWith(` · ${x}`));
+  return tail ? `${title.slice(0, -tail.length)}${to}` : title;
+}
+
 /** Без кешу: повторне завантаження таблиці бронювань видаляє й додає виїзди */
-async function upcoming(ex: Executor): Promise<Dep[]> {
-  return await ex.execute(sql`select d.id, d.direction_id as "directionId", dir.name as direction, d.start_date::text as "startDate", d.end_date::text as "endDate"
+export async function upcoming(ex: Executor): Promise<Dep[]> {
+  return await ex.execute(sql`select d.id, d.direction_id as "directionId", dir.name as direction, d.start_date::text as "startDate", d.end_date::text as "endDate", d.created_at as "createdAt"
     from departures d left join directions dir on dir.id = d.direction_id where d.start_date >= current_date - 1 order by d.start_date`) as unknown as Dep[];
+}
+
+type DealFacts = Pick<typeof schema.deals.$inferSelect, "directionId" | "departureId">;
+/**
+ * Напрямок і заїзд туру з власною назвою: замінюють те, що стояло. Не чіпаємо лише те, що менеджер вибрав уже після цього повідомлення.
+ * «Мадейра», вибрана до появи туру в CRM, не рахується: вибрати сам тур тоді було неможливо.
+ */
+export function tourFields(d: DealFacts, tour: { direction: Dir; at: Date }, directions: Dir[], departures: Dep[], byUser: { directionId?: Date; departureId?: Date }): Partial<DealFacts> {
+  const deps = departures.filter((x) => x.directionId === tour.direction.id);
+  const current = countriesIn(directions.find((x) => x.id === d.directionId)?.name);
+  const sameLand = !current.length || current.includes(namedTour(tour.direction.name)?.country ?? "");
+  const since = Math.max(+tour.at, ...(sameLand ? deps.map((x) => +new Date(x.createdAt)) : []));
+  const chosen = (at?: Date) => !!at && +at > since;
+  if (d.directionId !== tour.direction.id && chosen(byUser.directionId)) return {};
+  const fits = deps.some((x) => x.id === d.departureId);
+  return {
+    ...(d.directionId !== tour.direction.id ? { directionId: tour.direction.id } : {}),
+    ...(!fits && deps.length === 1 && !chosen(byUser.departureId) ? { departureId: deps[0]!.id } : {}),
+  };
 }
 
 /** Етапи, де менеджер веде людину до броні */
@@ -144,8 +184,8 @@ export async function refreshSignals(ex: Executor, clientIds: string[], now = ne
   const chats = await chatOf(ex, [...new Set(deals.map((x) => x.d.clientId))]);
   const directions = await loadDirections(ex);
   const departures = await upcoming(ex);
-  const touched = new Set((await ex.execute(sql`select distinct entity_id::text || ':' || field as k from field_history where entity = 'deal' and user_id is not null
-    and field in ('directionId', 'departureId', 'peopleCount') and entity_id in (${sql.join(deals.map((x) => sql`${x.d.id}`), sql`, `)})`) as unknown as { k: string }[]).map((r) => r.k));
+  const touched = new Map((await ex.execute(sql`select entity_id::text || ':' || field as k, max(created_at) as at from field_history where entity = 'deal' and user_id is not null
+    and field in ('directionId', 'departureId', 'peopleCount') and entity_id in (${sql.join(deals.map((x) => sql`${x.d.id}`), sql`, `)}) group by 1`) as unknown as { k: string; at: string }[]).map((r) => [r.k, new Date(r.at)]));
   let changed = 0;
   for (const { d, stage, pipeline } of deals) {
     const msgs = chats.get(d.clientId) ?? [];
@@ -156,23 +196,16 @@ export async function refreshSignals(ex: Executor, clientIds: string[], now = ne
     if (!same(d.offeredAt, r.offeredAt)) set.offeredAt = r.offeredAt;
     if (!same(d.talkedAt, r.talkedAt)) set.talkedAt = r.talkedAt;
 
-    // Крок менеджера лишається, доки ми не написали людині в цей день або пізніше
-    const manual = !!d.nextStepAt && !d.nextStepAuto;
-    const done = manual && !!r.lastOut && r.lastOut >= kyivTime(kyivDay(d.nextStepAt!));
-    if (!manual || done) {
-      let step = pipeline === PIPELINES.main && LIVE.includes(stage) ? autoStep(r, now) : null;
-      // Нових повідомлень не було - дата лишається («Зроблено» ставить її від дня натискання)
-      if (step && d.nextStepAuto && d.nextStepAt && d.signalsAt && same(d.talkedAt, r.talkedAt)) step = d.nextStepAt;
-      if (!same(d.nextStepAt, step)) set.nextStepAt = step;
-      if (d.nextStepText) set.nextStepText = null;
-      if (d.nextStepAuto !== !!step) set.nextStepAuto = !!step;
-    }
+    const remind = pipeline === PIPELINES.main && LIVE.includes(stage) ? remindAt(r, now) : null;
+    if (!same(d.remindAt, remind)) set.remindAt = remind;
 
     if (pipeline === PIPELINES.main) {
       const own = msgs.filter((m) => +m.at >= +d.createdAt - 2 * DAY);
       const free = (f: "directionId" | "departureId" | "peopleCount") => d[f] == null && !touched.has(`${d.id}:${f}`);
-      if (free("directionId")) { const v = directionFrom(own, directions); if (v) set.directionId = v; }
-      if (free("departureId") && !d.advancePaidAt) {
+      const tour = d.advancePaidAt ? null : askedTour(own, directions);
+      if (tour) Object.assign(set, tourFields(d, tour, directions, departures, { directionId: touched.get(`${d.id}:directionId`), departureId: touched.get(`${d.id}:departureId`) }));
+      if (!set.directionId && free("directionId")) { const v = directionFrom(own, directions); if (v) set.directionId = v; }
+      if (!set.departureId && free("departureId") && !d.advancePaidAt) {
         const dirId = set.directionId ?? d.directionId;
         const v = departureFrom(own, directions.find((x) => x.id === dirId) ?? null, departures);
         if (v) set.departureId = v;
@@ -181,6 +214,8 @@ export async function refreshSignals(ex: Executor, clientIds: string[], now = ne
         const v = [...own].reverse().map((m) => (m.direction === "in" ? peopleIn(m.text) : null)).find((n) => n != null);
         if (v) set.peopleCount = v;
       }
+      const to = set.directionId && directions.find((x) => x.id === set.directionId);
+      if (to) set.title = retitle(d.title, directions.find((x) => x.id === d.directionId)?.name, to.name);
     }
     if (!Object.keys(set).length && d.signalsAt) continue;
     await ex.update(schema.deals).set({ ...set, signalsAt: now }).where(eq(schema.deals.id, d.id));
@@ -208,7 +243,7 @@ export async function runSignals(ex: Executor, limit = 150): Promise<number> {
 
 /**
  * «Сплячі»: 30 днів ніхто нікому не писав - угода йде з «В роботі» (та інших робочих етапів) у «Сплячі». Не чіпаємо, якщо є аванс чи бронь,
- * менеджер поставив крок або задачу на майбутнє чи нещодавно сам переніс угоду. Розсилка теж рахується повідомленням: її отримувач
+ * менеджер поставив задачу на майбутнє чи нещодавно сам переніс угоду. Розсилка теж рахується повідомленням: її отримувач
  * одразу «В роботі» (запис 131). Напише людина - угода повернеться сама (bumpDealOnInbound).
  */
 export async function runSleeping(ex: Executor, limit = 200, now = new Date()): Promise<number> {
@@ -218,7 +253,6 @@ export async function runSleeping(ex: Executor, limit = 200, now = new Date()): 
       and s.code in (${sql.join(LIVE.map((c) => sql`${c}`), sql`, `)}) and d.created_at < ${t}
       and case when exists (select 1 from messages m where m.client_id = d.client_id) then not exists (select 1 from messages m where m.client_id = d.client_id and m.sent_at >= ${t})
         else d.last_activity_at < ${t} end
-      and (d.next_step_at is null or d.next_step_auto or d.next_step_at < ${t})
       and not exists (select 1 from deal_stage_history h where h.deal_id = d.id and h.created_at >= ${t} and (h.by_user_id is not null or h.reason like 'client_%' or h.reason like 'woke_%'))
       and not exists (select 1 from bookings b where b.deal_id = d.id and b.status <> 'Відміна')
       and not exists (select 1 from tasks k where k.deal_id = d.id and k.status = 'open' and k.kind = 'manual' and k.due_at > ${now.toISOString()}::timestamptz)
@@ -226,7 +260,7 @@ export async function runSleeping(ex: Executor, limit = 200, now = new Date()): 
   if (!rows.length) return wakeSleeping(ex, limit, now);
   const to = await stageId(ex, PIPELINES.main, STAGE.sleeping);
   for (const r of rows) await moveDeal(ex, SYSTEM, r.id, to, { reason: "auto_sleeping", at: now });
-  await ex.update(schema.deals).set({ nextStepAt: null, nextStepText: null, nextStepAuto: false, askedAt: null }).where(inArray(schema.deals.id, rows.map((r) => r.id)));
+  await ex.update(schema.deals).set({ remindAt: null, askedAt: null }).where(inArray(schema.deals.id, rows.map((r) => r.id)));
   return rows.length;
 }
 

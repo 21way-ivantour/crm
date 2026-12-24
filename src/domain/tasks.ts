@@ -99,8 +99,10 @@ export async function saveTaskTemplates(ex: Executor, actor: Actor, items: { id?
   return listTaskTemplates(ex);
 }
 
+/** Задача «написати ще раз»: перший шаблон і кнопки «Сьогодні» */
+export const FOLLOW_UP = "Повторний доторк";
 export const DEFAULT_TASK_TEMPLATES = [
-  { title: "Повторне касання", dueInMinutes: 1440 },
+  { title: FOLLOW_UP, dueInMinutes: 1440 },
   { title: "Нагадати про пропозицію", dueInMinutes: 2880 },
   { title: "Написати наступного дня", dueInMinutes: 1440 },
   { title: "Передзвонити", dueInMinutes: 120 },

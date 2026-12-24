@@ -30,3 +30,9 @@ export const DEPARTURES = [
   { code: "28", direction: "Ірландія", start: "2027-06-06", end: "2027-06-12", seats: 8, price: "1690", advance: "600", fullDays: 30, status: "Закритий" },
   { code: "29", direction: "Ірландія", start: "2027-06-13", end: "2027-06-19", seats: 8, price: "1690", advance: "600", fullDays: 30, status: "Набір" },
 ] as const;
+
+/** Заїзди, яких немає в таблиці бронювань: живуть у CRM, повторне завантаження таблиці їх не видаляє (запис 139) */
+export const CRM_ONLY = "crm-";
+export const CRM_DEPARTURES = [
+  { code: `${CRM_ONLY}shoptenko-2027-02`, direction: "madeira_shoptenko", title: "Мадейра з Оленою Шоптенко 21–27 лютого 2027", start: "2027-02-21", end: "2027-02-27", seats: 12, price: "3500", advance: "600", status: "Набір" },
+];

@@ -4,9 +4,9 @@ import { todayData, type TodayKey } from "../../../domain/today";
 import { can } from "../../../lib/permissions";
 import { handle, qp, requireUser } from "../../../server/http";
 
-/** Екран «Сьогодні» (запис 133). asked / offered / steps / tasks - скільки рядків показати в кожному списку */
+/** Екран «Сьогодні» (запис 133). asked / offered / tasks - скільки рядків показати в кожному списку */
 export const GET = handle(async (req: NextRequest) => {
   const u = await requireUser(req, "deals", "view");
-  const limits = Object.fromEntries((["asked", "offered", "steps", "tasks"] as TodayKey[]).flatMap((k) => (Number(qp(req, k)) > 0 ? [[k, Number(qp(req, k))]] : [])));
+  const limits = Object.fromEntries((["asked", "offered", "tasks"] as TodayKey[]).flatMap((k) => (Number(qp(req, k)) > 0 ? [[k, Number(qp(req, k))]] : [])));
   return todayData(db, u, { mine: qp(req, "who") === "mine", limits, tasks: can(u.permissions, "tasks", "view") });
 });

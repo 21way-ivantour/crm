@@ -9,6 +9,7 @@ export const DIRECTIONS: { code: string; name: string; aliases: string[] }[] = [
   { code: "iceland", name: "Ісландія", aliases: ["ісландія", "исландия", "iceland"] },
   { code: "madeira_azores", name: "Мадейра + Азори", aliases: ["мадейра+азори", "мадейра + азори", "madeira+azores"] },
   { code: "madeira", name: "Мадейра", aliases: ["мадейра", "madeira"] },
+  { code: "madeira_shoptenko", name: "Мадейра з Оленою Шоптенко", aliases: ["жіночий ретрит на мадейрі", "ретрит на мадейрі", "олена шоптенко", "шоптенко", "shoptenko", "dancepy"] },
   { code: "azores", name: "Азори", aliases: ["азори", "азоры", "azores", "azory"] },
   { code: "peru", name: "Перу", aliases: ["перу", "peru"] },
   { code: "japan_maples", name: "Японія Клени", aliases: ["клени", "momiji", "japan autumn"] },

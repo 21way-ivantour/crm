@@ -99,7 +99,7 @@ const RANK_SQL = `case v.code ${PATH_STEPS.map((s) => `when '${s.code}' then ${s
 export async function clientPath(ex: Executor, o: { from: Date; to: Date; directionId?: string | null; source?: "ads" | "organic" | null }) {
   const dir = o.directionId === "none" ? sql`and d.direction_id is null` : o.directionId ? sql`and d.direction_id = ${o.directionId}::uuid` : sql``;
   const src = o.source === "ads" ? sql`and d.inquiry_type in ('ad_cold','ad_retarget','ad_lookalike','ad_other')`
-    : o.source === "organic" ? sql`and d.inquiry_type in ('subscription','organic')` : sql``;
+    : o.source === "organic" ? sql`and d.inquiry_type in ('subscription','organic','threads')` : sql``;
   const rows = (await ex.execute(sql`
     with cohort as (
       select d.id, d.stage_id, d.advance_paid_at from deals d

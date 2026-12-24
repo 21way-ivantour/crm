@@ -27,7 +27,7 @@ export const stageKindEnum = pgEnum("stage_kind", ["open", "won", "lost"]);
 export const dealStatusEnum = pgEnum("deal_status", ["open", "won", "lost"]);
 export const inquiryTypeEnum = pgEnum("inquiry_type", [
   "ad_cold", "ad_retarget", "ad_lookalike", "ad_other", "subscription", "organic",
-  "repeat", "site", "lead_form", "call", "referral", "b2b", "comment", "outbound",
+  "repeat", "site", "lead_form", "call", "referral", "b2b", "comment", "outbound", "threads",
 ]);
 export const taskStatusEnum = pgEnum("task_status", ["open", "done", "cancelled"]);
 export const eventStatusEnum = pgEnum("event_status", ["pending", "done", "error", "ignored"]);
@@ -388,8 +388,9 @@ export const deals = pgTable("deals", {
   advanceAmountEur: numeric("advance_amount_eur", { precision: 12, scale: 2 }),
   /** Порядок картки в колонці дошки, який менеджер задав перетягуванням (запис 85); порожньо - зверху за активністю */
   boardPosition: doublePrecision("board_position"),
-  /** Наступний крок (запис 133): коли і що зробити. auto - дату поставила CRM після нашого повідомлення без відповіді */
-  nextStepAt: ts("next_step_at"),
+  /** Коли людина, що замовкла після ціни чи дат, зʼявиться в «Сьогодні» (signals.ts). Наступний крок менеджера - задача (запис 142) */
+  remindAt: ts("next_step_at"),
+  /** Поля колишнього «Наступного кроку»; не використовуються */
   nextStepText: text("next_step_text"),
   nextStepAuto: boolean("next_step_auto").notNull().default(false),
   /** Скільки людей їде - з переписки або від менеджера */
@@ -403,7 +404,7 @@ export const deals = pgTable("deals", {
   signalsAt: ts("signals_at"),
 }, (t) => [
   index("deals_asked_idx").on(t.askedAt).where(sql`asked_at is not null`),
-  index("deals_step_idx").on(t.nextStepAt).where(sql`next_step_at is not null`),
+  index("deals_step_idx").on(t.remindAt).where(sql`next_step_at is not null`),
   index("deals_client_idx").on(t.clientId),
   index("deals_created_idx").on(t.createdAt),
   index("deals_updated_idx").on(t.updatedAt),

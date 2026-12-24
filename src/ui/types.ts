@@ -8,7 +8,7 @@ export type Deal = {
   inquiryType: string | null; isRepeat: boolean; lastActivityAt: string; unreadCount: number; firstResponseAt: string | null;
   createdAt: string; lostReason: string | null; firstTouchpointId: string | null; lastTouchpointId: string | null; deletedAt: string | null;
   advancePaidAt?: string | null; boardPosition?: number | null; advanceAmountEur?: string | null; stageChangedAt?: string;
-  nextStepAt?: string | null; nextStepText?: string | null; nextStepAuto?: boolean; peopleCount?: number | null; askedAt?: string | null;
+  peopleCount?: number | null; askedAt?: string | null;
 };
 export type Touchpoint = {
   id: string; occurredAt: string; inquiryType: string; audience: string | null; adId: string | null; adTitle: string | null;

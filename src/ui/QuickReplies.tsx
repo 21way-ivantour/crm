@@ -115,7 +115,7 @@ function QuickReplyModal({ item, directionId, canShare, onClose, onDone }: { ite
       <div className="field">
         <label className="label" htmlFor="qr-text">Текст</label>
         <textarea id="qr-text" ref={area} className="textarea" rows={6} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
-        <div className="chips step-chips">{QUICK_KEYS.map((k) => <button key={k} type="button" className="chip" onMouseDown={(e) => e.preventDefault()} onClick={() => put(k)}>{`{${k}}`}</button>)}</div>
+        <div className="chips key-chips">{QUICK_KEYS.map((k) => <button key={k} type="button" className="chip" onMouseDown={(e) => e.preventDefault()} onClick={() => put(k)}>{`{${k}}`}</button>)}</div>
       </div>
       <div className="field"><label className="label" htmlFor="qr-dir">Напрямок</label>
         <select id="qr-dir" className="select" value={dir} onChange={(e) => setDir(e.target.value)}><option value="">Загальна</option>{directions?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>

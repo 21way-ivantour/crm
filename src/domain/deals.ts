@@ -185,6 +185,26 @@ export async function updateDeal(ex: Executor, actor: Actor, dealId: string, pat
   return u!;
 }
 
+/**
+ * «Прийшов з Threads» (запис 138): Threads веде людей у Telegram, і звідки вона, знає лише менеджер. Джерело ставиться вручну
+ * й автоматикою не змінюється; повторне натискання повертає джерело, яке було.
+ */
+export async function setFromThreads(ex: Executor, actor: Actor, dealId: string, on: boolean) {
+  const d = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
+  if (!d || d.deletedAt) throw notFound("Угоду");
+  if ((d.inquiryType === "threads") === on) return d;
+  const { sourceBeforeThreads, ...rest } = (d.customFields ?? {}) as Record<string, unknown> & { sourceBeforeThreads?: InquiryType | null };
+  const next: InquiryType | null = on ? "threads" : sourceBeforeThreads ?? null;
+  // «Повторне звернення» - мітка клієнта, а не джерела: вона лишається
+  const old = d.inquiryType && d.inquiryType !== "repeat" ? tagForInquiry(d.inquiryType) : null;
+  const oldTag = old ? await tagId(ex, old) : null;
+  if (oldTag) await ex.delete(schema.dealTags).where(and(eq(schema.dealTags.dealId, dealId), eq(schema.dealTags.tagId, oldTag)));
+  if (next) await tagDeal(ex, dealId, tagForInquiry(next), actor.userId);
+  const u = await updateDeal(ex, actor, dealId, { inquiryType: next });
+  await ex.update(schema.deals).set({ customFields: on ? { ...rest, sourceBeforeThreads: d.inquiryType } : rest }).where(eq(schema.deals.id, dealId));
+  return u;
+}
+
 /** Порядок карток у колонці: спершу нові та без місця (за активністю), далі - як розставив менеджер (запис 85) */
 const BOARD_ORDER = sql`(${schema.deals.boardPosition} is not null), ${schema.deals.boardPosition}, ${schema.deals.lastActivityAt} desc, ${schema.deals.id}`;
 
@@ -235,7 +255,7 @@ export type BoardCard = {
   id: string; stageId: string; clientId: string; clientName: string; clientAvatar: string | null; direction: string | null; title: string;
   inquiryType: InquiryType | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
-  askedAt: string | null; nextStepAt: string | null; nextStepText: string | null; nextStepAuto: boolean;
+  askedAt: string | null;
 };
 export type BoardColumn = { stageId: string; total: number; sum: number; cards: BoardCard[] };
 
@@ -257,7 +277,7 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
         ${schema.clients.avatarUrl} as client_avatar, ${schema.deals.directionId} as direction_id, ${schema.deals.title} as title, ${schema.deals.inquiryType}::text as inquiry_type,
         ${schema.deals.amountEur} as amount_eur, ${schema.deals.advancePaidAt} as advance_paid_at, ${schema.deals.lastActivityAt} as last_activity_at,
         ${schema.deals.unreadCount} as unread_count, ${schema.deals.responsibleUserId} as responsible_user_id,
-        ${schema.deals.askedAt} as asked_at, ${schema.deals.nextStepAt} as next_step_at, ${schema.deals.nextStepText} as next_step_text, ${schema.deals.nextStepAuto} as next_step_auto,
+        ${schema.deals.askedAt} as asked_at,
         row_number() over (partition by ${schema.deals.stageId} order by ${BOARD_ORDER}) as rn,
         count(*) over (partition by ${schema.deals.stageId}) as total,
         coalesce(sum(${schema.deals.amountEur}) filter (where ${schema.deals.advancePaidAt} is not null) over (partition by ${schema.deals.stageId}), 0) as sum
@@ -266,7 +286,7 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
     select x.id, x.stage_id as "stageId", x.client_id as "clientId", x.client_name as "clientName", x.client_avatar as "clientAvatar", dir.name as direction, x.title,
       x.inquiry_type as "inquiryType", x.amount_eur as "amountEur", x.advance_paid_at as "advancePaidAt", x.last_activity_at as "lastActivityAt",
       x.unread_count as "unreadCount", x.responsible_user_id as "responsibleUserId", lm.text as "lastText", lm.direction as "lastDir",
-      x.asked_at as "askedAt", x.next_step_at as "nextStepAt", x.next_step_text as "nextStepText", x.next_step_auto as "nextStepAuto",
+      x.asked_at as "askedAt",
       x.total::int as total, x.sum::float as sum
     from x left join directions dir on dir.id = x.direction_id
     left join lateral (
