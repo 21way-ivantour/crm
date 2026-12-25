@@ -15,7 +15,7 @@ type Job = { id: string; channelAccountId: string; status: "queued" | "running" 
 type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
 type KommoJob = { id: string; status: "queued" | "running" | "done" | "failed"; total: number; leads: number; contacts: number; clientsCreated: number; clientsLinked: number; deals: number; error: string | null; createdAt: string; finishedAt: string | null };
 type Backup = { okAt?: string | null; failedAt?: string | null; error?: string | null; running?: boolean; requestedAt?: string | null; dbBytes?: number; filesBytes?: number; deals?: number; messages?: number; canDownload: boolean };
-type Data = { backup: Backup; kommo?: KommoJob | null; kommoPeople?: KommoPeople; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
+type Data = { backup: Backup; bookingSheet?: { at: string; bookings?: number } | null; kommo?: KommoJob | null; kommoPeople?: KommoPeople; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
 const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
@@ -76,7 +76,7 @@ export function IntegrationsScreen() {
 
       <GuidesCard accounts={data.accounts} />
 
-      <BookingSheetImport />
+      <BookingSheetImport last={data.bookingSheet ?? null} onDone={reload} />
 
       <IntCard title="Сайт на Tilda">
         <CopyRow label="Адреса вебхука" value={data.webhooks.tilda} />
@@ -291,7 +291,7 @@ function ArchiveImport({ accounts }: { accounts: Account[] }) {
 }
 
 /** Таблиця «Бронювання та оплати» (записи 53-54): виїзди, клієнти, броні, оплати */
-function BookingSheetImport() {
+function BookingSheetImport({ last, onDone }: { last: Data["bookingSheet"]; onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<{ departures: number; departuresRemoved: number; clients: number; bookings: number; cancelled: number; payments: number; deals: number; skipped: number; linked?: number; mismatches?: number; matchedFromCrm?: number } | null>(null);
@@ -306,11 +306,11 @@ function BookingSheetImport() {
       const r = await fetch("/api/admin/import/bookings", { method: "POST", body: fd });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.message ?? "Помилка завантаження");
-      setRes(j); toast("Таблицю завантажено"); setFile(null); reloadMism();
+      setRes(j); toast("Таблицю завантажено"); setFile(null); reloadMism(); onDone();
     } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   }
   return (
-    <IntCard title="Таблиця бронювань і оплат" state={mism?.length ? `Розбіжностей: ${mism.length}` : undefined}>
+    <IntCard title="Таблиця бронювань і оплат" state={[last ? `${dateTime(last.at)} · броней ${num(last.bookings)}` : "", mism?.length ? `розбіжностей ${mism.length}` : ""].filter(Boolean).join(" · ") || undefined}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <FilePick accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" file={file} onPick={setFile} label="Обрати файл .xlsx" />
         <button className="btn btn-primary" disabled={!file || busy} onClick={upload}>{busy ? "Завантажую…" : "Завантажити .xlsx"}</button>

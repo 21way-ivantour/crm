@@ -105,7 +105,7 @@ export async function runPaymentReminders(ex: Executor, now = new Date()) {
   const today = now.toISOString().slice(0, 10);
   const soon = new Date(now.getTime() + PAYMENT_REMIND_DAYS * DAY).toISOString().slice(0, 10);
   const rows = await ex.execute(sql`select b.id, b.client_id, b.deal_id, b.plan, b.due_date, b.price_eur, b.manager_user_id,
-      d.responsible_user_id, c.display_name, dep.title as dep_title,
+      b.status, d.responsible_user_id, c.display_name, dep.title as dep_title,
       coalesce((select sum(case when p.type = 'Повернення' then -p.amount_eur else p.amount_eur end) from payments p where p.booking_id = b.id), 0)::float as paid
     from bookings b
     join clients c on c.id = b.client_id
@@ -113,7 +113,7 @@ export async function runPaymentReminders(ex: Executor, now = new Date()) {
     left join departures dep on dep.id = b.departure_id
     where b.status in ('Очікує оплати', 'Прострочено') and (dep.start_date is null or dep.start_date >= ${today}::date - 30)`) as unknown as {
       id: string; client_id: string; deal_id: string | null; plan: BookingPlanLike | null; due_date: string | null; price_eur: string | null;
-      manager_user_id: string | null; responsible_user_id: string | null; display_name: string; dep_title: string | null; paid: number;
+      status: string; manager_user_id: string | null; responsible_user_id: string | null; display_name: string; dep_title: string | null; paid: number;
     }[];
   let created = 0;
   for (const b of rows) {
@@ -123,7 +123,7 @@ export async function runPaymentReminders(ex: Executor, now = new Date()) {
       if (p?.due && Number(p.amount) > 0) parts.push({ key: k, amount: Number(p.amount), due: p.due });
     }
     if (!parts.length && b.due_date && Number(b.price_eur) > 0) parts.push({ key: "final", amount: Number(b.price_eur), due: b.due_date });
-    let cum = 0;
+    let cum = 0, overdue = false;
     for (const p of parts) {
       cum += p.amount;
       const left = Math.round((cum - b.paid) * 100) / 100;
@@ -131,6 +131,7 @@ export async function runPaymentReminders(ex: Executor, now = new Date()) {
       const who = b.responsible_user_id ?? b.manager_user_id;
       const what = `${PART_LABEL[p.key]} ${Math.min(left, p.amount).toLocaleString("uk-UA")} € (${b.display_name}${b.dep_title ? `, ${b.dep_title}` : ""})`;
       if (p.due < today) {
+        overdue = true;
         const t = await createTask(ex, SYSTEM, {
           title: `Прострочено ${what} - термін був ${fmtDay(p.due)}`, dealId: b.deal_id, clientId: b.client_id, assigneeUserId: who,
           dueAt: now, kind: "auto_payment", autoKey: `payover:${b.id}:${p.key}:${p.due}`,
@@ -144,6 +145,8 @@ export async function runPaymentReminders(ex: Executor, now = new Date()) {
         if (t) created++;
       }
     }
+    // Термін минув уже після завантаження таблиці - бронь червоніє сама, як у таблиці (запис 149)
+    if (overdue && b.status === "Очікує оплати") await ex.execute(sql`update bookings set status = 'Прострочено' where id = ${b.id}::uuid and status = 'Очікує оплати'`);
   }
   return created;
 }

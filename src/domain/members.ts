@@ -10,7 +10,7 @@ import { normalizePhone } from "../lib/contacts";
 import { AppError, notFound } from "../lib/errors";
 import { audit, type Actor } from "./audit";
 import { addContact, createClient } from "./clients";
-import { createBooking, recomputeBooking } from "./bookings";
+import { createBooking, nextDue, recomputeBooking } from "./bookings";
 import { readPassport, savePassport, type Passport } from "./workspace";
 
 export const ROLES = ["Сам", "Дружина", "Чоловік", "Син", "Донька", "Мама", "Тато", "Друг", "Подруга", "Інше", "Дитина"] as const;
@@ -51,7 +51,7 @@ async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { p
       passport, passportValidUntil: opts.passport ? c.passportValidUntil : null,
       contractNo: b.contractNo, contractDate: b.contractDate, contractUrl: b.contractUrl, role: b.role, status: b.status, seats: b.seats,
       managerName: b.managerName, account: b.account, paymentScheme: b.paymentScheme, plan: b.plan,
-      priceEur: b.priceEur, paidEur: paid.toFixed(2), balanceEur: b.status === "Відміна" ? "0.00" : (num(b.priceEur) - paid).toFixed(2), dueDate: b.dueDate,
+      priceEur: b.priceEur, paidEur: paid.toFixed(2), balanceEur: b.status === "Відміна" ? "0.00" : (num(b.priceEur) - paid).toFixed(2), dueDate: nextDue(b),
       payerBookingId: b.payerBookingId, payerName: (b.payerBookingId && nameOf.get(b.payerBookingId)) || b.payerName,
       visaSubmitted: b.visaSubmitted, visaSubmittedAt: b.visaSubmittedAt, visaReceived: b.visaReceived, visaReceivedAt: b.visaReceivedAt,
       extraDays: b.extraDays, accommodation: b.accommodation, flyFrom: b.flyFrom, route: b.route, payMethod: b.payMethod, comment: b.comment, contractChanges: b.contractChanges,

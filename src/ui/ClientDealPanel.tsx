@@ -9,6 +9,7 @@ import { INQUIRY } from "./labels";
 import { canDo, useMe, useTabs } from "./Shell";
 import type { Client, ClientCard, Deal, Direction, Passport, Pipeline, Touchpoint, UserLite } from "./types";
 import { COUNTRIES, countryByPhone } from "../lib/country";
+import { CLOSED } from "../lib/zones";
 import { useData, useRef0 } from "./useData";
 import { PreviewCard } from "./PreviewCard";
 
@@ -100,7 +101,7 @@ export function ClientDealPanel({ card, reload, focusDealId, onFocusDeal }: { ca
               <label className="label">Цікавить заїзд</label>
               <select className="select" disabled={!canEdit} value={deal.departureId ?? ""} onChange={(e) => patchDeal(deal, "departureId", e.target.value || null)}>
                 <option value="">— дата ще не обрана —</option>
-                {departuresFor(departures, deal).map((d) => (
+                {departuresFor(departures, deal).filter((d) => d.departure.status !== CLOSED || d.departure.id === deal.departureId).map((d) => (
                   <option key={d.departure.id} value={d.departure.id}>{d.departure.title}{d.departure.seatLimit ? ` · вільно ${Math.max(0, d.departure.seatLimit - (d.booked ?? 0))}` : ""}</option>
                 ))}
               </select>

@@ -10,6 +10,7 @@ import { schema, type Executor } from "../db/client";
 import type { BookingPlan } from "../db/schema";
 import { normalizePhone, normalizeUsername } from "../lib/contacts";
 import { countriesIn, NAMED_TOURS, namedTour } from "../lib/countries";
+import { CLOSED } from "../lib/zones";
 import { CRM_ONLY } from "../seed-data/departures";
 import { readXlsx } from "../lib/xlsx";
 import { AppError, notFound } from "../lib/errors";
@@ -64,11 +65,14 @@ export async function clientBookings(ex: Executor, clientId: string) {
     const ps = pays.filter((p) => p.bookingId === b.id);
     const paid = ps.reduce((s, p) => s + (p.type === "Повернення" ? -1 : 1) * num(p.amountEur), 0);
     return {
-      ...b, departureTitle: dep?.title ?? null, departureStart: dep?.startDate ?? null,
+      ...b, dueDate: nextDue(b), departureTitle: dep?.title ?? null, departureStart: dep?.startDate ?? null,
       paidEur: money(paid), balanceEur: b.status === "Відміна" ? "0.00" : money(num(b.priceEur) - paid), payments: ps,
     };
   });
 }
+
+/** «Оплатити до» - лише поки є що платити: в оплаченій броні лишається термін останнього платежу */
+export const nextDue = (b: { status: string; dueDate: string | null }) => (b.status === "Оплачено" ? null : b.dueDate);
 
 /** Дедлайн повної оплати: за N днів до старту виїзду */
 function dueFor(dep: typeof schema.departures.$inferSelect | undefined) {
@@ -255,6 +259,22 @@ export async function clientByUsername(ex: Executor, platform: "telegram" | "ins
   return r[0]?.clientId ?? null;
 }
 
+const words = (s: string) => s.toLowerCase().replace(/[ʼ'’`]/g, "").split(/[^\p{L}]+/u).filter(Boolean);
+
+/**
+ * Чи ставити ПІБ з договору замість імені в картці (запис 149): так, якщо там заглушка, нік, телефон, імʼя латиницею,
+ * саме імʼя без прізвища або «Юлія Мадейра Новий рік». Повне імʼя іншої людини (платила зі свого телефону) не чіпаємо.
+ */
+export function contractNameWins(current: string | null | undefined, contract: string) {
+  const cur = current?.trim();
+  if (!cur || cur.startsWith("@") || cur === "Новий клієнт" || cur === "Клієнт з таблиці" || !/\p{L}/u.test(cur)) return true;
+  const now = words(cur), fio = words(contract);
+  if (fio.length < 2 || now.join(" ") === fio.join(" ")) return false;
+  if (now.every((w) => fio.includes(w))) return now.length < fio.length;
+  if (now.includes(fio[0]!)) return false;
+  return now.length === 1 || !/[а-яіїєґ]/i.test(cur) || now.includes(fio[1]!);
+}
+
 /**
  * Клієнт з рядка таблиці. Шукаємо по черзі: код клієнта з таблиці (К0002), телефон, нік Telegram, нік Instagram.
  * Імена для пошуку не використовуються (однакові ПІБ у різних людей).
@@ -291,17 +311,18 @@ async function findOrCreateClient(ex: Executor, p: { name: string | null; phone:
   } else if (phone) {
     await addContact(ex, clientId, "phone", phone, "import");
   }
-  // ПІБ з договору точніший за нік із месенджера - ставимо, якщо зараз там заглушка, нік або телефон
   const cur = await ex.query.clients.findFirst({ where: eq(schema.clients.id, clientId) });
   const fio = p.name?.split(/\s+/) ?? [];
-  const extra = { ...(cur?.customFields as Record<string, unknown> ?? {}), ...(p.sheetId ? { sheetClientId: p.sheetId } : {}),
+  const was = Object.fromEntries(Object.entries(cur?.customFields as Record<string, unknown> ?? {}).filter(([, v]) => v !== "-"));
+  const extra = { ...was, ...(p.sheetId ? { sheetClientId: p.sheetId } : {}),
     ...(tgNick ? { telegram: `@${tgNick}` } : {}), ...(igNick ? { instagram: `@${igNick}` } : {}), ...(p.note ? { sheetNote: p.note } : {}) };
-  const placeholder = !cur?.displayName || cur.displayName.startsWith("@") || cur.displayName === "Новий клієнт" || cur.displayName === "Клієнт з таблиці" || /^\+?\d[\d\s]+$/.test(cur.displayName);
+  const rename = !!p.name && (created || contractNameWins(cur?.displayName, p.name));
   await ex.update(schema.clients).set({
     customFields: extra,
     ...(p.birthDate && !cur?.birthDate ? { birthDate: p.birthDate } : {}),
-    ...(p.name && (placeholder || created) ? { displayName: p.name, lastName: fio[0] ?? null, firstName: fio[1] ?? null } : {}),
+    ...(rename ? { displayName: p.name!, lastName: fio[0] ?? null, firstName: fio[1] ?? null } : {}),
   }).where(eq(schema.clients.id, clientId));
+  if (rename && !created && cur?.displayName !== p.name) await audit(ex, SYSTEM, "client.name_from_contract", "client", clientId, { was: cur?.displayName, now: p.name });
   return clientId;
 }
 
@@ -314,7 +335,17 @@ function param(sheets: SheetRows, name: string) {
   return r ? r["Значення"] : null;
 }
 
-/** Виїзди з аркуша «Тури». Існуючий виїзд шукаємо за датою старту і напрямком, потім за назвою - не за номером:
+/**
+ * Усі виїзди таблиці. Аркуш «Тури» - це фільтр: щойно виїзду ставлять «Закрити набір», він звідти зникає,
+ * а броні на нього лишаються. Повний список - у «Довідниках», тому беремо і звідти (запис 149).
+ */
+function tourRows(sheets: SheetRows) {
+  const shown = sheets["Тури"] ?? [];
+  const codes = new Set(shown.map((r) => codeOf(pick(r, "№", "№ виїзду"))));
+  return [...shown, ...(sheets["Довідники"] ?? []).filter((r) => { const c = codeOf(r["№ виїзду"]); return !!c && !codes.has(c) && !!parseDay(r["Дата початку"]); })];
+}
+
+/** Виїзди з аркушів «Тури» і «Довідники». Існуючий виїзд шукаємо за датою старту і напрямком, потім за назвою - не за номером:
  *  номери в старому довіднику й у таблиці різні (помилка першого імпорту 11.12). */
 async function importTours(ex: Executor, sheets: SheetRows) {
   const advanceDefault = parseMoney(param(sheets, "Аванс за 1 місце, €"));
@@ -333,7 +364,7 @@ async function importTours(ex: Executor, sheets: SheetRows) {
   };
 
   const rows: { code: string; values: Omit<typeof schema.departures.$inferInsert, "code"> }[] = [];
-  for (const r of sheets["Тури"] ?? []) {
+  for (const r of tourRows(sheets)) {
     const code = codeOf(pick(r, "№", "№ виїзду"));
     if (!code) continue;
     const dirName = txt(pick(r, "Напрямок"));
@@ -346,7 +377,7 @@ async function importTours(ex: Executor, sheets: SheetRows) {
       seatLimit: Number(txt(pick(r, "Ліміт", "Ліміт місць"))) || null,
       priceEur: parseMoney(pick(r, "Вартість, €")), advanceEur: parseMoney(pick(r, "Аванс, €")) ?? advanceDefault,
       fullPaymentDaysBefore: Number(txt(pick(r, "Повна оплата за N днів"))) || fullDaysDefault,
-      status: txt(pick(r, "Статус")) ?? (closed ? "Закритий" : null),
+      status: closed ? CLOSED : txt(pick(r, "Статус")),
     } });
   }
   const existing = await ex.select().from(schema.departures);
@@ -392,6 +423,13 @@ async function importTours(ex: Executor, sheets: SheetRows) {
     }
   }
   return { byCode, count: rows.length, removed };
+}
+
+/** Коли таблицю завантажували востаннє і що з неї взято (з журналу дій) */
+export async function lastSheetImport(ex: Executor) {
+  const [r] = await ex.select({ at: schema.auditLog.at, details: schema.auditLog.details }).from(schema.auditLog)
+    .where(and(eq(schema.auditLog.entity, "integration"), eq(schema.auditLog.action, "import.booking_sheet"))).orderBy(desc(schema.auditLog.at)).limit(1);
+  return r ? { at: r.at, ...(r.details as Record<string, number>) } : null;
 }
 
 const STATUS_OF: Record<string, string> = { "аванс": "Очікує оплати", "2 оплата": "Очікує оплати" };
@@ -454,14 +492,15 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
     const clientId = (sid && clientBySheet.get(sid)) || await findOrCreateClient(ex, { name: fio, phone: r["Телефон"], telegram: r["Телеграм"], instagram: r["Instagram"], sheetId: sid,
       firstContact: parseDay(pick(r, "Дата першого контакту")), birthDate: parseDay(r["Дата народження"]) });
     if (sid) clientBySheet.set(sid, clientId);
-    const dep = depByNo.get(codeOf(pick(r, "№ виїзду", "Ключ виїзду")) ?? "");
+    const tourNo = codeOf(pick(r, "№ виїзду", "Ключ виїзду"));
+    const dep = depByNo.get(tourNo ?? "");
     const cancelled = yes(r["Відміна"]) || txt(r["Статус"]) === "Відміна";
     const rawStatus = txt(r["Статус"]);
     const status = cancelled ? "Відміна" : STATUS_OF[norm(rawStatus)] ?? rawStatus ?? "Очікує оплати";
     const managerName = txt(r["Менеджер"]);
     const parentKey = txt(r["Код дорослого"]);
     const values = {
-      contractNo, externalKey: key, contractDate: parseDay(r["Дата договору"]), departureId: dep?.id ?? null, clientId, managerName, managerUserId: userByName(managerName),
+      contractNo, externalKey: key, contractDate: parseDay(r["Дата договору"]), departureId: dep?.id ?? null as string | null, clientId, managerName, managerUserId: userByName(managerName),
       status, seats: Math.max(1, Math.round(Number(txt(r["Місць"])) || 1)), priceEur: parseMoney(r["Вартість, €"]), basePriceEur: parseMoney(r["Базова ціна, €"]),
       dueDate: parseDay(pick(r, "Дата наступного", "Дедлайн оплати")),
       payerName: txt(pick(r, "Батько / мати (для дитини)", "Платник П.І.Б")),
@@ -486,6 +525,11 @@ export async function importBookingSheet(ex: Executor, actor: Actor, sheets: She
     }
     // Розбіжності CRM і таблиці: таблиця головніша, тому її значення перезаписують CRM, а різницю підсвічуємо
     const notes: string[] = [];
+    // Виїзду з таким номером у файлі немає - бронь лишається на своєму виїзді, а не випадає з нього
+    if (!dep) {
+      values.departureId = existing?.departureId ?? null;
+      notes.push(`Виїзду №${tourNo ?? "?"} немає в таблиці`);
+    }
     if (existing) {
       const money = (v: string | null) => (v == null ? null : Number(v));
       if (values.priceEur != null && existing.priceEur != null && Math.abs(money(existing.priceEur)! - money(values.priceEur)!) >= 0.5) {

@@ -13,7 +13,10 @@ import { todayData } from "./today";
 import { guideStats } from "./guides";
 import { sql } from "drizzle-orm";
 import type { Executor } from "../db/client";
+import { kyivDay } from "../lib/kyiv";
+import { departureStatus } from "../lib/zones";
 import { clientPath } from "./analytics";
+import { departureMoney, lastSheetImport } from "./bookings";
 import { kommoLeadsOf } from "./clients";
 import { kommoPeopleStatus } from "./kommoPeople";
 import { marketingReport, M_GROUPS, type MGroup } from "./marketing";
@@ -28,7 +31,7 @@ async function crmStatus(ex: Executor) {
     from deals d join stages s on s.id = d.stage_id where d.status = 'open' and d.deleted_at is null`) as unknown as object[];
   const twins = await ex.execute(sql`select status, count(*)::int as n from duplicate_suggestions where reason like '%домовились про Telegram%' group by 1`);
   const [quick] = await ex.execute(sql`select count(*)::int as n from quick_replies`) as unknown as { n: number }[];
-  return { backup: await backupState(ex), deals, telegram_pairs: twins, quick_replies: quick?.n ?? 0, duplicates: await duplicatesState(ex), namesakes: await namesakesState(ex), webhooks: await webhookState(ex) };
+  return { backup: await backupState(ex), deals, telegram_pairs: twins, quick_replies: quick?.n ?? 0, duplicates: await duplicatesState(ex), namesakes: await namesakesState(ex), webhooks: await webhookState(ex), booking_sheet: await lastSheetImport(ex) };
 }
 
 type Tool = { name: string; description: string; inputSchema: Json; run: (ex: Executor, a: Json) => Promise<unknown> };
@@ -82,7 +85,7 @@ async function findDeals(ex: Executor, a: Json) {
 /** Коннектор читає всі дані CRM (рішення власника 19.12) */
 const ALL = { id: "00000000-0000-0000-0000-000000000000", permissions: permissionsSchema.parse(DEFAULT_ROLES[0]!.permissions) };
 
-const TOOLS: Tool[] = [
+export const TOOLS: Tool[] = [
   {
     name: "search_deals",
     description: "Пошук угод (лідів) CRM 21° WAY: за іменем/телефоном/ніком клієнта, етапом, воронкою, напрямком, статусом (open/won/lost), виїздом або «мовчить N днів». Повертає етап, напрямок, виїзд, відповідального, дату останнього вхідного і вихідного повідомлення.",
@@ -233,13 +236,17 @@ const TOOLS: Tool[] = [
     inputSchema: { type: "object", properties: { direction: { type: "string" }, upcoming_only: { type: "boolean" } } },
     run: async (ex, a) => {
       const dir = s(a.direction);
-      const list = await ex.execute(sql`select dep.id, dep.title, dir.name as direction, dep.start_date, dep.end_date, dep.seat_limit, dep.price_eur, dep.status,
+      const rows = await ex.execute(sql`select dep.id, dep.title, dir.name as direction, dep.start_date::text as start_date, dep.end_date, dep.seat_limit, dep.price_eur, dep.status,
           (select coalesce(sum(b.seats), 0)::int from bookings b where b.departure_id = dep.id and b.status <> 'Відміна' and b.cancelled_at is null) as booked,
-          (select count(*)::int from deals d join pipelines p on p.id = d.pipeline_id where d.departure_id = dep.id and d.status = 'open' and d.deleted_at is null and p.code <> 'product') as interested,
-          (select coalesce(sum(pm.amount_eur), 0)::float from payments pm join bookings b on b.id = pm.booking_id where b.departure_id = dep.id) as paid_eur
+          (select count(*)::int from deals d join pipelines p on p.id = d.pipeline_id where d.departure_id = dep.id and d.status = 'open' and d.deleted_at is null and p.code <> 'product') as interested
         from departures dep left join directions dir on dir.id = dep.direction_id
         where true ${dir ? sql`and dir.name ilike ${like(dir)}` : sql``} ${a.upcoming_only !== false ? sql`and (dep.start_date is null or dep.start_date >= current_date)` : sql``}
-        order by dep.start_date nulls last limit 300`) as unknown as Record<string, unknown>[];
+        order by dep.start_date nulls last limit 300`) as unknown as { id: string; start_date: string | null; seat_limit: number | null; status: string | null; booked: number }[];
+      // Гроші й статус - ті самі, що на екрані «Виїзди»: повернення віднімаються, відмінені броні не рахуються
+      const money = new Map((await departureMoney(ex)).map((m) => [m.id, m]));
+      const today = kyivDay(new Date());
+      const list = rows.map((r) => ({ ...r, status: departureStatus({ startDate: r.start_date, seatLimit: r.seat_limit, status: r.status }, r.booked, today),
+        paid_eur: Number(money.get(r.id)?.paid ?? 0), expected_eur: Number(money.get(r.id)?.expected ?? 0) }));
       if (!dir || a.upcoming_only === false) return list;
       const out = [];
       for (const [i, x] of list.entries()) out.push(i < 5 ? { ...x, to_invite: (await inviteList(ex, ALL, String(x.id))).total } : x);

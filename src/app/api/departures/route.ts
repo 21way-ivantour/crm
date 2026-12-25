@@ -2,6 +2,8 @@ import type { NextRequest } from "next/server";
 import { asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "../../../db/client";
 import { departureMoney } from "../../../domain/bookings";
+import { kyivDay } from "../../../lib/kyiv";
+import { departureStatus } from "../../../lib/zones";
 import { handle, requireUser } from "../../../server/http";
 
 export const GET = handle(async (req: NextRequest) => {
@@ -15,5 +17,6 @@ export const GET = handle(async (req: NextRequest) => {
   // Броні й оплати по виїзду (записи 53-54): продано місць, сплачено, очікується
   const money = new Map((await departureMoney(db)).map((m) => [m.id, m]));
   const anyBookings = money.size > 0;
-  return rows.map((r) => { const m = money.get(r.departure.id); return { ...r, booked: m?.booked ?? 0, fromBookings: anyBookings, paidEur: m?.paid ?? "0", expectedEur: m?.expected ?? "0" }; });
+  const today = kyivDay(new Date());
+  return rows.map((r) => { const m = money.get(r.departure.id); return { ...r, departure: { ...r.departure, status: departureStatus(r.departure, m?.booked ?? 0, today) }, booked: m?.booked ?? 0, fromBookings: anyBookings, paidEur: m?.paid ?? "0", expectedEur: m?.expected ?? "0" }; });
 });

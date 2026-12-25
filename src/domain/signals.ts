@@ -147,7 +147,7 @@ export function retitle(title: string, from: string | null | undefined, to: stri
 /** Без кешу: повторне завантаження таблиці бронювань видаляє й додає виїзди */
 export async function upcoming(ex: Executor): Promise<Dep[]> {
   return await ex.execute(sql`select d.id, d.direction_id as "directionId", dir.name as direction, d.start_date::text as "startDate", d.end_date::text as "endDate", d.created_at as "createdAt"
-    from departures d left join directions dir on dir.id = d.direction_id where d.start_date >= current_date - 1 order by d.start_date`) as unknown as Dep[];
+    from departures d left join directions dir on dir.id = d.direction_id where d.start_date >= current_date - 1 and coalesce(d.status, '') !~* 'скасов|закрит' order by d.start_date`) as unknown as Dep[];
 }
 
 type DealFacts = Pick<typeof schema.deals.$inferSelect, "directionId" | "departureId">;
