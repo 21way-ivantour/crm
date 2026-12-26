@@ -137,6 +137,20 @@ describe("доводка за живими даними (запис 152)", () =>
     expect((await recentChats(["zernio"])).found).toBe(1);
   });
 
+  it("чат, де догрузка вже нічого не знайшла, не тягнеться щоразу знову; свіже повідомлення і невдала догрузка - тягнуться", async () => {
+    await db.insert(schema.channelAccounts).values({ platform: "instagram", provider: "zernio", externalId: "ig-1", name: "IG" });
+    let at = ago(1);
+    setRemote({ zernioConversations: async () => ({ items: [{ id: "c1", participantId: "p1", participantName: "Анна", updatedTime: at.toISOString() }], next: null }) });
+    expect((await recentChats(["zernio"])).found).toBe(1);
+    const synced = (patch: Partial<typeof schema.conversations.$inferInsert>) => db.update(schema.conversations).set({ historySyncedAt: new Date(), historyAttempts: 0, lastMessageAt: ago(5), ...patch });
+    await synced({});
+    expect((await recentChats(["zernio"])).found).toBe(0);
+    await synced({ historyAttempts: 5 });
+    expect((await recentChats(["zernio"])).found).toBe(1);
+    at = new Date(); await synced({});
+    expect((await recentChats(["zernio"])).found).toBe(1);
+  });
+
   it("сума стовпчиків по днях дорівнює «Заявкам»: день за Києвом, прибрані з CRM не рахуються", async () => {
     await ad("100", "А");
     const from = new Date("2026-11-27T00:00:00+02:00"), to = new Date("2026-11-29T00:00:00+02:00");

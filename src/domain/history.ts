@@ -265,7 +265,10 @@ async function conversationFromList(account: Account, item: any): Promise<false 
       // Псевдонім чату сам повідомлень не має - порівнюємо з основною розмовою
       const [main] = exists.mergedIntoId ? await tx.select({ at: schema.conversations.lastMessageAt }).from(schema.conversations).where(eq(schema.conversations.id, exists.mergedIntoId)) : [];
       const known = main ? main.at : exists.lastMessageAt;
-      if (at && exists.historySyncedAt && (!known || at.getTime() - known.getTime() > 60_000)) {
+      const newer = !!at && !!exists.historySyncedAt && (!known || at.getTime() - known.getTime() > 60_000);
+      // Чат уже догружали після цього повідомлення, а в CRM його немає: це службовий запис чи видалене - щоразу по колу не тягнемо (запис 153)
+      const looked = !!at && !!exists.historySyncedAt && exists.historyAttempts <= 0 && exists.historySyncedAt.getTime() - at.getTime() > 10 * 60_000;
+      if (newer && !looked) {
         // historyAttempts = -1 - «лише нове»: догрузка зупиниться на першій сторінці без нових повідомлень
         await tx.update(schema.conversations).set({ historySyncedAt: null, historyAttempts: -1 }).where(eq(schema.conversations.id, exists.id));
         return "fresh";

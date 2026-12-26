@@ -112,10 +112,12 @@ function RefreshButton() {
   const running = !!s?.running;
   useEffect(() => {
     let alive = true;
-    const load = () => { if (document.visibilityState === "visible") api<Status>("/api/refresh").then((r) => alive && take(r)).catch(() => {}); };
+    const load = () => api<Status>("/api/refresh").then((r) => alive && take(r)).catch(() => {});
+    const seen = () => { if (document.visibilityState === "visible") load(); };
     load();
-    const t = setInterval(load, running ? 1500 : 30_000);
-    return () => { alive = false; clearInterval(t); };
+    const t = setInterval(seen, running ? 1500 : 30_000);
+    document.addEventListener("visibilitychange", seen);
+    return () => { alive = false; clearInterval(t); document.removeEventListener("visibilitychange", seen); };
   }, [running, take]);
   useEffect(() => {
     if (!open) return;
@@ -128,20 +130,20 @@ function RefreshButton() {
     try { const r = await api<Status>("/api/refresh", { method: "POST" }); if (r.running) take(r); else { mine.current = false; setS(r); toast("Щойно оновлено"); } }
     catch (e) { mine.current = false; toast((e as ApiError).message, true); }
   }
-  if (!s) return <span />;
-  const failed = s.sources.some((x) => x.state === "error");
+  const sources = s?.sources ?? [];
+  const failed = sources.some((x) => x.state === "error");
   // Найстаріше з підключень: усе на екрані не старше за цей час
-  const oldest = s.sources.map((x) => x.at).filter((x): x is string => !!x).sort()[0];
-  const done = s.sources.filter((x) => x.state === "ok" || x.state === "error").length;
+  const oldest = sources.map((x) => x.at).filter((x): x is string => !!x).sort()[0];
+  const done = sources.filter((x) => x.state === "ok" || x.state === "error").length;
   return (
     <div className="refresh" ref={box}>
-      <button className={`refresh-when small ${failed && !running ? "bad" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} title="Коли оновлено кожне підключення">
-        {running ? `Оновлюю ${done} з ${s.sources.length}` : failed ? "Оновилось не все" : oldest ? `Дані на ${timeShort(oldest)}` : ""}
-      </button>
+      {s && <button className={`refresh-when small ${failed && !running ? "bad" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} title="Коли оновлено кожне підключення">
+        {running ? `Оновлюю ${done} з ${sources.length}` : failed ? "Оновилось не все" : oldest ? `Дані на ${timeShort(oldest)}` : ""}
+      </button>}
       <button className="btn btn-sm" onClick={run} disabled={running}><span className={running ? "spin" : "refresh-ico"}><Icon name="refresh" size={15} /></span>{running ? "Оновлюю…" : "Оновити дані"}</button>
       {open && (
         <div className="refresh-pop">
-          {s.sources.map((x) => (
+          {sources.map((x) => (
             <div key={x.key} className="refresh-row">
               <span className={`dot ${x.state}`} />
               <span style={{ flex: 1, minWidth: 0 }}><b>{x.label}</b>{x.text && <span className={`small ${x.state === "error" ? "error-text" : "muted"}`} style={{ display: "block", margin: 0 }}>{x.text}</span>}</span>
