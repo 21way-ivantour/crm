@@ -151,6 +151,17 @@ describe("доводка за живими даними (запис 152)", () =>
     expect((await recentChats(["zernio"])).found).toBe(1);
   });
 
+  it("Telegram: час останнього повідомлення числом (секунди) читається як час, а не як «щойно»", async () => {
+    await db.insert(schema.channelAccounts).values({ platform: "telegram", provider: "unipile", externalId: "tg-1", name: "TG" });
+    let at = ago(5);
+    setRemote({ unipileChats: async () => ({ items: [{ id: "t1", type: "1to1", name: "Анна", user_id: "u1", last_message_timestamp: Math.floor(+at / 1000) }], next: null }) });
+    expect((await recentChats(["unipile"])).found).toBe(1);
+    await db.update(schema.conversations).set({ historySyncedAt: new Date(), historyAttempts: 0, lastMessageAt: ago(5) });
+    expect((await recentChats(["unipile"])).found).toBe(0);
+    at = new Date();
+    expect((await recentChats(["unipile"])).found).toBe(1);
+  });
+
   it("сума стовпчиків по днях дорівнює «Заявкам»: день за Києвом, прибрані з CRM не рахуються", async () => {
     await ad("100", "А");
     const from = new Date("2026-11-27T00:00:00+02:00"), to = new Date("2026-11-29T00:00:00+02:00");

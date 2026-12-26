@@ -14,7 +14,7 @@ import { alone } from "../lib/lock";
 import { zernioAttachments, zernioShareMeta } from "../connectors/zernio";
 import { telegramAvatarPath, unipileMessageToEvent } from "../connectors/unipile";
 import type { ContactInfo, MessageEvent } from "../connectors/types";
-import { pick, str, toDate } from "../connectors/util";
+import { parseDate, pick, str, toDate } from "../connectors/util";
 import { aliasConversation, applyAdToDeal, applyEvent, isAdInquiry, resolveIdentity } from "./ingest";
 import { createDeal, findOpenDeal, hasEarlierDeals, tagDeal } from "./deals";
 import { SYSTEM } from "./audit";
@@ -256,12 +256,12 @@ async function conversationFromList(account: Account, item: any): Promise<false 
     const name = str(pick(item, "participantName"));
     if (pid && kind === "direct") contact = { externalUserId: pid, displayName: name && !name.startsWith("@") ? name : null, username: name?.startsWith("@") ? name.slice(1) : null, avatarUrl: str(pick(item, "participantPicture")), phone: account.platform === "whatsapp" ? pid : null };
   }
-  const lastAt = str(pick(item, "last_message_timestamp", "updatedTime", "updatedAt"));
+  const lastAt = parseDate(pick(item, "last_message_timestamp", "updatedTime", "updatedAt"));
   return db.transaction(async (tx) => {
     const exists = await tx.query.conversations.findFirst({ where: and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ext)) });
     if (exists) {
       // Постійна досинхронізація (запис 61): у посередника є новіші повідомлення, ніж у CRM (вебхук міг пропустити) - догрузити
-      const at = lastAt ? toDate(lastAt) : null;
+      const at = lastAt;
       // Псевдонім чату сам повідомлень не має - порівнюємо з основною розмовою
       const [main] = exists.mergedIntoId ? await tx.select({ at: schema.conversations.lastMessageAt }).from(schema.conversations).where(eq(schema.conversations.id, exists.mergedIntoId)) : [];
       const known = main ? main.at : exists.lastMessageAt;
@@ -278,7 +278,7 @@ async function conversationFromList(account: Account, item: any): Promise<false 
     let identityId: string | null = null;
     let clientId: string | null = null;
     if (contact) {
-      const r = await resolveIdentity(tx, account, contact, lastAt ? toDate(lastAt) : new Date());
+      const r = await resolveIdentity(tx, account, contact, lastAt ?? new Date());
       identityId = r.identity.id; clientId = r.clientId;
     }
     if (kind === "direct" && await aliasConversation(tx, account.id, ext, identityId)) {

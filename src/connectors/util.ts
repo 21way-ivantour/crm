@@ -15,12 +15,15 @@ export function pick(obj: unknown, ...paths: string[]): any {
 
 export const str = (v: unknown): string | null => (v === undefined || v === null || v === "" ? null : String(v));
 
-export function toDate(v: unknown, fallback = new Date()): Date {
-  if (v == null || v === "") return fallback;
-  if (typeof v === "number") return new Date(v < 1e12 ? v * 1000 : v);
-  const d = new Date(String(v));
-  return isNaN(d.getTime()) ? fallback : d;
+/** Час від посередника: рядок ISO або число (секунди чи мілісекунди), і числом, і текстом. Не розібрали - null */
+export function parseDate(v: unknown): Date | null {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : /^\d{10,13}(\.\d+)?$/.test(String(v).trim()) ? Number(v) : null;
+  const d = n === null ? new Date(String(v)) : new Date(n < 1e12 ? n * 1000 : n);
+  return isNaN(d.getTime()) ? null : d;
 }
+
+export const toDate = (v: unknown, fallback = new Date()): Date => parseDate(v) ?? fallback;
 
 export function safeEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a);
