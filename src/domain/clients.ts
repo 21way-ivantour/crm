@@ -66,6 +66,9 @@ export async function findClientsByContact(ex: Executor, kind: ContactKind, valu
   return rows;
 }
 
+/** Причина найслабшої підказки: у профілі лише прізвище */
+export const SURNAME_ONLY = "Однакове прізвище";
+
 export async function suggestDuplicate(ex: Executor, a: string, b: string, reason: string) {
   if (a === b) return;
   const [x, y] = a < b ? [a, b] : [b, a];
@@ -159,6 +162,8 @@ export async function mergeClients(ex: Executor, actor: Actor, primaryId: string
   const cfAdd = Object.fromEntries(["telegram", "instagram", "sheetClientId", "kommoContactId", "passportEnc"].filter((k) => pcf[k] == null && mcf[k] != null).map((k) => [k, mcf[k]]));
   if (Object.keys(cfAdd).length) { fill.customFields = { ...pcf, ...cfAdd }; }
   if (p.passportValidUntil == null && m.passportValidUntil != null) fill.passportValidUntil = m.passportValidUntil;
+  // Аванс внесла та сама людина: без цього вона зникла б зі списку «Внесли аванс» (запис 151)
+  if (m.customerSince && (!p.customerSince || m.customerSince < p.customerSince)) fill.customerSince = m.customerSince;
   if (m.firstTouchAt && (!p.firstTouchAt || m.firstTouchAt < p.firstTouchAt)) fill.firstTouchAt = m.firstTouchAt;
   if (m.lastActivityAt && (!p.lastActivityAt || m.lastActivityAt > p.lastActivityAt)) fill.lastActivityAt = m.lastActivityAt;
   if (Object.keys(fill).length) await ex.update(schema.clients).set({ ...fill, updatedAt: new Date() }).where(eq(schema.clients.id, primaryId));
@@ -215,7 +220,7 @@ export async function undoMerge(ex: Executor, actor: Actor, mergeId: string) {
     const restore: Record<string, unknown> = {};
     for (const k of s.filled) {
       const v = s.before[k];
-      restore[k] = (k === "firstTouchAt" || k === "lastActivityAt") && typeof v === "string" ? new Date(v) : v ?? null;
+      restore[k] = ["firstTouchAt", "lastActivityAt", "customerSince"].includes(k) && typeof v === "string" ? new Date(v) : v ?? null;
     }
     await ex.update(schema.clients).set(restore).where(eq(schema.clients.id, rec.primaryClientId));
   }
@@ -346,15 +351,18 @@ export async function searchClients(ex: Executor, q: string, limit = 30, scope: 
 export async function listDuplicateSuggestions(ex: Executor, limit = 100, clientId?: string) {
   const conds = [eq(schema.duplicateSuggestions.status, "open")];
   if (clientId) conds.push(or(eq(schema.duplicateSuggestions.clientA, clientId), eq(schema.duplicateSuggestions.clientB, clientId))!);
+  // Самого прізвища для масового обʼєднання замало: така підказка лише в картці людини (запис 151)
+  else conds.push(ne(schema.duplicateSuggestions.reason, SURNAME_ONLY));
   const rows = await ex.select().from(schema.duplicateSuggestions).where(and(...conds))
     .orderBy(desc(schema.duplicateSuggestions.createdAt)).limit(limit);
   const ids = [...new Set(rows.flatMap((r) => [r.clientA, r.clientB]))];
   const names = ids.length
-    ? await ex.select({ id: schema.clients.id, displayName: schema.clients.displayName, mergedIntoId: schema.clients.mergedIntoId }).from(schema.clients).where(inArray(schema.clients.id, ids))
+    ? await ex.select({ id: schema.clients.id, displayName: schema.clients.displayName, mergedIntoId: schema.clients.mergedIntoId, customerSince: schema.clients.customerSince }).from(schema.clients).where(inArray(schema.clients.id, ids))
     : [];
   const byId = new Map(names.map((n) => [n.id, n]));
-  // Підказки, де одну з карток уже обʼєднано, не показуємо
-  return rows.filter((r) => !byId.get(r.clientA)?.mergedIntoId && !byId.get(r.clientB)?.mergedIntoId).map((r) => ({
+  // Підказки, де одну з карток уже обʼєднано, не показуємо. Першою (вона лишається) - картка з бронею: там ПІБ з договору
+  return rows.filter((r) => !byId.get(r.clientA)?.mergedIntoId && !byId.get(r.clientB)?.mergedIntoId).map((r) =>
+    (!byId.get(r.clientA)?.customerSince && byId.get(r.clientB)?.customerSince ? { ...r, clientA: r.clientB, clientB: r.clientA } : r)).map((r) => ({
     ...r, nameA: byId.get(r.clientA)?.displayName ?? "—", nameB: byId.get(r.clientB)?.displayName ?? "—",
   }));
 }
@@ -373,7 +381,9 @@ export async function resolveDuplicate(ex: Executor, actor: Actor, id: string, a
     await ex.update(schema.duplicateSuggestions).set({ status: "merged" }).where(eq(schema.duplicateSuggestions.id, id));
     return "merged" as const;
   }
-  await mergeClients(ex, actor, a, b, d.reason);
+  const [ca, cb] = await Promise.all([a, b].map((x) => ex.query.clients.findFirst({ where: eq(schema.clients.id, x), columns: { customerSince: true } })));
+  if (!ca?.customerSince && cb?.customerSince) await mergeClients(ex, actor, b, a, d.reason);
+  else await mergeClients(ex, actor, a, b, d.reason);
   await ex.update(schema.duplicateSuggestions).set({ status: "merged" }).where(eq(schema.duplicateSuggestions.id, id));
   return "merged" as const;
 }

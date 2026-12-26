@@ -15,7 +15,7 @@ type Job = { id: string; channelAccountId: string; status: "queued" | "running" 
 type Sync = { jobs: Job[]; counts: { id: string; total: number; synced: number }[] };
 type KommoJob = { id: string; status: "queued" | "running" | "done" | "failed"; total: number; leads: number; contacts: number; clientsCreated: number; clientsLinked: number; deals: number; error: string | null; createdAt: string; finishedAt: string | null };
 type Backup = { okAt?: string | null; failedAt?: string | null; error?: string | null; running?: boolean; requestedAt?: string | null; dbBytes?: number; filesBytes?: number; deals?: number; messages?: number; canDownload: boolean };
-type Data = { backup: Backup; bookingSheet?: { at: string; bookings?: number } | null; kommo?: KommoJob | null; kommoPeople?: KommoPeople; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
+type Data = { backup: Backup; bookingSheet?: { at: string; bookings?: number } | null; sheet: SheetLink; kommo?: KommoJob | null; kommoPeople?: KommoPeople; keys: Key[]; webhooks: Record<"zernio" | "unipile" | "chatplace" | "tilda" | "mcp", string>; accounts: Account[]; sync: Sync; ads?: { total: number; active: number; synced: string | null }; previews?: { count: number; bytes: number } };
 
 const ZERNIO_EVENTS = "message.received, message.sent, message.edited, message.deleted, reaction.received, comment.received, referral.received, conversation.started";
 const UNIPILE_EVENTS = "message.new, message.update, message.delete, message.reaction.new, chat.update, account.status.running, account.status.disconnected, account.status.errored";
@@ -76,7 +76,7 @@ export function IntegrationsScreen() {
 
       <GuidesCard accounts={data.accounts} />
 
-      <BookingSheetImport last={data.bookingSheet ?? null} onDone={reload} />
+      <BookingSheetImport last={data.bookingSheet ?? null} sheet={data.sheet} onDone={reload} />
 
       <IntCard title="Сайт на Tilda">
         <CopyRow label="Адреса вебхука" value={data.webhooks.tilda} />
@@ -291,7 +291,33 @@ function ArchiveImport({ accounts }: { accounts: Account[] }) {
 }
 
 /** Таблиця «Бронювання та оплати» (записи 53-54): виїзди, клієнти, броні, оплати */
-function BookingSheetImport({ last, onDone }: { last: Data["bookingSheet"]; onDone: () => void }) {
+type SheetLink = { link: string | null; checkedAt: string | null; importedAt: string | null; error: string | null };
+
+/** Посилання на Google Таблицю (запис 151): CRM забирає її щогодини і за «Оновити дані» */
+function SheetLinkRow({ sheet, onDone }: { sheet: SheetLink; onDone: () => void }) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(link: string | null) {
+    setBusy(true);
+    try { await api("/api/admin/import/bookings/link", { body: { link } }); toast(link ? "Таблицю підключено" : "Посилання прибрано"); setV(""); }
+    catch (e) { toast((e as ApiError).message, true); }
+    setBusy(false); onDone();
+  }
+  return (
+    <div className="int-row">
+      <div className="label">Google Таблиця</div>
+      <div className="int-main">
+        {sheet.link && !v && <a href={sheet.link} target="_blank" rel="noreferrer" className="link-btn" style={{ width: "auto" }}>Відкрити таблицю</a>}
+        {sheet.link && !v && <span className={`small ${sheet.error ? "error-text" : "muted"}`} style={{ margin: 0 }}>{sheet.error ?? (sheet.checkedAt ? `перевірено ${dateTime(sheet.checkedAt)}, зміни від ${dateTime(sheet.importedAt)}` : "")}</span>}
+        <input className="input" value={v} onChange={(e) => setV(e.target.value)} placeholder={sheet.link ? "Замінити посилання" : "https://docs.google.com/spreadsheets/…"} aria-label="Посилання на Google Таблицю" />
+        <button className="btn btn-sm btn-primary" disabled={busy || !v.trim()} onClick={() => save(v.trim())}>{busy ? "Завантажую…" : "Підключити"}</button>
+        {sheet.link && !v && <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => save(null)}>Відключити</button>}
+      </div>
+    </div>
+  );
+}
+
+function BookingSheetImport({ last, sheet, onDone }: { last: Data["bookingSheet"]; sheet: SheetLink; onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<{ departures: number; departuresRemoved: number; clients: number; bookings: number; cancelled: number; payments: number; deals: number; skipped: number; linked?: number; mismatches?: number; matchedFromCrm?: number } | null>(null);
@@ -311,6 +337,7 @@ function BookingSheetImport({ last, onDone }: { last: Data["bookingSheet"]; onDo
   }
   return (
     <IntCard title="Таблиця бронювань і оплат" state={[last ? `${dateTime(last.at)} · броней ${num(last.bookings)}` : "", mism?.length ? `розбіжностей ${mism.length}` : ""].filter(Boolean).join(" · ") || undefined}>
+      <SheetLinkRow sheet={sheet} onDone={() => { reloadMism(); onDone(); }} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <FilePick accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" file={file} onPick={setFile} label="Обрати файл .xlsx" />
         <button className="btn btn-primary" disabled={!file || busy} onClick={upload}>{busy ? "Завантажую…" : "Завантажити .xlsx"}</button>

@@ -6,6 +6,7 @@ import type { Permissions, Section, Action, Extra } from "../lib/permissions";
 import { api } from "./api";
 import { Avatar, DialogHost, Icon, Toaster } from "./components";
 import { isScreen, Screens } from "./Screens";
+import { TopBar } from "./TopBar";
 
 export type Me = { id: string; fullName: string; roleCode: string; permissions: Permissions };
 const MeCtx = createContext<Me | null>(null);
@@ -115,14 +116,18 @@ function TabsBar({ list, tabs }: { list: Tab[]; tabs: TabsApi }) {
     const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 5000);
     return () => { alive = false; clearInterval(t); };
   }, [ids]);
+  // Активна вкладка завжди на очах, навіть якщо відкрито більше, ніж поміщається (запис 151)
+  const current = useRef<HTMLDivElement>(null);
+  useEffect(() => { current.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path, ids]);
   if (!list.length) return null;
   return (
-    <div className="tabs-bar" role="tablist" aria-label="Відкриті клієнти">
+    <div className="tabs-bar">
+    <div className="tabs-scroll" role="tablist" aria-label="Відкриті клієнти">
       {list.map((t) => {
         const active = path === `/clients/${t.id}`;
         const n = unread[t.id] ?? 0;
         return (
-          <div key={t.id} role="tab" aria-selected={active} className={`ctab ${active ? "active" : ""}`} onClick={() => router.push(`/clients/${t.id}`)}
+          <div key={t.id} ref={active ? current : undefined} role="tab" aria-selected={active} className={`ctab ${active ? "active" : ""}`} onClick={() => router.push(`/clients/${t.id}`)}
             onAuxClick={(e) => { if (e.button === 1) tabs.close(t.id); }} title={t.name}>
             <span className="ellipsis">{t.name}</span>
             {n > 0 && <span className="unread">{n}</span>}
@@ -130,6 +135,7 @@ function TabsBar({ list, tabs }: { list: Tab[]; tabs: TabsApi }) {
           </div>
         );
       })}
+    </div>
       {list.length > 1 && (
         <button className="ctab-close-all" onClick={tabs.closeAll} title="Закрити всі відкриті вкладки клієнтів">Закрити всі</button>
       )}
@@ -194,6 +200,7 @@ export function Shell({ user, children }: { user: Me; children: ReactNode }) {
             </div>
           </aside>
           <div className="main-col">
+            <TopBar />
             <TabsBar list={list} tabs={tabs} />
             <main className="main">{isScreen(path) ? <Screens path={path} deal={params.get("deal")} openIds={list.map((t) => t.id).join(",")} /> : children}</main>
           </div>

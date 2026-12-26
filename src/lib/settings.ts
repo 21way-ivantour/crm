@@ -19,6 +19,8 @@ export const SECRET_KEYS = {
   AD_SPEND_EUR_RATE: { label: "Курс $ до EUR вручну", kind: "api" },
   /** Курс, який CRM оновлює сама: «курс|дата|валюта» */
   AD_SPEND_EUR_RATE_AUTO: { label: "Реклама: автоматичний курс", kind: "internal" },
+  /** Google Таблиця броней (запис 151): зберігається окремою дією на «Інтеграціях», CRM читає її щогодини */
+  BOOKING_SHEET_URL: { label: "Посилання на таблицю броней", kind: "internal" },
   CHATPLACE_WEBHOOK_SECRET: { label: "Секрет", kind: "webhook" },
   TILDA_WEBHOOK_SECRET: { label: "Секрет", kind: "webhook" },
   MANYCHAT_WEBHOOK_SECRET: { label: "Секрет", kind: "webhook" },

@@ -6,8 +6,11 @@ const MAP: Record<string, string> = {
 
 export const nickKey = (u: string | null | undefined) => (u ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
+/** Кирилиця латиницею, без наголосів і діакритики */
+export const translit = (s: string) => [...s.toLowerCase().normalize("NFKC")].map((c) => MAP[c] ?? c).join("").normalize("NFD");
+
 /** Приголосний кістяк: різні системи транслітерації («Юлія» → yuliya / iuliia, «г» → g / h) дають однаковий результат */
-const skeleton = (s: string) => [...s.toLowerCase().normalize("NFKC")].map((c) => MAP[c] ?? c).join("").normalize("NFD")
+export const skeleton = (s: string) => translit(s)
   .replace(/[^a-z0-9]/g, "").replace(/ts/g, "c").replace(/[aeiouyjhg]/g, "").replace(/[cq]/g, "k").replace(/w/g, "v").replace(/(.)\1+/g, "$1");
 
 /** Нік, яким людина підписана замість імені («andrew.jack_11») */

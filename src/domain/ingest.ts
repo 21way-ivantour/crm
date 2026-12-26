@@ -22,6 +22,7 @@ import { loadState, saveState } from "./syncState";
 import { takeBack } from "./unfold";
 import { adForShare } from "./adMatch";
 import { STAGE } from "./refs";
+import { mainAd } from "./adTwins";
 import {
   classifyAd, isAdReferral, matchDirection, loadDirections, recordTouchpoint, tagForInquiry, type InquiryType, type Referral,
 } from "./touchpoints";
@@ -267,7 +268,9 @@ export const isAdInquiry = (t: string | null | undefined) => !!t && AD_TYPES.has
  * Угода отримала рекламне джерело пізніше, ніж була створена (перехід прийшов окремою подією, або реклама стала відома
  * з картки розмови Zernio, або з догрузки історії). Якщо угода свіжа і не рекламна - перекласифікуємо (запис 39).
  */
-export async function applyAdToDeal(ex: Executor, dealId: string, clientId: string, accountId: string | null, referral: Referral, at: Date, maxAgeMs = 3 * 86400_000) {
+export async function applyAdToDeal(ex: Executor, dealId: string, clientId: string, accountId: string | null, ref: Referral, at: Date, maxAgeMs = 3 * 86400_000) {
+  // Варіант «…_Group_1» - це те саме оголошення: інакше одна людина отримала б два дотики (запис 151)
+  const referral = await mainAd(ex, ref, at);
   const deal = await ex.query.deals.findFirst({ where: eq(schema.deals.id, dealId) });
   if (!deal) return null;
   const existing = await ex.query.touchpoints.findFirst({

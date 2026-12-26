@@ -5,7 +5,9 @@ import { db, schema } from "../../../db/client";
 import { clientScope } from "../../../domain/access";
 import { createClient, searchClients } from "../../../domain/clients";
 import { clientFilterConds, parseFilter } from "../../../domain/filters";
-import { maskClient } from "../../../lib/permissions";
+import { clientTrips } from "../../../domain/clientTrips";
+import { kyivDay } from "../../../lib/kyiv";
+import { canSee, maskClient } from "../../../lib/permissions";
 import { actorOf, body, handle, qp, requireUser } from "../../../server/http";
 
 /** ?q= - швидкий пошук (у тому числі контакти «Поза воронкою»); ?f=<json> - фільтри списку клієнтів */
@@ -19,7 +21,8 @@ export const GET = handle(async (req: NextRequest) => {
     const conds = [isNull(schema.clients.deletedAt), isNull(schema.clients.mergedIntoId), ...clientFilterConds(f, { customersDefault: qp(req, "scope") !== "cluster" })];
     if (scope) conds.push(scope);
     const rows = await db.select().from(schema.clients).where(and(...conds)).orderBy(desc(schema.clients.lastActivityAt)).limit(limit);
-    return rows.map((c) => maskClient(u.permissions, c));
+    const trips = await clientTrips(db, rows.map((c) => c.id), { money: canSee(u.permissions, "payments"), today: kyivDay(new Date()) });
+    return rows.map((c) => ({ ...maskClient(u.permissions, c), ...trips.get(c.id) }));
   }
   const rows = await searchClients(db, qp(req, "q") ?? "", limit, scope);
   return rows.map((c) => maskClient(u.permissions, c));

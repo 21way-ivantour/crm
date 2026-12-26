@@ -36,6 +36,8 @@ export type Duplicate = { id: string; clientA: string; clientB: string; nameA: s
 export type Message = {
   id: string; direction: "in" | "out"; senderType: "client" | "user" | "native_app" | "automation" | "system";
   senderUserId: string | null; senderName: string | null; text: string | null; sentAt: string; editedAt: string | null; deletedAt: string | null;
-  attachments: { id: string; kind: string; fileName: string | null; status: string }[];
+  attachments: { id: string; kind: string; fileName: string | null; status: string; mime?: string | null; docCategory?: string | null }[];
+  /** Повідомлення, на яке відповіли (цитата) */
+  replyTo?: { id: string; direction: "in" | "out"; text: string | null; kind: string | null } | null;
   meta?: Record<string, unknown> | null;
 };

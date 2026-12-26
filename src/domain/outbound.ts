@@ -13,14 +13,23 @@ import { dealForOutbound } from "./ingest";
 import { refreshSignals } from "./signals";
 import { audit } from "./audit";
 
-export async function queueMessage(ex: Executor, user: { id: string; permissions: Permissions }, conversationId: string, text: string, idempotencyKey: string) {
+/** Повідомлення, на яке відповідаємо: його ID у месенджері. Лише з цієї ж розмови */
+async function quoteRef(ex: Executor, conv: typeof schema.conversations.$inferSelect, messageId?: string | null) {
+  if (!messageId) return null;
+  const m = await ex.query.messages.findFirst({ where: eq(schema.messages.id, messageId) });
+  if (!m || m.conversationId !== conv.id) throw new AppError("bad_quote", "Відповісти можна лише на повідомлення з цього ж каналу");
+  const pmid = (m.meta as { platformMessageId?: unknown } | null)?.platformMessageId;
+  return m.source === "zernio" && typeof pmid === "string" && !pmid.startsWith("archive:") ? pmid : m.externalId;
+}
+
+export async function queueMessage(ex: Executor, user: { id: string; permissions: Permissions }, conversationId: string, text: string, idempotencyKey: string, replyToMessageId?: string | null) {
   if (!text.trim()) throw new AppError("empty", "Порожнє повідомлення");
   if (text.length > 4000) throw new AppError("too_long", "Повідомлення задовге (до 4000 символів)");
   const conv = await ex.query.conversations.findFirst({ where: eq(schema.conversations.id, conversationId) });
   if (!conv) throw notFound("Діалог");
   if (!canUseChannel(user.permissions, conv.channelAccountId)) throw forbidden();
   if (conv.externalId.startsWith("comments:")) throw new AppError("comment_thread", "На коментар відповідайте кнопками «Відповісти публічно» або «Написати в особисті» під коментарем");
-  const ins = await ex.insert(schema.outboundMessages).values({ conversationId, userId: user.id, idempotencyKey, text })
+  const ins = await ex.insert(schema.outboundMessages).values({ conversationId, userId: user.id, idempotencyKey, text, replyToExternalId: await quoteRef(ex, conv, replyToMessageId) })
     .onConflictDoNothing().returning();
   if (ins[0]) {
     await audit(ex, { userId: user.id }, "message.queue", "conversation", conversationId);
@@ -36,7 +45,7 @@ export async function sendOne(outboundId: string) {
   const acc = (await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, conv.channelAccountId) }))!;
   let externalId: string;
   try {
-    ({ externalId } = await sender().send({ provider: acc.provider as Provider, accountExternalId: acc.externalId, conversationExternalId: conv.externalId, text: ob.text, idempotencyKey: ob.idempotencyKey }));
+    ({ externalId } = await sender().send({ provider: acc.provider as Provider, accountExternalId: acc.externalId, conversationExternalId: conv.externalId, text: ob.text, idempotencyKey: ob.idempotencyKey, replyTo: ob.replyToExternalId }));
   } catch (e) {
     await db.update(schema.outboundMessages).set({ status: "failed", error: String((e as Error).message ?? e).slice(0, 1000) }).where(eq(schema.outboundMessages.id, ob.id));
     return null;
@@ -49,11 +58,11 @@ export async function sendOne(outboundId: string) {
         and external_id <> ${externalId} and regexp_replace(btrim(coalesce(text, '')), '\\s+', ' ', 'g') = regexp_replace(btrim(${ob.text ?? ""}::text), '\\s+', ' ', 'g') and sent_at > ${new Date(now.getTime() - 600_000).toISOString()}::timestamptz
       order by sent_at desc limit 1`) as unknown as { id: string; external_id: string }[];
     if (early[0]) {
-      await tx.update(schema.messages).set({ senderType: "user", senderUserId: ob.userId, meta: sql`coalesce(${schema.messages.meta}, '{}'::jsonb) || ${JSON.stringify({ platformMessageId: early[0].external_id, crmId: externalId })}::jsonb` })
+      await tx.update(schema.messages).set({ senderType: "user", senderUserId: ob.userId, replyToExternalId: sql`coalesce(${schema.messages.replyToExternalId}, ${ob.replyToExternalId})`, meta: sql`coalesce(${schema.messages.meta}, '{}'::jsonb) || ${JSON.stringify({ platformMessageId: early[0].external_id, crmId: externalId })}::jsonb` })
         .where(eq(schema.messages.id, early[0].id));
     } else await tx.insert(schema.messages).values({
       conversationId: conv.id, clientId: conv.clientId, externalId, direction: "out", senderType: "user", senderUserId: ob.userId,
-      text: ob.text, sentAt: now, source: acc.provider,
+      text: ob.text, sentAt: now, source: acc.provider, replyToExternalId: ob.replyToExternalId,
     }).onConflictDoUpdate({
       target: [schema.messages.conversationId, schema.messages.externalId],
       set: { senderType: "user", senderUserId: ob.userId },
@@ -132,7 +141,7 @@ export async function replyToComment(user: { id: string; permissions: Permission
  * Файл клієнту (запис 64): PDF, програма туру, фото, візові документи. Відправляється одразу, без черги:
  * файл проходить через CRM до посередника і ніде в CRM не зберігається (правило «медиа не храним»).
  */
-export async function sendFileNow(user: { id: string; permissions: Permissions }, conversationId: string, file: { data: Buffer; name: string; type: string }, caption: string | null, idempotencyKey: string) {
+export async function sendFileNow(user: { id: string; permissions: Permissions }, conversationId: string, file: { data: Buffer; name: string; type: string }, caption: string | null, idempotencyKey: string, replyToMessageId?: string | null) {
   const conv = await db.query.conversations.findFirst({ where: eq(schema.conversations.id, conversationId) });
   if (!conv) throw notFound("Діалог");
   if (!canUseChannel(user.permissions, conv.channelAccountId)) throw forbidden();
@@ -140,9 +149,10 @@ export async function sendFileNow(user: { id: string; permissions: Permissions }
   const acc = (await db.query.channelAccounts.findFirst({ where: eq(schema.channelAccounts.id, conv.channelAccountId) }))!;
   const s = sender();
   if (!s.sendFile) throw new AppError("not_supported", "Відправка файлів не налаштована");
+  const replyTo = await quoteRef(db, conv, replyToMessageId);
   let r: { externalId: string; url: string | null };
   try {
-    r = await s.sendFile({ provider: acc.provider as Provider, accountExternalId: acc.externalId, conversationExternalId: conv.externalId, caption, file, idempotencyKey });
+    r = await s.sendFile({ provider: acc.provider as Provider, accountExternalId: acc.externalId, conversationExternalId: conv.externalId, caption, file, idempotencyKey, replyTo });
   } catch (e) {
     throw new AppError("provider_error", `Файл не відправився: ${String((e as Error).message ?? e).slice(0, 300)}`);
   }
@@ -150,7 +160,7 @@ export async function sendFileNow(user: { id: string; permissions: Permissions }
   return db.transaction(async (tx) => {
     const [m] = await tx.insert(schema.messages).values({
       conversationId: conv.id, clientId: conv.clientId, externalId: r.externalId, direction: "out", senderType: "user", senderUserId: user.id,
-      text: caption, sentAt: now, source: acc.provider,
+      text: caption, sentAt: now, source: acc.provider, replyToExternalId: replyTo,
     }).onConflictDoUpdate({ target: [schema.messages.conversationId, schema.messages.externalId], set: { senderType: "user", senderUserId: user.id } }).returning();
     const has = await tx.select({ id: schema.attachments.id }).from(schema.attachments).where(eq(schema.attachments.messageId, m!.id)).limit(1);
     if (!has[0]) {

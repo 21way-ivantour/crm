@@ -13,6 +13,7 @@ import { kommoPeopleStatus } from "../../../../domain/kommoPeople";
 import { previewStats } from "../../../../domain/previews";
 import { backupState } from "../../../../domain/backup";
 import { lastSheetImport } from "../../../../domain/bookings";
+import { sheetStatus } from "../../../../domain/bookingSheet";
 import { can } from "../../../../lib/permissions";
 
 /** Сторінка «Інтеграції»: ключі посередників, готові адреси вебхуків, підключені акаунти */
@@ -43,7 +44,7 @@ export const GET = handle(async (req: NextRequest) => {
     lastEventAt: schema.channelAccounts.lastEventAt, ownerUserId: schema.channelAccounts.ownerUserId,
   }).from(schema.channelAccounts).orderBy(asc(schema.channelAccounts.platform), asc(schema.channelAccounts.name));
   const [ads] = await db.execute(sql`select count(*)::int as total, count(*) filter (where status = 'active')::int as active, max(synced_at) as synced from ad_catalog where synced_at is not null`) as unknown as { total: number; active: number; synced: string | null }[];
-  return { keys, webhooks, accounts, sync: await syncStatus(), ads, kommo: await kommoStatus(), kommoPeople: await kommoPeopleStatus(db), previews: await previewStats(), bookingSheet: await lastSheetImport(db),
+  return { keys, webhooks, accounts, sync: await syncStatus(), ads, kommo: await kommoStatus(), kommoPeople: await kommoPeopleStatus(db), previews: await previewStats(), bookingSheet: await lastSheetImport(db), sheet: await sheetStatus(),
     backup: { ...(await backupState(db)), canDownload: can(u.permissions, "users", "edit") } };
 });
 

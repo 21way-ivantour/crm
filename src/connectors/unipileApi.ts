@@ -101,8 +101,17 @@ export async function unipileListMessages(accountId: string, chatId: string, cur
   return { items: (b?.data ?? []) as any[], next: str(b?.next_cursor ?? b?.cursor) };
 }
 
-export async function unipileSendV2(accountId: string, chatId: string, text: string | null) {
-  const b = await json(`/${enc(accountId)}/chats/${enc(chatId)}/messages/send`, { method: "POST", body: JSON.stringify({ text: text ?? "" }) });
+/** quote_id - відповідь на вибране повідомлення. Не прийняв (4xx - нічого не надіслано) - шлемо без цитати */
+async function sendV2(accountId: string, chatId: string, body: Record<string, unknown>, quoteId?: string | null) {
+  const url = `/${enc(accountId)}/chats/${enc(chatId)}/messages/send`;
+  const plain = () => json(url, { method: "POST", body: JSON.stringify(body) });
+  if (!quoteId) return plain();
+  return json(url, { method: "POST", body: JSON.stringify({ ...body, quote_id: quoteId }) })
+    .catch((e) => { if (/^Unipile (400|404|422)/.test(String((e as Error).message))) return plain(); throw e; });
+}
+
+export async function unipileSendV2(accountId: string, chatId: string, text: string | null, quoteId?: string | null) {
+  const b = await sendV2(accountId, chatId, { text: text ?? "" }, quoteId);
   const id = b?.message_id ?? b?.id ?? b?.data?.id ?? b?.data?.message_id ?? b?.provider_id;
   if (!id) throw new Error("Unipile не повернув ID повідомлення");
   return String(id);
@@ -112,10 +121,10 @@ export async function unipileSendV2(accountId: string, chatId: string, text: str
  * Файл у Telegram (запис 64): base64 у JSON. Фото й відео - медіа з прев'ю, решта - документом (send_mode: file).
  * Документи і фото в одному повідомленні Telegram не приймає - тому один файл на повідомлення.
  */
-export async function unipileSendFileV2(accountId: string, chatId: string, caption: string | null, file: { data: Buffer; name: string; type: string }) {
+export async function unipileSendFileV2(accountId: string, chatId: string, caption: string | null, file: { data: Buffer; name: string; type: string }, quoteId?: string | null) {
   const media = file.type.startsWith("image/") || file.type.startsWith("video/");
   const attachment = { content: file.data.toString("base64"), content_type: file.type || "application/octet-stream", filename: file.name, ...(media ? {} : { send_mode: "file" }) };
-  const b = await json(`/${enc(accountId)}/chats/${enc(chatId)}/messages/send`, { method: "POST", body: JSON.stringify({ text: caption ?? "", attachments: [attachment] }) });
+  const b = await sendV2(accountId, chatId, { text: caption ?? "", attachments: [attachment] }, quoteId);
   const id = b?.message_id ?? b?.id ?? b?.data?.id ?? b?.data?.message_id ?? b?.provider_id;
   if (!id) throw new Error("Unipile не повернув ID повідомлення");
   return String(id);

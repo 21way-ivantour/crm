@@ -5,16 +5,12 @@ import { Empty, Icon, Modal, toast } from "./components";
 import { dateTime } from "./format";
 import { DateRange } from "./FilterPanel";
 import { canDo, canExtra, useMe, useTabs } from "./Shell";
+import { TaskModal, type Task, type TaskTemplate } from "./TaskModal";
 import type { UserLite } from "./types";
 import { invalidateRef, useData, useRef0 } from "./useData";
 
-type Task = {
-  id: string; title: string; description: string | null; dueAt: string | null; assigneeUserId: string | null;
-  clientId: string | null; clientName: string | null; dealId: string | null; status: "open" | "done" | "cancelled"; kind: string; completedAt: string | null;
-};
-type TaskTemplate = { id: string; title: string; dueInMinutes: number | null };
 type When = "any" | "today" | "overdue" | "range";
-const KIND: Record<string, string> = { reply: "Відповідь", birthday: "День народження", manual: "Вручну" };
+const KIND: Record<string, string> = { reply: "Відповідь", birthday: "День народження", auto_payment: "Оплата", auto_concierge: "Консьєрж", auto_review: "Відгук" };
 
 /** Задачі: мої / усі, прострочені зверху, відмітка «виконано» одним кліком */
 export function TasksScreen() {
@@ -27,6 +23,7 @@ export function TasksScreen() {
   const [tplOpen, setTplOpen] = useState(false);
   const [status, setStatus] = useState<"open" | "done">("open");
   const [adding, setAdding] = useState(false);
+  const [edit, setEdit] = useState<Task | null>(null);
   const qs = new URLSearchParams({ status });
   if (who === "mine") qs.set("mine", "1"); else if (who !== "all") qs.set("assignee", who);
   if (when === "overdue") qs.set("overdue", "1");
@@ -103,71 +100,25 @@ export function TasksScreen() {
                   <div style={{ fontWeight: 600 }}>{t.title}{t.clientName && <> · <a className="link-accent" href={`/clients/${t.clientId}`} onClick={(e) => { e.preventDefault(); tabs.open(t.clientId!, t.clientName!, t.dealId ? { deal: t.dealId } : undefined); }}>{t.clientName}</a></>}</div>
                   {t.description && <div className="small muted">{t.description}</div>}
                 </div>
-                <span className="pill">{KIND[t.kind] ?? t.kind}</span>
+                {KIND[t.kind] && <span className="pill">{KIND[t.kind]}</span>}
                 {who !== "mine" && <span className="small muted" style={{ width: 140 }}>{userName(t.assigneeUserId)}</span>}
                 <span className="small" style={{ width: 130, textAlign: "right", color: overdue ? "var(--error)" : "var(--muted)", fontWeight: overdue ? 600 : 400 }}>
                   {t.status === "done" ? (t.completedAt ? dateTime(t.completedAt) : "") : t.dueAt ? dateTime(t.dueAt) : "без терміну"}
                 </span>
+                {canEdit && t.status === "open" && <button className="btn btn-sm" onClick={() => setEdit(t)}><Icon name="pencil" size={14} /> Змінити</button>}
               </div>
             );
           })}
         </div>
       )}
       {tplOpen && <TemplatesModal onClose={() => setTplOpen(false)} />}
-      {adding && <NewTaskModal users={users ?? []} myId={me.id} onClose={() => setAdding(false)} onDone={() => { setAdding(false); reload(); }} />}
+      {adding && <TaskModal onClose={() => setAdding(false)} onDone={() => { setAdding(false); reload(); }} />}
+      {edit && <TaskModal task={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); reload(); }} />}
     </div>
   );
 }
 
-function NewTaskModal({ users, myId, onClose, onDone }: { users: UserLite[]; myId: string; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState({ title: "", description: "", dueAt: "", assigneeUserId: myId });
-  const [busy, setBusy] = useState(false);
-  const { data: templates } = useData<TaskTemplate[]>("/api/task-templates");
-  function applyTpl(id: string) {
-    const t = templates?.find((x) => x.id === id);
-    if (!t) return;
-    setF({ ...f, title: t.title, dueAt: t.dueInMinutes != null ? toLocalInput(new Date(Date.now() + t.dueInMinutes * 60000)) : f.dueAt });
-  }
-  async function save() {
-    if (!f.title.trim()) return toast("Вкажіть, що зробити", true);
-    setBusy(true);
-    try {
-      await api("/api/tasks", { body: { title: f.title.trim(), description: f.description || null, dueAt: f.dueAt ? new Date(f.dueAt).toISOString() : null, assigneeUserId: f.assigneeUserId || null } });
-      toast("Задачу створено"); onDone();
-    } catch (e) { toast((e as ApiError).message, true); setBusy(false); }
-  }
-  return (
-    <Modal title="Нова задача" onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Скасувати</button><button className="btn btn-primary" disabled={busy} onClick={save}>Створити</button></>}>
-      {templates && templates.length > 0 && <div className="field"><label className="label">Шаблон</label>
-        <select className="select" defaultValue="" onChange={(e) => applyTpl(e.target.value)}>
-          <option value="">Своя задача</option>
-          {templates.map((t) => <option key={t.id} value={t.id}>{t.title}{t.dueInMinutes != null ? ` · ${dueLabel(t.dueInMinutes)}` : ""}</option>)}
-        </select></div>}
-      <div className="field"><label className="label">Що зробити</label><input className="input" autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></div>
-      <div className="field"><label className="label">Деталі</label><textarea className="textarea" rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></div>
-      <div className="grid-2" style={{ gap: 10 }}>
-        <div className="field"><label className="label">Термін</label><input className="input" type="datetime-local" value={f.dueAt} onChange={(e) => setF({ ...f, dueAt: e.target.value })} /></div>
-        <div className="field"><label className="label">Виконавець</label>
-          <select className="select" value={f.assigneeUserId} onChange={(e) => setF({ ...f, assigneeUserId: e.target.value })}>
-            {users.map((u) => <option key={u.id} value={u.id}>{u.fullName}</option>)}
-          </select>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-function toLocalInput(d: Date) {
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
 const UNITS = [{ v: 1, label: "хв" }, { v: 60, label: "год" }, { v: 1440, label: "дн" }];
-function dueLabel(m: number) {
-  if (m === 0) return "одразу";
-  const u = [...UNITS].reverse().find((x) => m % x.v === 0)!;
-  return `через ${m / u.v} ${u.label}`;
-}
-
 /** Шаблони задач (запис 10): назва і термін «через N». Змінює адміністратор або той, кому дано право «Шаблони задач» */
 function TemplatesModal({ onClose }: { onClose: () => void }) {
   const { data } = useData<TaskTemplate[]>("/api/task-templates");

@@ -22,6 +22,7 @@ export type Member = {
   managerName: string | null; account: string | null; paymentScheme: string | null; plan: { advance?: PlanPart; second?: PlanPart; final?: PlanPart } | null;
   priceEur: string | null; paidEur: string; balanceEur: string; dueDate: string | null; payerBookingId: string | null; payerName: string | null;
   visaSubmitted: string | null; visaSubmittedAt: string | null; visaReceived: boolean; visaReceivedAt: string | null;
+  docs: string[]; hasPassport: boolean;
   extraDays: string | null; accommodation: string | null; flyFrom: string | null; route: string | null; tickets: Ticket[]; payMethod: string | null; comment: string | null; contractChanges: string | null;
   cancelledAt: string | null; cancelReason: string | null; payments: Pay[];
 };

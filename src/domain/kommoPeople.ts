@@ -25,6 +25,7 @@ import { applyEvent, isPlaceholderName } from "./ingest";
 import { findKommoClient, KOMMO_MAIN_PIPELINE } from "./kommo";
 import { fixFirstContact, SUBSCRIBED } from "./firstContact";
 import { loadState, saveState } from "./syncState";
+import { alone } from "../lib/lock";
 
 /** Воронки інших проєктів і партнерів - не клієнти турів */
 const FOREIGN_PIPELINE = /wow_body|шоптенко|b2b/i;
@@ -49,10 +50,12 @@ type State = {
 const KEY = "kommo_people";
 
 /** Один крок фонової роботи; повертає, чи було що робити */
-export async function runKommoPeople(now = Date.now()): Promise<number> {
+export const runKommoPeople = (now = Date.now(), fresh = false): Promise<number> => alone("kommo_people", async () => {
   if (!(await getSecret("KOMMO_TOKEN"))) return 0;
   const st = await loadState<State>(db, KEY);
-  if (st.errorAt && now - st.errorAt < RETRY_MS) return 0;
+  // Кнопка «Оновити дані»: свіжі повідомлення й угоди зараз, не чекаючи двох хвилин
+  if (fresh) st.liveAt = 0;
+  else if (st.errorAt && now - st.errorAt < RETRY_MS) return 0;
   try {
     const n = await step(st, now);
     if (st.error) { st.error = null; st.errorAt = 0; }
@@ -62,7 +65,7 @@ export async function runKommoPeople(now = Date.now()): Promise<number> {
     await saveState(db, KEY, { ...st, error: (e as Error).message.slice(0, 300), errorAt: now });
     throw e;
   }
-}
+});
 
 async function step(st: State, now: number): Promise<number> {
   const sec = Math.floor(now / 1000);

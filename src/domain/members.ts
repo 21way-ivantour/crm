@@ -3,11 +3,12 @@
  * Угода = поїздка родини/компанії; дорослі мають свій договір і платять самі, за дитину платить один з батьків.
  * Дані туриста (ПІБ, телефон, дата народження, паспорт, віза, план оплат) вносяться в угоді і видно в картці виїзду.
  */
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
 import type { BookingPlan } from "../db/schema";
 import { normalizePhone } from "../lib/contacts";
 import { AppError, notFound } from "../lib/errors";
+import { gapsOf } from "../lib/missing";
 import { audit, type Actor } from "./audit";
 import { addContact, createClient } from "./clients";
 import { createBooking, nextDue, recomputeBooking } from "./bookings";
@@ -20,7 +21,7 @@ const num = (v: string | number | null | undefined) => Number(v ?? 0) || 0;
 export type Member = Awaited<ReturnType<typeof bookingRows>>[number];
 
 /** Повні рядки броней з даними людини - для угоди і для картки виїзду */
-async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { passport: boolean; contacts: boolean }) {
+async function bookingRows(ex: Executor, where: SQL, opts: { passport: boolean; contacts: boolean }) {
   const rows = await ex.select({ b: schema.bookings, c: schema.clients, dep: schema.departures, dealTitle: schema.deals.title, dealClientId: schema.deals.clientId })
     .from(schema.bookings)
     .innerJoin(schema.clients, eq(schema.clients.id, schema.bookings.clientId))
@@ -31,8 +32,9 @@ async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { p
   const pays = ids.length ? await ex.select().from(schema.payments).where(inArray(schema.payments.bookingId, ids)).orderBy(asc(schema.payments.paidAt)) : [];
   const people = [...new Set(rows.map((r) => r.c.id))];
   const D = schema.clientDocuments;
-  const tickets = people.length ? await ex.select({ id: D.id, clientId: D.clientId, dealId: D.dealId, fileName: D.fileName, mime: D.mime }).from(D)
-    .where(and(inArray(D.clientId, people), eq(D.category, "Квитки"), isNull(D.deletedAt))).orderBy(asc(D.createdAt)) : [];
+  const files = people.length ? await ex.select({ id: D.id, clientId: D.clientId, dealId: D.dealId, category: D.category, fileName: D.fileName, mime: D.mime }).from(D)
+    .where(and(inArray(D.clientId, people), isNull(D.deletedAt))).orderBy(asc(D.createdAt)) : [];
+  const tickets = files.filter((f) => f.category === "Квитки");
   const nameOf = new Map(rows.map((r) => [r.b.id, r.c.displayName]));
   const ownerIds = [...new Set(rows.map((r) => r.dealClientId).filter((x): x is string => !!x))];
   const owners = ownerIds.length ? await ex.select({ id: schema.clients.id, name: schema.clients.displayName }).from(schema.clients).where(inArray(schema.clients.id, ownerIds)) : [];
@@ -42,12 +44,15 @@ async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { p
     const paid = ps.reduce((s, p) => s + (p.type === "Повернення" ? -1 : 1) * num(p.amountEur), 0);
     const cf = (c.customFields ?? {}) as Record<string, unknown>;
     const passport: Passport | null = opts.passport ? readPassport(c.customFields) : null;
+    // Паспорт - раз і назавжди, решта документів - лише цієї поїздки (або без угоди)
+    const docs = [...new Set(files.filter((f) => f.clientId === c.id && (f.category === "Паспорт" || !f.dealId || f.dealId === b.dealId)).map((f) => f.category))];
     return {
       id: b.id, clientId: c.id, dealId: b.dealId, dealTitle, dealClientId, dealClientName: dealClientId ? nameOfClient.get(dealClientId) ?? null : null, departureId: b.departureId, departureTitle: dep?.title ?? null,
       name: c.displayName, birthDate: c.birthDate,
       phone: opts.contacts ? c.primaryPhone : null,
       telegram: opts.contacts ? (cf.telegram as string | undefined) ?? null : null,
       instagram: opts.contacts ? (cf.instagram as string | undefined) ?? null : null,
+      docs, hasPassport: typeof cf.passportEnc === "string",
       passport, passportValidUntil: opts.passport ? c.passportValidUntil : null,
       contractNo: b.contractNo, contractDate: b.contractDate, contractUrl: b.contractUrl, role: b.role, status: b.status, seats: b.seats,
       managerName: b.managerName, account: b.account, paymentScheme: b.paymentScheme, plan: b.plan,
@@ -63,6 +68,22 @@ async function bookingRows(ex: Executor, where: ReturnType<typeof eq>, opts: { p
 
 export function dealMembers(ex: Executor, dealId: string, opts: { passport: boolean; contacts: boolean }) {
   return bookingRows(ex, eq(schema.bookings.dealId, dealId), opts);
+}
+
+/** Скільки людей майбутніх виїздів ще не готові: виїзд → { не готові, усього } (запис 151) */
+export async function departureGaps(ex: Executor, today: string) {
+  const deps = await ex.select({ id: schema.departures.id, end: schema.departures.endDate }).from(schema.departures).where(sql`coalesce(${schema.departures.endDate}, ${schema.departures.startDate}) >= ${today}::date`);
+  const out = new Map<string, { notReady: number; people: number }>();
+  if (!deps.length) return out;
+  const end = new Map(deps.map((d) => [d.id, d.end]));
+  for (const m of await bookingRows(ex, inArray(schema.bookings.departureId, deps.map((d) => d.id)), { passport: true, contacts: false })) {
+    if (m.status === "Відміна") continue;
+    const s = out.get(m.departureId!) ?? { notReady: 0, people: 0 };
+    s.people++;
+    if (Object.keys(gapsOf(m, end.get(m.departureId!) ?? null)).length) s.notReady++;
+    out.set(m.departureId!, s);
+  }
+  return out;
 }
 
 export function departureTravellers(ex: Executor, departureId: string, opts: { passport: boolean; contacts: boolean }) {

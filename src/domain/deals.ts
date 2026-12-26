@@ -12,7 +12,7 @@ import { AppError, ConflictError, notFound } from "../lib/errors";
 import { audit, recordFieldChanges, SYSTEM, type Actor } from "./audit";
 import { PIPELINES, PRODUCT_STAGE, REVIVE_STAGES, STAGE, pipelineId, stageId, tagId } from "./refs";
 import { tagForInquiry, type InquiryType } from "./touchpoints";
-import type { Permissions } from "../lib/permissions";
+import { canSee, type Permissions } from "../lib/permissions";
 import { dealFilterConds, type Filter } from "./filters";
 
 /**
@@ -261,6 +261,8 @@ export type BoardCard = {
   inquiryType: InquiryType | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
   askedAt: string | null; starred: boolean;
+  /** Лише у воронці «Продукт» (запис 151): дати туру і гроші всіх броней угоди. due - найближчий термін доплати */
+  start: string | null; end: string | null; price: number | null; paid: number | null; due: string | null;
 };
 export type BoardColumn = { stageId: string; total: number; sum: number; cards: BoardCard[] };
 
@@ -273,6 +275,9 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
   const wanted = Object.entries(limits).filter(([id, n]) => /^[0-9a-f-]{36}$/i.test(id) && n > 0);
   const limit = wanted.length
     ? sql`case x.stage_id ${sql.join(wanted.map(([id, n]) => sql`when ${id}::uuid then ${Math.min(Math.round(n), 5000)}::int`), sql` `)} else ${BOARD_PAGE}::int end` : sql`${BOARD_PAGE}::int`;
+  // «Продукт»: найближчий виліт зверху; у межах одного виїзду - порядок, який розставив менеджер
+  const product = f.pipelineCode === PIPELINES.product, money = product && canSee(user.permissions, "payments");
+  const order = product ? sql`(select dp.start_date from departures dp where dp.id = ${schema.deals.departureId}) nulls last, ${BOARD_ORDER}` : BOARD_ORDER;
   const channels = user.permissions.channels;
   const channelCond = channels === "*" ? sql`` : channels.length
     ? sql`and exists (select 1 from conversations cv where cv.id = m.conversation_id and cv.channel_account_id in (${sql.join(channels.map((c) => sql`${c}::uuid`), sql`, `)}))` : sql`and false`;
@@ -282,8 +287,8 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
         ${schema.clients.avatarUrl} as client_avatar, ${schema.deals.directionId} as direction_id, ${schema.deals.title} as title, ${schema.deals.inquiryType}::text as inquiry_type,
         ${schema.deals.amountEur} as amount_eur, ${schema.deals.advancePaidAt} as advance_paid_at, ${schema.deals.lastActivityAt} as last_activity_at,
         ${schema.deals.unreadCount} as unread_count, ${schema.deals.responsibleUserId} as responsible_user_id,
-        ${schema.deals.askedAt} as asked_at, ${starredBy(user.id)} as starred,
-        row_number() over (partition by ${schema.deals.stageId} order by ${BOARD_ORDER}) as rn,
+        ${schema.deals.askedAt} as asked_at, ${starredBy(user.id)} as starred, ${schema.deals.departureId} as departure_id,
+        row_number() over (partition by ${schema.deals.stageId} order by ${order}) as rn,
         count(*) over (partition by ${schema.deals.stageId}) as total,
         coalesce(sum(${schema.deals.amountEur}) filter (where ${schema.deals.advancePaidAt} is not null) over (partition by ${schema.deals.stageId}), 0) as sum
       from ${schema.deals} inner join ${schema.clients} on ${schema.clients.id} = ${schema.deals.clientId} where ${and(...conds)}
@@ -291,9 +296,16 @@ export async function boardDeals(ex: Executor, user: { id: string; permissions: 
     select x.id, x.stage_id as "stageId", x.client_id as "clientId", x.client_name as "clientName", x.client_avatar as "clientAvatar", dir.name as direction, x.title,
       x.inquiry_type as "inquiryType", x.amount_eur as "amountEur", x.advance_paid_at as "advancePaidAt", x.last_activity_at as "lastActivityAt",
       x.unread_count as "unreadCount", x.responsible_user_id as "responsibleUserId", lm.text as "lastText", lm.direction as "lastDir",
-      x.asked_at as "askedAt", x.starred,
+      x.asked_at as "askedAt", x.starred, ${product ? sql`dp.start_date::text` : sql`null::text`} as start, ${product ? sql`dp.end_date::text` : sql`null::text`} as "end",
+      ${money ? sql`bk.price` : sql`null::float`} as price, ${money ? sql`bk.paid` : sql`null::float`} as paid, ${money ? sql`bk.due` : sql`null::text`} as due,
       x.total::int as total, x.sum::float as sum
     from x left join directions dir on dir.id = x.direction_id
+    ${product ? sql`left join departures dp on dp.id = x.departure_id
+    left join lateral (
+      select sum(b.price_eur)::float as price, sum(pp.paid)::float as paid, (min(b.due_date) filter (where b.price_eur - pp.paid > 0.005))::text as due
+      from bookings b left join lateral (select coalesce(sum(case when p.type = 'Повернення' then -p.amount_eur else p.amount_eur end), 0) as paid from payments p where p.booking_id = b.id) pp on true
+      where b.deal_id = x.id and b.status <> 'Відміна'
+    ) bk on true` : sql``}
     left join lateral (
       select m.direction::text as direction, coalesce(nullif(left(m.text, 160), ''), case when m.meta->>'type' = 'reaction' then 'Реакція ' || coalesce(m.meta->>'emoji', '') else 'Вкладення' end) as text
       from messages m where m.client_id = x.client_id and (m.meta->>'dupOf') is null and m.deleted_at is null ${channelCond}
@@ -314,7 +326,9 @@ export async function dealsStamp(ex: Executor, user: { id: string; permissions: 
   const conds = await boardConds(ex, user, f);
   const [r] = await ex.select({
     s: sql<string>`count(*) || ':' || coalesce(max(${schema.deals.updatedAt})::text, '') || ':' || coalesce(max(${schema.clients.updatedAt})::text, '') || ':' || coalesce(sum(${schema.deals.unreadCount}), 0)
-      || ':' || (select count(*) || '.' || coalesce(max(cs.created_at)::text, '') from client_stars cs where cs.user_id = ${user.id})`,
+      || ':' || (select count(*) || '.' || coalesce(max(cs.created_at)::text, '') from client_stars cs where cs.user_id = ${user.id})
+      ${f.pipelineCode === PIPELINES.product ? sql`|| ':' || (select count(*) || '.' || coalesce(sum(amount_eur), 0) from payments) || ':' || (select coalesce(sum(price_eur), 0) || '.' || coalesce(max(updated_at)::text, '') from bookings)
+        || ':' || (select coalesce(sum(start_date - date '2020-01-01'), 0) from departures)` : sql``}`,
   }).from(schema.deals).innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId)).where(and(...conds));
   return r?.s ?? "";
 }

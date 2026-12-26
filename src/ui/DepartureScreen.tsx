@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useActive } from "./active";
 import { DepartureDealsModal } from "./DashboardScreen";
 import { Empty } from "./components";
 import { eur } from "./format";
@@ -11,6 +12,8 @@ import { toast } from "./components";
 import { useData } from "./useData";
 import { useStored } from "./useData";
 import { InviteList } from "./InviteList";
+import { MissingList } from "./MissingList";
+import { gapsOf } from "../lib/missing";
 
 type Dep = {
   departure: { id: string; title: string; startDate: string | null; endDate: string | null; seatLimit: number | null; priceEur: string | null };
@@ -112,11 +115,14 @@ export function DepartureScreen({ id }: { id: string }) {
   const { data: deps } = useData<Dep[]>("/api/departures");
   const { data, reload } = useData<Member[]>(`/api/departures/${id}/travellers`, 60000);
   const me = useMe();
+  const active = useActive();
   const canEdit = canDo(me, "bookings", "edit");
   const [sort, setSort] = useStored<{ key: string; dir: 1 | -1 }>("crm.dep.sort", { key: "contractNo", dir: 1 });
   const [showCancelled, setShowCancelled] = useState(false);
   const [deals, setDeals] = useState(false);
-  const [view, setView] = useState<"people" | "invite">("people");
+  const [view, setView] = useState<"people" | "missing" | "invite">("people");
+  // Прийшли з «Не готові» у списку виїздів
+  useEffect(() => { if (active && new URLSearchParams(window.location.search).get("view") === "missing") setView("missing"); }, [active]);
   const dep = deps?.find((d) => d.departure.id === id);
   const rows = useMemo(() => {
     const col = COLS.find((c) => c.key === sort.key) ?? COLS[0]!;
@@ -130,6 +136,8 @@ export function DepartureScreen({ id }: { id: string }) {
   }, [data, sort, showCancelled]);
   const cancelled = (data ?? []).filter((m) => m.status === "Відміна").length;
   const people = (data ?? []).filter((m) => m.status !== "Відміна");
+  const tripEnd = dep?.departure.endDate ?? dep?.departure.startDate ?? null;
+  const notReady = people.filter((m) => Object.keys(gapsOf(m, tripEnd)).length > 0).length;
   const title = dep?.departure.title ?? "Виїзд";
 
   return (
@@ -139,12 +147,11 @@ export function DepartureScreen({ id }: { id: string }) {
           <div className="crumbs"><Link href="/departures">Виїзди</Link>{dep?.direction ? ` / ${dep.direction}` : ""}</div>
           <h1 className="ellipsis">{title}</h1>
         </div>
-        {canDo(me, "deals") && (
-          <div className="seg">
-            <button className={view === "people" ? "on" : ""} onClick={() => setView("people")}>Туристи</button>
-            <button className={view === "invite" ? "on" : ""} onClick={() => setView("invite")}>Кого запросити</button>
-          </div>
-        )}
+        <div className="seg">
+          <button className={view === "people" ? "on" : ""} onClick={() => setView("people")}>Туристи</button>
+          <button className={view === "missing" ? "on" : ""} onClick={() => setView("missing")}>Чого не вистачає{notReady ? ` · ${notReady}` : ""}</button>
+          {canDo(me, "deals") && <button className={view === "invite" ? "on" : ""} onClick={() => setView("invite")}>Кого запросити</button>}
+        </div>
         <button className="btn btn-ghost" onClick={() => setDeals(true)}>Угоди виїзду</button>
         <button className="btn" disabled={!rows.length} onClick={() => download(title, rows)}>Завантажити для Excel</button>
       </div>
@@ -159,7 +166,7 @@ export function DepartureScreen({ id }: { id: string }) {
           <div><span className="small muted">Цікавляться</span><b>{dep.openDeals}</b></div>
         </div>
       )}
-      {view === "invite" ? <InviteList departureId={id} /> : <>
+      {view === "invite" ? <InviteList departureId={id} /> : view === "missing" ? <MissingList people={people} tripEnd={tripEnd} loading={!data} canEdit={canEdit} onSaved={reload} /> : <>
       <div className="zone-legend small">
         <span><i className="zone-dot pay-overdue" />прострочено</span><span><i className="zone-dot pay-waiting" />очікує оплати</span>
         <span><i className="zone-dot pay-paid" />сплачено</span><span><i className="zone-dot pay-cancelled" />відміна</span>

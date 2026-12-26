@@ -8,11 +8,13 @@ import { processPending } from "../domain/events";
 import { sendQueued } from "../domain/outbound";
 import { generateAutoTasks } from "../domain/tasks";
 import { downloadPendingAttachments } from "./attachments";
-import { runPaymentReminders, runProductAutomation } from "../domain/automation";
+import { closeFinishedTasks, runPaymentReminders, runProductAutomation } from "../domain/automation";
 import { enrichZernioProfiles } from "../domain/enrich";
 import { runHistoryBackfill, runRecentChats, runSyncJobs } from "../domain/history";
 import { runAdSpendSync, runAdSync } from "../domain/ads";
 import { refreshSpendRate } from "../domain/marketing";
+import { runBookingSheet } from "../domain/bookingSheet";
+import { runRefresh } from "../domain/refresh";
 import { runPreviewCache } from "../domain/previews";
 import { runAutoSetup } from "../domain/autosetup";
 import { runArchiveImport } from "../domain/igArchive";
@@ -31,6 +33,7 @@ import { runCtaBackfill, runDirectionBackfill } from "../domain/cta";
 import { runTourBackfill } from "../domain/tours";
 import { runSignals, runSleeping } from "../domain/signals";
 import { runTelegramTwins } from "../domain/telegramTwins";
+import { runBookingMatches } from "../domain/bookingMatch";
 
 let stopping = false;
 /** Архів ще має що звʼязувати - не чекаємо наступних 10 хвилин */
@@ -47,6 +50,8 @@ async function tick(n: number) {
   const sent = await sendQueued(20);
   const files = await downloadPendingAttachments(10);
   if (n % 30 === 0) await generateAutoTasks(db);
+  // Оплату внесли або тур завершився - задача про це закривається сама (запис 151)
+  if (n % 30 === 10) await closeFinishedTasks(db).catch((e) => console.error("Закриття задач:", e));
   // Профілі Instagram/Facebook/WhatsApp (імʼя, @нік, аватарка) - приблизно раз на хвилину невеликими порціями
   if (n % 20 === 5) await enrichZernioProfiles(10).catch((e) => console.error("Профілі Zernio:", e));
   // Минула переписка і реклама нових розмов (записи 39-41) та повне завантаження історії акаунта (запис 40)
@@ -99,6 +104,8 @@ async function tick(n: number) {
   if (asleepMore || n % 600 === 350 || n === 90) asleepMore = (await runSleeping(db).catch((e) => { console.error("Сплячі угоди:", e); return 0; })) >= 200;
   // Instagram і Telegram однієї людини - підказка менеджеру (запис 134), приблизно раз на 5 хв
   if (n % 150 === 75) await runTelegramTwins(db).catch((e) => console.error("Telegram і Instagram однієї людини:", e));
+  // Бронь без переписки: підказка, чий це чат (запис 151); перевірка раз на хвилину, пошук - коли змінився список
+  if (n % 30 === 23) await runBookingMatches(db).catch((e) => console.error("Бронь і переписка однієї людини:", e));
   if (n % 30 === 17) await runKommoNameMatch().catch((e) => console.error("Kommo: збіг імен", e));
   // Самоналаштування каналів (раз на 10 хв) і каталог оголошень з рекламного кабінету (раз на 30 хв) - записи 44, 56-58
   if (n % 50 === 3) await runAutoSetup().catch((e) => console.error("Самоналаштування каналів:", e));
@@ -107,6 +114,8 @@ async function tick(n: number) {
   if (n % 20 === 12) await runPreviewCache(10).catch((e) => console.error("Превʼю:", e));
   if (n % 50 === 7) await runAdSync().catch((e) => console.error("Каталог оголошень:", e));
   // Курс $ до EUR для ROAS (запис 128): перевіряємо приблизно щогодини, оновлюємо раз на добу
+  // Таблиця бронювань з Google - раз на годину (запис 151); чи час, вирішує сама
+  if (n % 30 === 19) await runBookingSheet().catch((e) => console.error("Таблиця бронювань:", (e as Error).message));
   if (n % 1200 === 25) await refreshSpendRate(db).catch((e) => console.error("Курс валюти реклами:", (e as Error).message));
   if (n % 1200 === 300) await dropExpiredSessions().catch((e) => console.error("Прострочені сесії:", e));
   // Переходи воронки «Продукт» за датами виїзду - приблизно щогодини
@@ -129,5 +138,14 @@ async function main() {
   await sqlClient.end();
 }
 
+/** Кнопка «Оновити дані» (запис 151) - окремо від основної черги, щоб людина не чекала її кінця */
+async function refreshLoop() {
+  while (!stopping) {
+    await runRefresh().catch((e) => console.error("Оновлення даних:", e));
+    await sleep(1500);
+  }
+}
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { stopping = true; });
 main();
+refreshLoop();

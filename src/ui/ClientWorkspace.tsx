@@ -1,38 +1,30 @@
 "use client";
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useActive } from "./active";
 import { api, ApiError } from "./api";
-import { askConfirm, askText, Avatar, Empty, Icon, Modal, PlatformIcon, PlatformPill, toast } from "./components";
+import { askConfirm, Avatar, Empty, Icon, Modal, PlatformIcon, PlatformPill, toast } from "./components";
 import { ClientDealPanel, DealMarketing } from "./ClientDealPanel";
 import { AcquisitionCard } from "./MarketingPanel";
 import { ClientGuides } from "./GuidesCard";
-import { PreviewCard } from "./PreviewCard";
+import { brief, DAY, isComments, MsgView, timeOf, type Conv, type FeedMsg } from "./Messages";
 import { MergeModal } from "./MergeModal";
+import { ChatMatches } from "./ChatMatches";
 import { DupRow } from "./ClientsList";
 import { DeleteDealModal } from "./DealsBoard";
 import { dateTime, dayLabel, eur } from "./format";
 import { INQUIRY, PLATFORM } from "./labels";
 import { canDo, canExtra, useMe, useTabs } from "./Shell";
 import { StarButton } from "./Stars";
-import type { ClientCard, Deal, Duplicate, Message, UserLite } from "./types";
+import { ClientTasks, toLocalInput, type TaskTemplate } from "./TaskModal";
+import type { ClientCard, Deal, Duplicate, UserLite } from "./types";
 import { emptySlots } from "../lib/quickFill";
 import { QuickReplies } from "./QuickReplies";
 import { useData, useRef0 } from "./useData";
 
-type Conv = {
-  conversation: { id: string; externalId: string; kind: "direct" | "group"; title: string | null; unreadCount: number; lastInboundAt: string | null; lastMessageAt: string | null };
-  account: { id: string; name: string; platform: string; ownerUserId: string | null };
-  username: string | null;
-};
-type FeedMsg = Message & { conversationId: string };
 type Note = { id: string; conversationId: string | null; dealId: string | null; text: string; authorUserId: string | null; createdAt: string };
 type FeedEvent = { id: string; at: string; kind: string; text: string; userId: string | null };
 type Feed = { clientId: string; kommoLeads?: { leadId: string; url: string }[]; conversations: Conv[]; messages: FeedMsg[]; notes: Note[]; events: FeedEvent[] };
-type TaskTemplate = { id: string; title: string; dueInMinutes: number | null };
 
-const DAY = 24 * 3600 * 1000;
-/** Вкладка «Коментарі»: усі коментарі людини під постами одного акаунта (запис 36) */
-const isComments = (c?: Conv) => !!c?.conversation.externalId?.startsWith("comments:");
 const WINDOW_24H = new Set(["instagram", "messenger"]);
 
 /**
@@ -122,7 +114,7 @@ export function ClientWorkspace({ id, deal = null }: { id: string; deal?: string
           </div>
         )}
 
-        {canEdit && dups && dups.length > 0 && (
+        {canEdit && card.identities.length > 0 && dups && dups.length > 0 && (
           <div className="card">
             <h3 style={{ marginBottom: 4 }}>Схоже, це та сама людина</h3>
             {dups.map((d) => <DupRow key={d.id} d={d} onDone={() => { reloadDups(); reload(); }} />)}
@@ -193,6 +185,9 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   const [picked, setPicked] = useState(false);
   const { data: feed, reload } = useData<Feed>(canDo(me, "chats", "view") ? `/api/clients/${clientId}/feed${sel ? `?conversation=${sel}` : ""}` : null, 3000, { stamped: true });
   const [typing, setTyping] = useState(false);
+  // Відповідь на вибране повідомлення (запис 151): цитата над полем вводу
+  const [quote, setQuote] = useState<FeedMsg | null>(null);
+  const [taskRev, setTaskRev] = useState(0);
   const viewers = usePresence(focusDealId, clientId, typing);
   const convs = feed?.conversations ?? [];
 
@@ -267,7 +262,7 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
   if (!canDo(me, "chats", "view")) return <section className="ws-right"><Empty>Немає доступу до переписки</Empty></section>;
 
   let lastDay = "";
-  const pick = (v: string | null) => { setSel(v); setPicked(true); };
+  const pick = (v: string | null) => { setSel(v); setPicked(true); setQuote(null); };
 
   return (
     <section className="ws-right">
@@ -281,7 +276,6 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
             {c.conversation.unreadCount > 0 && <span className="unread">{c.conversation.unreadCount}</span>}
           </button>
         ))}
-        {feed && convs.length === 0 && <span className="small muted">Діалогів ще немає</span>}
       </div>
       {viewers.length > 0 && (
         <div className="presence" role="status">
@@ -299,17 +293,18 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
           {pinned.map((n) => <NoteView key={n.id} n={n} conv={n.conversationId ? convOf.get(n.conversationId) : undefined} author={userName(n.authorUserId)} onDeleted={reload} pinned />)}
         </div>
       )}
+      <ClientTasks clientId={clientId} rev={taskRev} users={users} onChanged={() => { reload(); onChanged(); }} />
       <div className="messages" ref={list}>
         {feed === null && <Empty>Завантаження…</Empty>}
-        {feed && convs.length === 0 && (feed.kommoLeads?.length ?? 0) > 0 && (
+        {feed && convs.length === 0 && <ChatMatches clientId={clientId} onLinked={() => { reload(); onChanged(); }} empty={(feed.kommoLeads?.length ?? 0) > 0 ? (
           <div className="empty">
             <div className="muted" style={{ marginBottom: 12 }}>Переписка цієї угоди лишилась у Kommo</div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
               {feed.kommoLeads!.map((k) => <a key={k.leadId} className="btn btn-sm" href={k.url} target="_blank" rel="noreferrer"><Icon name="external" size={14} /> Угода {k.leadId} у Kommo</a>)}
             </div>
           </div>
-        )}
-        {feed && items.length === 0 && !(convs.length === 0 && (feed.kommoLeads?.length ?? 0) > 0) && <Empty>Повідомлень ще немає</Empty>}
+        ) : items.length === 0 ? <Empty>Діалогів ще немає</Empty> : null} />}
+        {feed && convs.length > 0 && items.length === 0 && <Empty>Повідомлень ще немає</Empty>}
         {items.map((it) => {
           const day = dayLabel(new Date(it.at));
           const sep = day !== lastDay ? <div className="day-sep">{day}</div> : null;
@@ -318,16 +313,15 @@ function WorkspaceChat({ clientId, users, focusDealId, onChanged }: { clientId: 
           if (it.t === "join") node = <div className="sys join">Менеджер {it.who} підключився</div>;
           else if (it.t === "ev") node = <div className="sys">{it.e.text}{it.e.userId ? ` · ${userName(it.e.userId)}` : ""} · {timeOf(it.at)}</div>;
           else if (it.t === "note") node = <NoteView n={it.n} conv={it.n.conversationId ? convOf.get(it.n.conversationId) : undefined} author={userName(it.n.authorUserId)} onDeleted={reload} showChannel={!sel} />;
-          else node = <MsgView m={it.m} author={authorOf(it.m)} conv={convOf.get(it.m.conversationId)} showChannel={!sel} onReplied={reload} />;
+          else node = <MsgView m={it.m} author={authorOf(it.m)} conv={convOf.get(it.m.conversationId)} showChannel={!sel} onReplied={reload}
+            tools={{ onReply: setQuote, docs: { clientId, dealId: focusDealId ?? null, onSaved: () => { reload(); onChanged(); } } }} />;
           return <Fragment key={it.t === "msg" ? it.m.id : it.t === "note" ? `n-${it.n.id}` : it.t === "ev" ? it.e.id : it.key}>{sep}{node}</Fragment>;
         })}
       </div>
-      <Composer clientId={clientId} convs={convs} sel={sel} users={users} dealId={focusDealId} onSent={() => { reload(); onChanged(); }} onTyping={setTyping} />
+      <Composer clientId={clientId} convs={convs} sel={sel} users={users} dealId={focusDealId} quote={quote} onQuote={setQuote} onSent={() => { reload(); onChanged(); setTaskRev((n) => n + 1); }} onTyping={setTyping} />
     </section>
   );
 }
-
-const timeOf = (at: number | string) => new Date(at).toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" });
 
 /** «Я тут»: кожні 5 секунд повідомляємо, яку угоду відкрито і чи набираємо відповідь; бачимо інших (запис 31) */
 function usePresence(dealId: string | undefined, clientId: string, typing: boolean) {
@@ -346,126 +340,6 @@ function usePresence(dealId: string | undefined, clientId: string, typing: boole
   }, [dealId, clientId, active]);
   useEffect(() => { if (dealId && active) api("/api/presence", { body: { dealId, clientId, typing } }).catch(() => {}); }, [typing]); // eslint-disable-line react-hooks/exhaustive-deps
   return viewers;
-}
-
-function CommentView({ m, onReplied }: { m: FeedMsg; onReplied: () => void }) {
-  const me = useMe();
-  const meta = (m.meta ?? {}) as Record<string, string | boolean | null>;
-  const canSend = canDo(me, "chats", "create");
-  const privateUsed = !!meta.privateReplyAt;
-  const privateExpired = Date.now() - new Date(m.sentAt).getTime() > 7 * DAY;
-  async function reply(mode: "public" | "private") {
-    const text = await askText({
-      title: mode === "public" ? "Відповісти під коментарем" : "Написати в особисті",
-      text: mode === "public" ? "Відповідь побачать усі під постом." : "Повідомлення прийде клієнту в Direct. Instagram дозволяє лише одне таке повідомлення на коментар, протягом 7 днів.",
-      label: "Текст", multiline: true, ok: "Відправити",
-    });
-    if (!text) return;
-    try {
-      await api("/api/comments/reply", { body: { messageId: m.id, mode, text, idempotencyKey: crypto.randomUUID() } });
-      toast(mode === "public" ? "Відповідь опубліковано" : "Надіслано в особисті");
-      onReplied();
-    } catch (e) { toast((e as ApiError).message, true); }
-  }
-  return (
-    <div className="msg">
-      <PreviewCard previewKey={`msg:${m.id}`} head={meta.adTitle ? "Реклама" : "Пост"} sub={meta.adTitle ? String(meta.adTitle) : "коментар під цим постом"}
-        caption={meta.postText ? String(meta.postText) : null} href={meta.permalink ? String(meta.permalink) : null} hrefLabel="Відкрити пост" />
-      {m.text}
-      <div className="msg-meta">Коментар{meta.isReply ? " (відповідь у гілці)" : ""} · {timeOf(m.sentAt)}</div>
-      {canSend && (
-        <div className="comment-actions">
-          <button className="btn btn-sm" onClick={() => reply("public")}>Відповісти публічно</button>
-          <button className="btn btn-sm" disabled={privateUsed || privateExpired} title={privateUsed ? "В особисті вже написали" : privateExpired ? "Минуло понад 7 днів" : undefined} onClick={() => reply("private")}>
-            {privateUsed ? "В особисті вже написали" : "Написати в особисті"}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MsgView({ m, author, conv, showChannel, onReplied }: { m: FeedMsg; author: string | null; conv?: Conv; showChannel: boolean; onReplied: () => void }) {
-  if ((m.meta as Record<string, unknown> | null)?.type === "comment") return <CommentView m={m} onReplied={onReplied} />;
-  const out = m.direction === "out";
-  const cls = `msg ${out ? "out" : ""} ${m.senderType === "native_app" ? "native" : ""} ${m.senderType === "automation" ? "auto" : ""} ${m.deletedAt ? "deleted" : ""}`;
-  const who = !out ? (conv?.conversation.kind === "group" ? m.senderName : null)
-    : author ? `${author}${m.senderType === "native_app" ? " (з телефону)" : ""}` : m.senderType === "native_app" ? "з телефону" : m.senderType === "automation" ? "бот" : null;
-  const ch = showChannel && conv ? `${isComments(conv) ? "Коментарі" : PLATFORM[conv.account.platform]?.name ?? conv.account.platform} · ${conv.account.name}` : null;
-  const meta = (m.meta ?? {}) as Record<string, unknown>;
-  const replyMode = meta.type === "comment_reply" ? meta.mode : null;
-  if (meta.type === "reaction") {
-    return <div className="msg-system">Клієнт поставив реакцію {String(meta.emoji ?? "")} {ch ? `· ${ch} ` : ""}· {timeOf(m.sentAt)}</div>;
-  }
-  const label = meta.story === "reply" ? "Відповідь на вашу історію" : meta.story === "mention" ? "Згадав вас в історії"
-    : meta.share === "reel" ? "Поділився рілс" : meta.share === "post" ? "Поділився постом" : null;
-  const reactions = (meta.reactions ?? {}) as Record<string, string>;
-  // Пост, рілс або історія - картка як в Instagram (запис 119); відео лишається плеєром
-  const igImage = m.attachments.find((a) => a.kind === "image" || a.kind === "sticker");
-  const igCard = !!label && (!!igImage || typeof meta.shareUrl === "string" || m.attachments.length === 0);
-  return (
-    <div className={cls} style={m.senderType === "automation" ? { alignSelf: "flex-end" } : undefined}>
-      {label && !igCard && <div className="msg-label">{label}</div>}
-      {igCard && (
-        <PreviewCard previewKey={igImage ? `att:${igImage.id}` : null} head={label!} shape={meta.story ? "story" : "square"}
-          sub={meta.story === "reply" ? "відповідь клієнта нижче" : meta.share ? "переслав вам" : null}
-          href={typeof meta.shareUrl === "string" ? meta.shareUrl : null}
-          />
-      )}
-      {m.attachments.filter((a) => !igCard || a.id !== igImage?.id).map((a) => <AttachmentView key={a.id} a={a} story={!!meta.story} />)}
-      {Array.isArray(meta.media) && (meta.media as string[]).map((k, i) => <div key={i} className="small" style={{ opacity: .8 }}><Icon name="clip" size={12} /> {ARCHIVE_MEDIA[k] ?? "Файл"} з архіву</div>)}
-      {m.text}
-      {typeof meta.shareUrl === "string" && !igCard && <div><a className="link-accent small" href={meta.shareUrl} target="_blank" rel="noreferrer">Відкрити в Instagram</a></div>}
-      {(reactions.client || reactions.us) && (
-        <div className="msg-reactions">{reactions.client && <span title="Реакція клієнта">{reactions.client}</span>}{reactions.us && <span title="Наша реакція">{reactions.us}</span>}</div>
-      )}
-      <div className="msg-meta">
-        {[ch, replyMode ? (replyMode === "public" ? "відповідь під коментарем" : "в особисті з коментаря") : null, who, timeOf(m.sentAt)].filter(Boolean).join(" · ")}
-        {m.editedAt ? " · змінено" : ""}{m.deletedAt ? (out ? " · видалено" : " · видалено клієнтом") : ""}
-        {out && !m.deletedAt && conv?.account.platform === "telegram" && <MsgActions m={m} onDone={onReplied} />}
-      </div>
-    </div>
-  );
-}
-
-/** Змінити / видалити наше повідомлення в Telegram прямо з CRM (запис 57) */
-function MsgActions({ m, onDone }: { m: FeedMsg; onDone: () => void }) {
-  async function edit() {
-    const text = await askText({ title: "Змінити повідомлення", initial: m.text ?? "", ok: "Зберегти", multiline: true });
-    if (!text || text === m.text) return;
-    try { await api(`/api/messages/${m.id}`, { method: "PATCH", body: { text } }); toast("Змінено і в Telegram"); onDone(); }
-    catch (e) { toast((e as ApiError).message, true); }
-  }
-  async function remove() {
-    if (!(await askConfirm({ title: "Видалити повідомлення для всіх?", text: "Воно зникне і в Telegram у клієнта.", ok: "Видалити", danger: true }))) return;
-    try { await api(`/api/messages/${m.id}`, { method: "DELETE" }); toast("Видалено і в Telegram"); onDone(); }
-    catch (e) { toast((e as ApiError).message, true); }
-  }
-  return (
-    <span className="msg-actions">
-      <button onClick={edit}>змінити</button>
-      <button onClick={remove}>видалити</button>
-    </span>
-  );
-}
-
-const ARCHIVE_MEDIA: Record<string, string> = { photo: "Фото", video: "Відео", audio: "Голосове", gif: "GIF", file: "Файл", sticker: "Стікер" };
-
-/**
- * Вкладення показується на льоту з Zernio/Unipile і в CRM не зберігається (запис 37).
- * Якщо посередник файл уже не віддає (історії Instagram живуть добу) - лишається підпис.
- */
-function AttachmentView({ a, story }: { a: FeedMsg["attachments"][number]; story: boolean }) {
-  const [failed, setFailed] = useState(false);
-  const src = `/api/media/${a.id}`;
-  const name = a.fileName ?? (a.kind === "image" ? "Фото" : a.kind === "audio" ? "Голосове" : a.kind === "video" ? "Відео" : a.kind === "sticker" ? "Стікер" : "Файл");
-  if (a.status === "failed" || failed) return <div className="small" style={{ opacity: .8 }}><Icon name="clip" size={12} /> {story ? "Історія вже недоступна" : name}</div>;
-  if (a.kind === "image" || a.kind === "sticker") {
-    return <a href={src} target="_blank" rel="noreferrer"><img className={`msg-media ${a.kind === "sticker" ? "sticker" : ""}`} src={src} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>;
-  }
-  if (a.kind === "video") return <video className="msg-media" src={src} controls preload="none" onError={() => setFailed(true)} />;
-  if (a.kind === "audio") return <audio className="msg-audio" src={src} controls preload="none" onError={() => setFailed(true)} />;
-  return <a className="small link-accent" href={src} target="_blank" rel="noreferrer"><Icon name="clip" size={12} /> {name}</a>;
 }
 
 function NoteView({ n, conv, author, onDeleted, pinned, showChannel }: { n: Note; conv?: Conv; author: string; onDeleted: () => void; pinned?: boolean; showChannel?: boolean }) {
@@ -491,7 +365,13 @@ function NoteView({ n, conv, author, onDeleted, pinned, showChannel }: { n: Note
 
 type Mode = "msg" | "note" | "task";
 
-function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { clientId: string; convs: Conv[]; sel: string | null; users: UserLite[]; dealId?: string; onSent: () => void; onTyping: (t: boolean) => void }) {
+const FILE_MAX = 20 * 1024 * 1024;
+const FILES_AT_ONCE = 10;
+const fileSize = (n: number) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} КБ` : `${(n / 1048576).toFixed(1).replace(".", ",")} МБ`);
+
+function Composer({ clientId, convs, sel, users, dealId, quote, onQuote, onSent, onTyping }: {
+  clientId: string; convs: Conv[]; sel: string | null; users: UserLite[]; dealId?: string; quote: FeedMsg | null; onQuote: (m: FeedMsg | null) => void; onSent: () => void; onTyping: (t: boolean) => void;
+}) {
   const me = useMe();
   const templates = useRef0<TaskTemplate[]>("/api/task-templates");
   const [mode, setMode] = useState<Mode>("msg");
@@ -501,7 +381,9 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
   const [tpl, setTpl] = useState("");
   const [due, setDue] = useState("");
   const [assignee, setAssignee] = useState(me.id);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [quick, setQuick] = useState(false);
@@ -510,7 +392,8 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
   const directs = convs.filter((c) => (c.conversation.kind === "direct" || c.account.platform === "telegram") && !isComments(c));
   useEffect(() => { onTyping(!!text.trim()); }, [!!text.trim()]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastIn = [...directs].sort((a, b) => (b.conversation.lastInboundAt ?? "").localeCompare(a.conversation.lastInboundAt ?? ""))[0];
-  const convId = sel ?? (target || lastIn?.conversation.id || "");
+  // Відповідь на вибране повідомлення йде в той канал, де воно було
+  const convId = quote?.conversationId ?? sel ?? (target || lastIn?.conversation.id || "");
   const conv = convs.find((c) => c.conversation.id === convId);
   const block = isComments(conv) ? "На коментарі відповідайте кнопками під коментарем: публічно або в особисті." : sendBlock(conv);
   const canSend = canDo(me, "chats", "create");
@@ -523,19 +406,15 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
     try {
       const empty = mode === "msg" ? emptySlots(t) : [];
       if (empty.length) return toast(`Заповніть у тексті: ${empty.join(", ")}`, true);
-      if (mode === "msg" && file) {
+      if (mode === "msg" && files.length) {
         if (msgOff) return;
-        // Файл іде одразу через посередника і в CRM не зберігається (запис 64)
-        const fd = new FormData();
-        fd.set("file", file); fd.set("caption", t); fd.set("idempotencyKey", crypto.randomUUID());
-        const r = await fetch(`/api/conversations/${convId}/files`, { method: "POST", body: fd });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new ApiError(j.error ?? "error", j.message ?? "Файл не відправився", r.status);
-        toast("Файл відправлено"); setFile(null);
+        await sendFiles(t);
+        onQuote(null);
       } else if (mode === "msg") {
         if (!t || msgOff) return;
-        const ob = await api<{ status: string }>(`/api/conversations/${convId}/messages`, { body: { text: t, idempotencyKey: crypto.randomUUID() } });
+        const ob = await api<{ status: string }>(`/api/conversations/${convId}/messages`, { body: { text: t, idempotencyKey: crypto.randomUUID(), replyTo: quote?.id ?? null } });
         if (ob.status === "failed") toast("Не вдалося відправити. Повідомлення в розділі «Проблеми»", true);
+        onQuote(null);
       } else if (mode === "note") {
         if (!t) return;
         await api(`/api/clients/${clientId}/notes`, { body: { text: t, conversationId: sel, dealId: dealId ?? null } });
@@ -547,8 +426,48 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
       }
       setText(""); onSent();
     } catch (e) { toast((e as ApiError).message, true); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setProgress(null); }
   }
+
+  /**
+   * Файли йдуть по одному через посередника і в CRM не зберігаються (записи 64, 151): підпис - під першим.
+   * Не відправився якийсь - уже надіслані зникають зі списку, решта лишаються, повторне натискання дошле тільки їх.
+   */
+  async function sendFiles(caption: string) {
+    const total = files.length;
+    for (const [i, f] of files.entries()) {
+      if (total > 1) setProgress(`${i + 1} з ${total}`);
+      const fd = new FormData();
+      const out = await fitImage(f, conv?.account.platform ?? "");
+      fd.set("file", out, out.name);
+      fd.set("caption", i === 0 ? caption : ""); fd.set("idempotencyKey", crypto.randomUUID());
+      if (i === 0 && quote) fd.set("replyTo", quote.id);
+      const r = await fetch(`/api/conversations/${convId}/files`, { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (i > 0) { setText(""); onSent(); }
+        throw new ApiError(j.error ?? "error", `${total > 1 ? `«${f.name}»: ` : ""}${j.message ?? "файл не відправився"}`, r.status);
+      }
+      setFiles((cur) => cur.filter((x) => x !== f));
+    }
+    if (total > 1) toast(`Відправлено файлів: ${total}`);
+  }
+
+  function addFiles(list: FileList | File[]) {
+    const all = [...list], ok = all.filter((f) => f.size && f.size <= FILE_MAX);
+    if (ok.length < all.length) toast("Файл завеликий (до 20 МБ)", true);
+    if (!ok.length) return;
+    if (files.length + ok.length > FILES_AT_ONCE) toast(`За раз - до ${FILES_AT_ONCE} файлів`, true);
+    setFiles([...files, ...ok].slice(0, FILES_AT_ONCE));
+    setTimeout(() => textRef.current?.focus(), 0);
+  }
+  /** Ctrl+V: скриншот або скопійовані файли. Текст (і таблиця з Excel, що несе ще й картинку) вставляється як текст */
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    if (msgOff || mode !== "msg" || !e.clipboardData.files.length || e.clipboardData.getData("text/plain")) return;
+    e.preventDefault();
+    addFiles([...e.clipboardData.files].map((f, i) => (/^image\.(png|jpe?g)$/i.test(f.name) ? new File([f], `фото-${files.length + i + 1}.${f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png"}`, { type: f.type }) : f)));
+  }
+  useEffect(() => { if (quote) { setMode("msg"); setTimeout(() => textRef.current?.focus(), 0); } }, [quote]);
 
   function applyTemplate(id: string) {
     setTpl(id);
@@ -564,8 +483,12 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
 
   const igUser = conv?.account.platform === "instagram" ? conv.username : null;
 
+  const dropOn = mode === "msg" && !msgOff;
   return (
-    <div className="composer-box">
+    <div className={`composer-box ${over ? "drop" : ""}`}
+      onDragOver={(e) => { if (dropOn && e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
+      onDrop={(e) => { setOver(false); if (dropOn && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } }}>
       <div className="mode-tabs" role="tablist" aria-label="Що написати">
         <button className={`chip ${mode === "msg" ? "active" : ""}`} onClick={() => setMode("msg")}>Повідомлення</button>
         <button className={`chip ${mode === "note" ? "active" : ""}`} onClick={() => setMode("note")}>Нотатка</button>
@@ -576,7 +499,14 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
         <QuickReplies clientId={clientId} dealId={dealId} onInsert={msgOff ? null : (v) => { setText(text.trim() ? `${text.trimEnd()}\n${v}` : v); setQuick(false); setTimeout(() => textRef.current?.focus(), 0); }} />
       )}
       {/* Куди піде відповідь - окремим рядком, щоб перемикач не зсував поле вводу (запис 25) */}
-      {mode === "msg" && !sel && directs.length > 0 && (
+      {mode === "msg" && quote && (
+        <div className="composer-quote">
+          <Icon name="reply" size={16} />
+          <span className="ellipsis"><b>{quote.direction === "out" ? "Ми" : "Клієнт"}:</b> {brief(quote)}</span>
+          <button className="icon-btn xs" aria-label="Не цитувати" title="Не цитувати" onClick={() => onQuote(null)}><Icon name="x" size={13} /></button>
+        </div>
+      )}
+      {mode === "msg" && !quote && !sel && directs.length > 0 && (
         <div className="composer-target">
           <span>Відповідь піде в:</span>
           {directs.length > 1 ? (
@@ -598,6 +528,7 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
           </select>
         </div>
       )}
+      {mode === "msg" && files.length > 0 && <FileStrip files={files} busy={busy} progress={progress} onRemove={(f) => setFiles(files.filter((x) => x !== f))} />}
       {mode === "msg" && msgOff ? (
         <div className="composer muted" style={{ alignItems: "center", minHeight: "var(--h)" }}>
           <span style={{ flex: 1 }}>{!canSend ? "Немає права надсилати повідомлення." : !conv ? "У клієнта ще немає каналу для відповіді." : block}</span>
@@ -607,29 +538,64 @@ function Composer({ clientId, convs, sel, users, dealId, onSent, onTyping }: { c
         <div className={`composer ${mode === "note" ? "note-mode" : ""}`}>
           {mode === "msg" && (
             <>
-              <input ref={fileRef} type="file" hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.heic,.webp,.mp4,.mov,image/*,video/*,application/pdf"
-                onChange={(e) => { const f = e.target.files?.[0] ?? null; if (f && f.size > 20 * 1024 * 1024) toast("Файл завеликий (до 20 МБ)", true); else setFile(f); e.target.value = ""; }} />
-              <button className="attach" onClick={() => fileRef.current?.click()} aria-label="Прикріпити файл" title={conv?.account.platform === "telegram" ? "Документ, фото або відео" : "Фото або файл (до 4,5 МБ)"}>
+              <input ref={fileRef} type="file" multiple hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.heic,.webp,.mp4,.mov,image/*,video/*,application/pdf"
+                onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+              <button className="attach" onClick={() => fileRef.current?.click()} disabled={busy} aria-label="Прикріпити файли" title={conv?.account.platform === "telegram" ? "Фото, відео або документи" : "Фото або файли (до 4,5 МБ кожен)"}>
                 <Icon name="clip" size={18} />
               </button>
             </>
           )}
-          {mode === "msg" && file && (
-            <span className="file-chip" title={file.name}>
-              <span className="ellipsis">{file.name}</span><span className="muted" style={{ whiteSpace: "nowrap" }}>{file.size < 1048576 ? `${Math.max(1, Math.round(file.size / 1024))} КБ` : `${(file.size / 1048576).toFixed(1)} МБ`}</span>
-              <button className="link-muted" onClick={() => setFile(null)} aria-label="Прибрати файл">×</button>
-            </span>
-          )}
-          <textarea ref={textRef} rows={mode === "task" ? 2 : Math.min(6, Math.max(1, text.split("\n").length, Math.ceil(text.length / 90)))} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
-            placeholder={mode === "msg" ? (file ? "Підпис до файлу (необовʼязково)…" : "Повідомлення…") : mode === "note" ? "Нотатка (бачать лише менеджери)…" : "Що зробити…"}
+          <textarea ref={textRef} rows={mode === "task" ? 2 : Math.min(6, Math.max(1, text.split("\n").length, Math.ceil(text.length / 90)))} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} onPaste={onPaste}
+            placeholder={mode === "msg" ? (files.length ? (files.length > 1 ? "Підпис до першого файлу (необовʼязково)…" : "Підпис до файлу (необовʼязково)…") : "Повідомлення…") : mode === "note" ? "Нотатка (бачать лише менеджери)…" : "Що зробити…"}
             title={mode === "task" ? undefined : "Enter - відправити, Shift+Enter - новий рядок"} />
-          <button className="send" onClick={submit} disabled={(!text.trim() && !(mode === "msg" && file)) || busy} aria-label={mode === "msg" ? "Відправити" : "Зберегти"}>
+          <button className="send" onClick={submit} disabled={(!text.trim() && !(mode === "msg" && files.length)) || busy} aria-label={mode === "msg" ? "Відправити" : "Зберегти"}>
             <Icon name={mode === "msg" ? "send" : mode === "note" ? "note" : "check"} size={18} />
           </button>
         </div>
       )}
     </div>
   );
+}
+
+/** Вибрані файли: фото мініатюрами, решта - назвою й розміром */
+function FileStrip({ files, busy, progress, onRemove }: { files: File[]; busy: boolean; progress: string | null; onRemove: (f: File) => void }) {
+  const [urls, setUrls] = useState<Map<File, string>>(new Map());
+  useEffect(() => {
+    const m = new Map(files.filter((f) => f.type.startsWith("image/")).map((f) => [f, URL.createObjectURL(f)] as const));
+    setUrls(m);
+    return () => m.forEach((u) => URL.revokeObjectURL(u));
+  }, [files]);
+  return (
+    <div className="file-strip" aria-label="Файли до відправки">
+      {files.map((f, i) => (
+        <div key={`${f.name}-${f.size}-${i}`} className={urls.has(f) ? "review-thumb" : "file-chip"} title={`${f.name} · ${fileSize(f.size)}`}>
+          {urls.has(f) ? <img src={urls.get(f)} alt={f.name} /> : <><Icon name="clip" size={14} /><span className="ellipsis">{f.name}</span><span className="muted" style={{ whiteSpace: "nowrap" }}>{fileSize(f.size)}</span></>}
+          {!busy && <button className="icon-btn xs" aria-label={`Прибрати ${f.name}`} onClick={() => onRemove(f)}><Icon name="x" size={12} /></button>}
+        </div>
+      ))}
+      {progress && <span className="small muted" role="status">Відправляю {progress}…</span>}
+    </div>
+  );
+}
+
+/**
+ * Instagram, Facebook і WhatsApp приймають файл до 4,5 МБ, а фото з телефона важить більше: таке фото зменшуємо до 2048 точок.
+ * У Telegram файл іде як є.
+ */
+async function fitImage(f: File, platform: string): Promise<File> {
+  if (platform === "telegram" || !/^image\/(jpeg|png|webp)$/.test(f.type) || (f.size <= 4.3 * 1048576 && f.type !== "image/webp")) return f;
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/jpeg", 0.88));
+    return blob ? new File([blob], f.name.replace(/\.[a-z0-9]+$/i, "") + ".jpg", { type: "image/jpeg" }) : f;
+  } catch { return f; }
 }
 
 /** Чому не можна відповісти в цей канал (або null, якщо можна) */
@@ -642,11 +608,6 @@ function sendBlock(conv: Conv | undefined): string | null {
     if (Date.now() - li > DAY) return `Вікно 24 години закрите: клієнт писав ${li ? dateTime(new Date(li)) : "давно"}. Продовжіть у застосунку ${PLATFORM[p]?.name} або залиште нотатку чи задачу.`;
   }
   return null;
-}
-
-function toLocalInput(d: Date) {
-  const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
-  return z.toISOString().slice(0, 16);
 }
 
 function ExcludeModal({ clientId, name, onClose, onDone }: { clientId: string; name: string; onClose: () => void; onDone: () => void }) {

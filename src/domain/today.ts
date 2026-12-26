@@ -19,7 +19,7 @@ export type TodayRow = {
   dealId: string; clientId: string; name: string; avatar: string | null; direction: string | null; departure: string | null; stage: string; stageColor: string | null;
   responsibleUserId: string | null; text: string | null; dir: "in" | "out" | null; platform: string | null; at: string | null;
 };
-export type TodayTask = { id: string; title: string; dueAt: string | null; clientId: string | null; dealId: string | null; clientName: string | null; assigneeUserId: string | null };
+export type TodayTask = { id: string; title: string; description: string | null; dueAt: string | null; clientId: string | null; dealId: string | null; clientName: string | null; assigneeUserId: string | null };
 export type TodayList<T> = { total: number; rows: T[] };
 export type TodayData = { asked: TodayList<TodayRow>; offered: TodayList<TodayRow>; tasks: TodayList<TodayTask> };
 export type TodayKey = keyof TodayData;
@@ -75,10 +75,10 @@ async function dealList(ex: Executor, user: User, key: "asked" | "offered", base
 async function taskList(ex: Executor, user: User, mine: boolean, limit: number, now: Date): Promise<TodayList<TodayTask>> {
   // Чужі задачі бачить той, хто бачить усі записи
   const own = mine || user.permissions.scope === "own";
-  const rows = await ex.execute(sql`select t.id, t.title, t.due_at as "dueAt", t.client_id as "clientId", t.deal_id as "dealId", c.display_name as "clientName", t.assignee_user_id as "assigneeUserId",
+  const rows = await ex.execute(sql`select t.id, t.title, t.description, t.due_at as "dueAt", t.client_id as "clientId", t.deal_id as "dealId", c.display_name as "clientName", t.assignee_user_id as "assigneeUserId",
       count(*) over ()::int as total
     from tasks t left join clients c on c.id = t.client_id
-    where t.status = 'open' and t.kind <> 'reply' and t.due_at < ${iso(kyivTime(addDays(kyivDay(now), 1)))} and (c.id is null or (c.excluded_at is null and c.deleted_at is null))
+    where t.status = 'open' and t.due_at < ${iso(kyivTime(addDays(kyivDay(now), 1)))} and (c.id is null or (c.excluded_at is null and c.deleted_at is null))
       ${own ? sql`and t.assignee_user_id = ${user.id}` : sql``} order by t.due_at limit ${limit}`) as unknown as (TodayTask & { total: number })[];
   return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...r }) => r) };
 }

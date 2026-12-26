@@ -56,14 +56,12 @@ describe("хто чекає відповіді", () => {
     expect((await deal(c)).d.askedAt).toBeNull();
   });
 
-  it("задача «Відповісти клієнту» - лише на питання і зникає після відповіді", async () => {
-    await say("q", "Дякую!", ago(0, -120));
+  it("задач «Відповісти клієнту» немає, а створені раніше знімаються (запис 151)", async () => {
     const c = await say("w", "Чи є місця?", ago(0, -120));
-    expect(await generateAutoTasks(db)).toBe(1);
+    await db.insert(schema.tasks).values({ title: "Відповісти клієнту", clientId: c, kind: "reply", autoKey: "reply:1", dueAt: ago(0) });
     expect(await generateAutoTasks(db)).toBe(0);
-    await say("w", "Так, є 3 місця", ago(0, -1), { out: true });
-    await generateAutoTasks(db);
-    expect((await db.select().from(schema.tasks).where(eq(schema.tasks.clientId, c))).map((t) => t.status)).toEqual(["done"]);
+    expect((await db.select().from(schema.tasks).where(eq(schema.tasks.clientId, c))).map((t) => t.status)).toEqual(["cancelled"]);
+    expect((await deal(c)).d.askedAt).not.toBeNull();
   });
 });
 

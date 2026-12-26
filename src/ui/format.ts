@@ -73,3 +73,6 @@ export function initials(name: string | null | undefined): string {
   const parts = (name ?? "?").replace(/^@/, "").trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
 }
+
+/** 1 день, 2 дні, 5 днів */
+export const daysWord = (n: number) => `${num(n)} ${n % 10 === 1 && n % 100 !== 11 ? "день" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "дні" : "днів"}`;

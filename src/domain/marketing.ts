@@ -48,14 +48,14 @@ export async function refreshSpendRate(ex: Executor) {
   return rate;
 }
 
-const AD_TYPES = sql.raw(`('ad_cold','ad_retarget','ad_lookalike','ad_other')`);
-const QUAL = sql.raw(`(d.advance_paid_at is not null or d.status = 'won' or (d.custom_fields->'kommo'->>'qualified') = 'true'
+export const AD_TYPES = sql.raw(`('ad_cold','ad_retarget','ad_lookalike','ad_other')`);
+export const QUAL = sql.raw(`(d.advance_paid_at is not null or d.status = 'won' or (d.custom_fields->'kommo'->>'qualified') = 'true'
   or exists (select 1 from stages s0 where s0.id = d.stage_id and s0.code in ('qualification','followup','booking','won','paid_full','in_group','on_tour','review'))
   or exists (select 1 from deal_stage_history h join stages s1 on s1.id = h.to_stage_id where h.deal_id = d.id and s1.code in ('qualification','followup','booking','won')))`);
-const REVENUE = sql.raw(`coalesce((select sum(b.price_eur) from bookings b where b.deal_id = d.id and b.status <> 'Відміна'), d.amount_eur, d.advance_amount_eur, 0)`);
+export const REVENUE = sql.raw(`coalesce((select sum(b.price_eur) from bookings b where b.deal_id = d.id and b.status <> 'Відміна'), d.amount_eur, d.advance_amount_eur, 0)`);
 
 /** Ключ групування: для витрат (з довідника оголошень c), для дотиків (tp + c), для угод (d + tp) */
-function keys(g: MGroup): { spend: SQL; lead: SQL; deal: SQL } {
+export function keys(g: MGroup): { spend: SQL; lead: SQL; deal: SQL } {
   switch (g) {
     case "direction": return { spend: sql`c.direction_id::text`, lead: sql`coalesce(tp.direction_id, c.direction_id, d.direction_id)::text`, deal: sql`coalesce(d.direction_id, tp.direction_id)::text` };
     case "audience": return { spend: sql`coalesce(c.audience, 'other')`, lead: sql`coalesce(c.audience, tp.audience, 'other')`, deal: sql`coalesce(c.audience, tp.audience, 'other')` };

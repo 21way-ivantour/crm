@@ -8,12 +8,12 @@ import { zernioReferral } from "./zernio";
 import { unipileSendFileV2, unipileSendV2 } from "./unipileApi";
 import type { Referral } from "../domain/touchpoints";
 
-export type SendInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; text: string | null; idempotencyKey?: string };
+export type SendInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; text: string | null; idempotencyKey?: string; replyTo?: string | null };
 export type SendResult = { externalId: string };
 export type CommentReplyInput = {
   provider: Provider; accountExternalId: string; mode: "public" | "private"; postId: string; commentId: string; text: string; idempotencyKey?: string;
 };
-export type FileInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; caption: string | null; file: { data: Buffer; name: string; type: string }; idempotencyKey?: string };
+export type FileInput = { provider: Provider; accountExternalId: string; conversationExternalId: string; caption: string | null; file: { data: Buffer; name: string; type: string }; idempotencyKey?: string; replyTo?: string | null };
 export type FileResult = SendResult & { url: string | null };
 export interface Sender {
   send(input: SendInput): Promise<SendResult>;
@@ -31,16 +31,27 @@ async function zernioKey() {
   return key;
 }
 
-async function zernioSend(i: SendInput): Promise<SendResult> {
+/**
+ * POST /v1/inbox/conversations/{conversationId}/messages {accountId, message, replyTo?} → data.messageId.
+ * replyTo - цитата вибраного повідомлення (WhatsApp, Messenger, Telegram). Якщо месенджер її не прийняв (4xx - нічого не надіслано),
+ * повідомлення йде без цитати: краще відповідь без неї, ніж жодної.
+ */
+async function zernioPost(i: { accountExternalId: string; conversationExternalId: string; idempotencyKey?: string; replyTo?: string | null }, payload: Record<string, unknown>): Promise<any> {
   const key = await zernioKey();
-  // POST /v1/inbox/conversations/{conversationId}/messages {accountId, message} → data.messageId
-  const res = await fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(i.conversationExternalId)}/messages`, {
+  const post = (extra: Record<string, unknown>, suffix: string) => fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(i.conversationExternalId)}/messages`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(i.idempotencyKey ? { "Idempotency-Key": i.idempotencyKey } : {}) },
-    body: JSON.stringify({ accountId: i.accountExternalId, message: i.text }),
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(i.idempotencyKey ? { "Idempotency-Key": `${i.idempotencyKey}${suffix}` } : {}) },
+    body: JSON.stringify({ accountId: i.accountExternalId, ...payload, ...extra }),
   });
+  let res = await post(i.replyTo ? { replyTo: i.replyTo } : {}, "");
+  if (i.replyTo && [400, 404, 422].includes(res.status)) res = await post({}, "-plain");
   const body: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
+  return body;
+}
+
+async function zernioSend(i: SendInput): Promise<SendResult> {
+  const body = await zernioPost(i, { message: i.text });
   const id = body?.messageId ?? body?.data?.messageId ?? body?.id ?? body?.message?.id;
   if (!id) throw new Error("Zernio не повернув ID повідомлення");
   return { externalId: String(id) };
@@ -181,6 +192,53 @@ export async function zernioInsights(accountId: string, objectId: string, level:
   return { reach: Math.round(n(r.reach)), frequency: n(r.frequency), impressions: Math.round(n(r.impressions)), spend: n(r.spend), clicks: Math.round(n(r.clicks)), conversations: conversationsFromActions(r.actions) };
 }
 
+export type InsightRow = {
+  adId: string; adName: string | null; adsetId: string | null; adsetName: string | null; campaignId: string | null; campaignName: string | null;
+  date: string; spend: number; impressions: number; clicks: number; reach: number; conversations: number;
+};
+
+/**
+ * Живі дані рекламного кабінету по днях і оголошеннях (запис 151): той самий /v1/ads/insights, але на весь кабінет (objectId = act_…).
+ * На відміну від /ads і /ads/{id}/analytics, які Zernio оновлює за своїм розкладом, цей запит іде в Meta одразу.
+ */
+export async function zernioInsightsDaily(accountId: string, objectId: string, from: string, to: string): Promise<InsightRow[]> {
+  const key = await zernioKey();
+  const out: InsightRow[] = [];
+  const n = (v: unknown) => Number(v ?? 0) || 0;
+  const s = (v: unknown) => (v == null || v === "" ? null : String(v));
+  let after: string | null = null;
+  for (let page = 0; page < 40; page++) {
+    const q = new URLSearchParams({
+      accountId, objectId, level: "ad", fromDate: from, toDate: to, timeIncrement: "1", limit: "200",
+      fields: "ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,clicks,reach,actions", ...(after ? { after } : {}),
+    });
+    const res: Response = await fetch(`${ZERNIO_V1}/ads/insights?${q}`, { headers: { Authorization: `Bearer ${key}` } });
+    const b: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(b).slice(0, 300)}`);
+    for (const r of (b?.data ?? b?.insights ?? []) as any[]) {
+      if (!r?.ad_id || !r?.date_start) continue;
+      out.push({
+        adId: String(r.ad_id), adName: s(r.ad_name), adsetId: s(r.adset_id), adsetName: s(r.adset_name), campaignId: s(r.campaign_id), campaignName: s(r.campaign_name),
+        date: String(r.date_start).slice(0, 10), spend: n(r.spend), impressions: Math.round(n(r.impressions)), clicks: Math.round(n(r.clicks)), reach: Math.round(n(r.reach)),
+        conversations: conversationsFromActions(r.actions),
+      });
+    }
+    const next = s(b?.paging?.after ?? b?.paging?.cursors?.after);
+    if (!next || next === after || !(b?.data ?? []).length || (b?.paging && "next" in b.paging && !b.paging.next)) break;
+    after = next;
+  }
+  return out;
+}
+
+/** Одне оголошення наживо з Meta, навіть якщо Zernio його ще не синхронізував: GET /v1/ads/{adId}?accountId= */
+export async function zernioAdLive(adId: string, accountId: string): Promise<any | null> {
+  const key = await zernioKey();
+  const res = await fetch(`${ZERNIO_V1}/ads/${encodeURIComponent(adId)}?${new URLSearchParams({ accountId })}`, { headers: { Authorization: `Bearer ${key}` } });
+  if (!res.ok) { if (res.status === 429 || res.status >= 500 && res.status !== 501) throw new Error(`Zernio ${res.status}`); return null; }
+  const b: any = await res.json().catch(() => null);
+  return b?.ad ?? b?.data?.ad ?? b?.data ?? null;
+}
+
 /** Свіже посилання на вкладення Zernio (Instagram/Facebook підписують посилання і обмежують їх у часі) */
 export async function zernioAttachmentUrl(conversationId: string, messageId: string, index: number, accountId: string): Promise<string | null> {
   const key = await zernioKey();
@@ -207,23 +265,17 @@ async function zernioSendFile(i: FileInput): Promise<FileResult> {
   if (!up.ok) throw new Error(up.status === 413 ? "Файл завеликий для Instagram/Facebook (до 4,5 МБ)" : `Zernio ${up.status}: ${JSON.stringify(ub).slice(0, 300)}`);
   const url = ub?.url ?? ub?.data?.url;
   if (!url) throw new Error("Zernio не повернув посилання на файл");
-  const res = await fetch(`${ZERNIO_V1}/inbox/conversations/${encodeURIComponent(i.conversationExternalId)}/messages`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(i.idempotencyKey ? { "Idempotency-Key": i.idempotencyKey } : {}) },
-    body: JSON.stringify({ accountId: i.accountExternalId, ...(i.caption ? { message: i.caption } : {}), attachmentUrl: url, attachmentType: fileKind(i.file.type), attachmentName: i.file.name }),
-  });
-  const body: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Zernio ${res.status}: ${JSON.stringify(body).slice(0, 300)}`);
+  const body = await zernioPost(i, { ...(i.caption ? { message: i.caption } : {}), attachmentUrl: url, attachmentType: fileKind(i.file.type), attachmentName: i.file.name });
   const id = body?.messageId ?? body?.data?.messageId ?? body?.id ?? body?.message?.id;
   return { externalId: String(id ?? `file:${Date.now()}`), url };
 }
 
 async function unipileSendFile(i: FileInput): Promise<FileResult> {
-  return { externalId: await unipileSendFileV2(i.accountExternalId, i.conversationExternalId, i.caption, i.file), url: null };
+  return { externalId: await unipileSendFileV2(i.accountExternalId, i.conversationExternalId, i.caption, i.file, i.replyTo), url: null };
 }
 
 async function unipileSend(i: SendInput): Promise<SendResult> {
-  return { externalId: await unipileSendV2(i.accountExternalId, i.conversationExternalId, i.text) };
+  return { externalId: await unipileSendV2(i.accountExternalId, i.conversationExternalId, i.text, i.replyTo) };
 }
 
 export const realSender: Sender = {

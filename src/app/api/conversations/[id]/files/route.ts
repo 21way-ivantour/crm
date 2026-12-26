@@ -3,7 +3,7 @@ import { db } from "../../../../../db/client";
 import { assertConversationAccess } from "../../../../../domain/access";
 import { sendFileNow } from "../../../../../domain/outbound";
 import { AppError } from "../../../../../lib/errors";
-import { handle, requireUser, type Ctx } from "../../../../../server/http";
+import { handle, requireUser, uuid, type Ctx } from "../../../../../server/http";
 
 const MAX = 20 * 1024 * 1024;
 
@@ -17,6 +17,7 @@ export const POST = handle(async (req: NextRequest, ctx: Ctx<{ id: string }>) =>
   if (f.size > MAX) throw new AppError("too_large", "Файл завеликий (до 20 МБ)");
   const caption = String(fd.get("caption") ?? "").trim().slice(0, 1000) || null;
   const key = String(fd.get("idempotencyKey") ?? "").slice(0, 100) || crypto.randomUUID();
+  const reply = uuid.safeParse(String(fd.get("replyTo") ?? ""));
   const data = Buffer.from(await f.arrayBuffer());
-  return sendFileNow(u, conv.id, { data, name: f.name || "файл", type: f.type || "application/octet-stream" }, caption, key);
+  return sendFileNow(u, conv.id, { data, name: f.name || "файл", type: f.type || "application/octet-stream" }, caption, key, reply.success ? reply.data : null);
 });

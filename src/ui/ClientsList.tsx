@@ -3,11 +3,19 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Avatar, Empty, Icon, Modal, toast } from "./components";
-import { dateTime } from "./format";
+import { dateTime, daysWord, eur } from "./format";
 import { canDo, useMe, useTabs } from "./Shell";
 import { cleanFilter, FilterButton, filterCount, fq, type Filter, type FilterField } from "./FilterPanel";
 import type { Client, Duplicate, UserLite } from "./types";
 import { useData, useRef0 } from "./useData";
+
+type Row = Client & {
+  trips?: number; spent?: number | null;
+  last?: { id: string; title: string; start: string | null; upcoming: boolean } | null;
+  interest?: { title: string; start: string | null } | null;
+};
+const daysTo = (v: string) => Math.round((+new Date(`${v}T12:00:00`) - new Date().setHours(12, 0, 0, 0)) / 86400_000);
+const Trip = ({ title, note }: { title: string; note: string | null }) => <div className="trip-cell"><span className="ellipsis" title={title}>{title}</span>{note && <span className="small muted">{note}</span>}</div>;
 
 /** Список клієнтів з пошуком (імʼя, телефон, email, @нік) і підказки дублів */
 export function ClientsList() {
@@ -25,7 +33,7 @@ export function ClientsList() {
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   const hasF = filterCount(filter) > 0;
   // Лише ті, хто вніс аванс (запис 33); усі звернення - на дошці «Угоди»
-  const { data } = useData<Client[]>(`/api/clients?limit=${hasF || all ? 500 : 200}&f=${fq({ ...filter, q: term.trim() || undefined, ...(all || term.trim() ? { customersOnly: false } : {}) })}`);
+  const { data } = useData<Row[]>(`/api/clients?limit=${hasF || all ? 500 : 200}&f=${fq({ ...filter, q: term.trim() || undefined, ...(all || term.trim() ? { customersOnly: false } : {}) })}`);
   const canMerge = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canMerge ? "/api/duplicates?limit=2000" : null);
   const userName = (id: string | null) => users?.find((u) => u.id === id)?.fullName ?? "—";
@@ -48,13 +56,16 @@ export function ClientsList() {
 
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Нікого не знайдено</Empty> : (
         <table className="table">
-          <thead><tr><th>Клієнт</th><th>Телефон</th><th>Email</th><th>Відповідальний</th><th>Остання активність</th></tr></thead>
+          <thead><tr><th>Клієнт</th><th>Телефон</th><th className="num">Поїздок</th>{me.permissions.sensitive.payments && <th className="num">Сума</th>}<th>Останній тур</th><th>Цікавить зараз</th><th>Відповідальний</th><th>Остання активність</th></tr></thead>
           <tbody>
             {data.map((c) => (
               <tr key={c.id} className="clickable" onClick={() => tabs.open(c.id, c.displayName)}>
                 <td><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={c.displayName} src={c.avatarUrl} size="sm" /><b>{c.displayName}</b>{c.excludedAt && <span className="pill">Поза воронкою</span>}</span></td>
                 <td>{c.primaryPhone ?? <span className="muted">—</span>}</td>
-                <td className="ellipsis" style={{ maxWidth: 220 }}>{c.primaryEmail ?? <span className="muted">—</span>}</td>
+                <td className="num">{c.trips || <span className="muted">—</span>}</td>
+                {me.permissions.sensitive.payments && <td className="num">{c.spent ? eur(c.spent) : <span className="muted">—</span>}</td>}
+                <td>{c.last ? <Trip title={c.last.title} note={c.last.upcoming && c.last.start ? (daysTo(c.last.start) > 0 ? `через ${daysWord(daysTo(c.last.start))}` : "сьогодні") : null} /> : <span className="muted">—</span>}</td>
+                <td>{c.interest ? <Trip title={c.interest.title} note={c.interest.start && daysTo(c.interest.start) > 0 ? `через ${daysWord(daysTo(c.interest.start))}` : null} /> : <span className="muted">—</span>}</td>
                 <td className={c.responsibleUserId ? undefined : "muted"}>{userName(c.responsibleUserId)}</td>
                 <td className="muted">{c.lastActivityAt ? dateTime(c.lastActivityAt) : "—"}</td>
               </tr>

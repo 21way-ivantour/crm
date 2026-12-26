@@ -40,28 +40,12 @@ export async function listTasks(ex: Executor, f: { assigneeUserId?: string; stat
 }
 
 /**
- * Автоматичні задачі (запускає фоновий обробник):
- * - клієнт написав і чекає відповіді (deals.asked_at) довше N хвилин → «Відповісти клієнту» відповідальному;
- * - день народження клієнта сьогодні → «Привітати з днем народження».
+ * Автоматичні задачі (запускає фоновий обробник): день народження клієнта сьогодні → «Привітати з днем народження».
+ * Задач «Відповісти клієнту» немає (рішення Михайла 26.12, запис 151): хто чекає відповіді, видно з фільтрів і «Сьогодні»; старі знімаються.
  */
-export async function generateAutoTasks(ex: Executor, now = new Date(), waitMinutes = 30) {
+export async function generateAutoTasks(ex: Executor, now = new Date()) {
   let created = 0;
-  const waiting = await ex.select({ clientId: schema.deals.clientId, dealId: schema.deals.id, askedAt: schema.deals.askedAt, who: sql<string | null>`coalesce(${schema.deals.responsibleUserId}, ${schema.clients.responsibleUserId})` })
-    .from(schema.deals)
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
-    .where(and(
-      eq(schema.deals.status, "open"), isNull(schema.deals.deletedAt), isNull(schema.clients.excludedAt),
-      sql`${schema.deals.askedAt} < ${new Date(now.getTime() - waitMinutes * 60_000).toISOString()}::timestamptz`,
-      sql`${schema.deals.askedAt} > ${new Date(now.getTime() - 7 * 86400_000).toISOString()}::timestamptz`,
-      sql`not exists (select 1 from tasks t where t.client_id = ${schema.deals.clientId} and t.kind = 'reply' and t.status = 'open')`,
-    )).limit(500);
-  for (const w of waiting) {
-    const t = await createTask(ex, { userId: null }, {
-      title: "Відповісти клієнту", kind: "reply", clientId: w.clientId, dealId: w.dealId, assigneeUserId: w.who,
-      dueAt: now, autoKey: `reply:${w.clientId}:${w.askedAt!.toISOString()}`,
-    });
-    if (t) created++;
-  }
+  await ex.execute(sql`update tasks set status = 'cancelled', completed_at = ${now.toISOString()}::timestamptz where kind = 'reply' and status = 'open'`);
   const md = `${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}`;
   const bdays = await ex.select().from(schema.clients)
     .where(and(isNull(schema.clients.deletedAt), isNull(schema.clients.excludedAt), sql`to_char(${schema.clients.birthDate}, 'MM-DD') = ${md}`)).limit(500);
@@ -72,9 +56,6 @@ export async function generateAutoTasks(ex: Executor, now = new Date(), waitMinu
     });
     if (t) created++;
   }
-  // Відповідь уже дано - автоматичну задачу «Відповісти» закриваємо
-  await ex.execute(sql`update tasks t set status = 'done', completed_at = now() where t.kind = 'reply' and t.status = 'open'
-    and not exists (select 1 from deals d where d.client_id = t.client_id and d.status = 'open' and d.deleted_at is null and (d.asked_at is not null or d.signals_at is null))`);
   return created;
 }
 

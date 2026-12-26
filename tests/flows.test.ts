@@ -194,9 +194,8 @@ describe("журнал подій, задачі, проблеми, аналіт�
     expect(d!.d.directionId).toBe(peru!.id);
   });
 
-  it("клієнт чекає відповіді - автоматична задача, без дублів; проблема «чекають відповіді»", async () => {
+  it("клієнт чекає відповіді - проблема «чекають відповіді», а не задача", async () => {
     await ingest(igMessage({ user: "u1", at: new Date(Date.now() - 2 * 3600_000) }));
-    expect(await generateAutoTasks(db)).toBe(1);
     expect(await generateAutoTasks(db)).toBe(0);
     const p = await getProblems(db);
     expect(p.find((x) => x.code === "unanswered")?.count).toBe(1);

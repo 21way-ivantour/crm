@@ -117,12 +117,7 @@ export async function runPaymentReminders(ex: Executor, now = new Date()) {
     }[];
   let created = 0;
   for (const b of rows) {
-    const parts: { key: string; amount: number; due: string }[] = [];
-    for (const k of ["advance", "second", "final"] as const) {
-      const p = b.plan?.[k];
-      if (p?.due && Number(p.amount) > 0) parts.push({ key: k, amount: Number(p.amount), due: p.due });
-    }
-    if (!parts.length && b.due_date && Number(b.price_eur) > 0) parts.push({ key: "final", amount: Number(b.price_eur), due: b.due_date });
+    const parts = planParts(b);
     let cum = 0, overdue = false;
     for (const p of parts) {
       cum += p.amount;
@@ -153,3 +148,49 @@ export async function runPaymentReminders(ex: Executor, now = new Date()) {
 
 type BookingPlanLike = Partial<Record<"advance" | "second" | "final", { amount?: number | null; due?: string | null }>>;
 const fmtDay = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+
+type Part = { key: string; amount: number; due: string };
+/** Платежі броні з термінами: план договору, а без нього - вся сума до «Доплати до» */
+function planParts(b: { plan: BookingPlanLike | null; due_date: string | null; price_eur: string | null }): Part[] {
+  const parts: Part[] = [];
+  for (const k of ["advance", "second", "final"] as const) {
+    const p = b.plan?.[k];
+    if (p?.due && Number(p.amount) > 0) parts.push({ key: k, amount: Number(p.amount), due: p.due });
+  }
+  if (!parts.length && b.due_date && Number(b.price_eur) > 0) parts.push({ key: "final", amount: Number(b.price_eur), due: b.due_date });
+  return parts;
+}
+
+/**
+ * Автоматичні задачі закриваються самі (запис 151):
+ * - про оплату - коли цей платіж надійшов або бронь оплачено чи скасовано; якщо термін перенесли чи настало прострочення, стара знімається (на нове буде своя);
+ * - консьєржу про дні туру - коли тур завершився.
+ */
+export async function closeFinishedTasks(ex: Executor, now = new Date()) {
+  const today = now.toISOString().slice(0, 10);
+  const rows = await ex.execute(sql`select t.id, t.auto_key, b.id as booking_id, b.status, b.plan, b.due_date, b.price_eur,
+      coalesce((select sum(case when p.type = 'Повернення' then -p.amount_eur else p.amount_eur end) from payments p where p.booking_id = b.id), 0)::float as paid
+    from tasks t left join bookings b on b.id::text = split_part(t.auto_key, ':', 2)
+    where t.status = 'open' and t.kind = 'auto_payment' and t.auto_key is not null`) as unknown as {
+      id: string; auto_key: string; booking_id: string | null; status: string | null; plan: BookingPlanLike | null; due_date: string | null; price_eur: string | null; paid: number;
+    }[];
+  const done: string[] = [], gone: string[] = [];
+  for (const t of rows) {
+    const [kind, , key, due] = t.auto_key.split(":");
+    if (!t.booking_id || t.status === "Відміна") { gone.push(t.id); continue; }
+    if (t.status === "Оплачено") { done.push(t.id); continue; }
+    const parts = planParts(t);
+    const i = parts.findIndex((p) => p.key === key && p.due === due);
+    if (i < 0) { gone.push(t.id); continue; }
+    const need = parts.slice(0, i + 1).reduce((s, p) => s + p.amount, 0);
+    if (need - t.paid <= 0.005) done.push(t.id);
+    else if (kind === "payremind" && due! < today) gone.push(t.id);
+  }
+  const ids = (v: string[]) => sql.join(v.map((x) => sql`${x}::uuid`), sql`, `);
+  const at = sql`${now.toISOString()}::timestamptz`;
+  if (done.length) await ex.execute(sql`update tasks set status = 'done', completed_at = ${at} where id in (${ids(done)})`);
+  if (gone.length) await ex.execute(sql`update tasks set status = 'cancelled', completed_at = ${at} where id in (${ids(gone)})`);
+  const over = await ex.execute(sql`update tasks t set status = 'done', completed_at = ${at} from deals d join departures dep on dep.id = d.departure_id
+    where t.deal_id = d.id and t.status = 'open' and t.kind = 'auto_concierge' and dep.end_date < ${today}::date returning t.id`) as unknown as unknown[];
+  return done.length + gone.length + over.length;
+}

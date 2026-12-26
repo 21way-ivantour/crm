@@ -5,7 +5,7 @@ import { Avatar, Empty, Icon, Modal, SourcePill, toast } from "./components";
 import { LostReasonModal } from "./ClientDealPanel";
 import { cleanFilter, FilterButton, fq, type Filter } from "./FilterPanel";
 import { PipelineSettingsModal, NewPipelineModal } from "./PipelineSettings";
-import { dateTime, eur, num, timeShort } from "./format";
+import { dateTime, eur, num, timeShort, daysWord } from "./format";
 import { canDo, canExtra, isAdmin, useMe, useTabs } from "./Shell";
 import { StarButton } from "./Stars";
 import type { Deal, Pipeline, UserLite } from "./types";
@@ -16,6 +16,7 @@ type Card = {
   inquiryType: string | null; amountEur: string | null; advancePaidAt: string | null; lastActivityAt: string; unreadCount: number;
   responsibleUserId: string | null; lastText: string | null; lastDir: "in" | "out" | null;
   askedAt: string | null; starred: boolean;
+  start: string | null; end: string | null; price: number | null; paid: number | null; due: string | null;
 };
 type Column = { stageId: string; total: number; sum: number; cards: Card[] };
 type Board = { columns: Column[]; stamp: string };
@@ -23,6 +24,27 @@ type Board = { columns: Column[]; stamp: string };
 const PAGE = 50;
 const EDGE = 110; // зона біля краю, де дошка сама прокручується під час перетягування
 const MAX_SPEED = 26;
+
+const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+const daysLeft = (d: string) => Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${new Date().toLocaleDateString("sv-SE")}T00:00:00Z`)) / 86400_000);
+
+/** Картка в «Продукті» (запис 151): скільки до вильоту, що сплачено, що лишилось і до якого числа */
+function TripLines({ r }: { r: Card }) {
+  const days = r.start ? daysLeft(r.start) : null;
+  const when = days == null ? null : days > 0 ? `через ${daysWord(days)}` : days === 0 ? "виліт сьогодні" : r.end && daysLeft(r.end) >= 0 ? "у турі" : "тур завершився";
+  const left = r.price == null ? null : Math.round((r.price - (r.paid ?? 0)) * 100) / 100;
+  const late = !!left && left > 0 && !!r.due && daysLeft(r.due) < 0;
+  if (!r.start && r.price == null) return null;
+  return (
+    <div className="deal-trip small">
+      {r.start && <div><span>{dm(r.start)}{r.end ? ` - ${dm(r.end)}` : ""}</span><b className={days != null && days >= 0 && days <= 14 ? "soon" : undefined}>{when}</b></div>}
+      {left != null && <div>
+        <span>сплачено {eur(r.paid ?? 0)}</span>
+        {left > 0 ? <b className={late ? "late" : undefined}>ще {eur(left)}{r.due ? ` до ${dm(r.due)}` : ""}</b> : <b className="paid-ok">{left < 0 ? `переплата ${eur(-left)}` : "оплачено"}</b>}
+      </div>}
+    </div>
+  );
+}
 
 /** Воронка угод: колонки-етапи, перетягування картки змінює етап, дошку можна тягнути рукою */
 export function DealsBoard() {
@@ -236,10 +258,11 @@ export function DealsBoard() {
                           {r.unreadCount > 0 && <span className="unread">{r.unreadCount}</span>}
                           <StarButton clientId={r.clientId} on={r.starred} onChange={(on, saved) => starCard(r.clientId, on, saved)} />
                         </div>
+                        <TripLines r={r} />
                         {r.lastText && <div className={`deal-last ${r.askedAt ? "waiting" : ""}`} title={r.askedAt ? "Клієнт чекає відповіді" : undefined}>{r.lastDir === "out" ? "Ви: " : ""}{r.lastText}</div>}
                         <div className="deal-foot">
                           <SourcePill type={r.inquiryType} />
-                          {r.amountEur && r.advancePaidAt && <span className="small" style={{ fontWeight: 600 }}>{eur(r.amountEur)}</span>}
+                          {r.amountEur && r.advancePaidAt && r.price == null && <span className="small" style={{ fontWeight: 600 }}>{eur(r.amountEur)}</span>}
                           <span className="small muted nowrap" style={{ marginLeft: "auto" }}>{timeShort(r.lastActivityAt)}</span>
                           {r.responsibleUserId && <Avatar name={users?.find((u) => u.id === r.responsibleUserId)?.fullName} size="xs" />}
                         </div>

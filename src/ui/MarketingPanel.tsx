@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import { AdPeople } from "./AdPeople";
 import { Empty, Icon } from "./components";
 import { adMoney, dec, eur, num, percent } from "./format";
 import { INQUIRY } from "./labels";
@@ -54,6 +55,8 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
   const directions = useRef0<Direction[]>("/api/directions");
   const [dir, setDir] = useStored("mkt.dir", "");
   const [group, setGroup] = useStored("mkt.group", "direction");
+  // Відкритий рядок: люди, які прийшли з цієї кампанії, групи чи креативу (запис 151)
+  const [who, setWho] = useState<{ g: string; key: string | null; label: string } | null>(null);
   const [sort, setSort] = useState<{ k: keyof MRow; desc: boolean }>({ k: "spend", desc: true });
   const g = dir && group === "direction" ? "audience" : group;
   const range = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
@@ -107,6 +110,13 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
   };
   const o = data?.organic;
 
+  if (who) {
+    const r = who.g === g ? merged.find((x) => x.key === who.key) : undefined;
+    const facts: [string, string][] = r ? COLS.filter((c) => ["spend", "conversations", "adLeads", "cpl", "qualified", "costPerQualified", "bookings", "costPerBooking", "adRevenue"].includes(c.k)).map((c) => [c.t, cell(c, r)]) : [];
+    return <AdPeople group={ONE[who.g] ?? ""} title={who.label} permalink={r?.permalink} facts={facts} onBack={() => setWho(null)}
+      thumb={who.g === "ad" && who.key ? <AdThumb adId={who.key} /> : undefined}
+      url={`/api/analytics/marketing/people?group=${who.g}&${range}${who.key === null ? "" : `&key=${encodeURIComponent(who.key)}`}${dir ? `&direction=${dir}` : ""}`} />;
+  }
   return (
     <>
       <div className="panel-bar">
@@ -189,12 +199,11 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
                 {rows.map((r, i) => {
                   const drill = g === "direction";
                   return (
-                    <tr key={`${r.key}-${i}`} className={drill ? "clickable" : undefined} onClick={drill ? () => setDir(r.key ?? "none") : undefined}
-                     >
+                    <tr key={`${r.key}-${i}`} className="clickable" onClick={() => (drill ? setDir(r.key ?? "none") : setWho({ g, key: r.key, label: label(r) }))}>
                       <td><div className="mkt-name">
                         {g === "ad" && (r.key ? <AdThumb adId={r.key} /> : <span className="ad-thumb" />)}
                         <span className="ellipsis" title={label(r)}>
-                          {label(r)}
+                          <button className="row-open" onClick={(e) => { e.stopPropagation(); if (drill) setDir(r.key ?? "none"); else setWho({ g, key: r.key, label: label(r) }); }}>{label(r)}</button>
                           {g === "ad" && r.status && <span className="small muted"> · {r.status === "ACTIVE" || r.status === "active" ? "активне" : "зупинене"}</span>}
                         </span>
                         {g === "ad" && r.permalink && (

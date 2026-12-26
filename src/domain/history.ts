@@ -10,6 +10,7 @@
 import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema, type Executor } from "../db/client";
 import { remote } from "../connectors/remote";
+import { alone } from "../lib/lock";
 import { zernioAttachments, zernioShareMeta } from "../connectors/zernio";
 import { telegramAvatarPath, unipileMessageToEvent } from "../connectors/unipile";
 import type { ContactInfo, MessageEvent } from "../connectors/types";
@@ -20,6 +21,7 @@ import { SYSTEM } from "./audit";
 import { fixFirstContact } from "./firstContact";
 import { detectMailing } from "./mailing";
 import { STAGE } from "./refs";
+import { loadState, saveState } from "./syncState";
 import { adForShare } from "./adMatch";
 import { ctaReferral } from "./cta";
 import { classifyAd, isAdReferral, recordTouchpoint, tagForInquiry, type InquiryType, type Referral } from "./touchpoints";
@@ -332,16 +334,31 @@ export async function syncStatus() {
  * з телефону, зʼявляється в CRM, навіть якщо посередник не надіслав подію, - далі догрузка створить угоду.
  */
 export async function runRecentChats() {
-  const accounts = await db.select().from(schema.channelAccounts)
-    .where(and(eq(schema.channelAccounts.isActive, true), sql`${schema.channelAccounts.provider} in ('zernio','unipile')`));
+  return (await recentChats(["zernio", "unipile"])).found;
+}
+
+/** Те саме для вибраних посередників; errors - акаунти, які не відповіли */
+export const recentChats = (providers: ("zernio" | "unipile")[]) => alone("recent_chats", async () => {
+  const accounts = (await db.select().from(schema.channelAccounts).where(eq(schema.channelAccounts.isActive, true))).filter((a) => (providers as string[]).includes(a.provider));
   let found = 0;
+  const errors: string[] = [];
   for (const a of accounts) {
     try {
       const page = a.provider === "unipile" ? await remote.unipileChats(a.externalId, null) : await remote.zernioConversations(a.externalId, null);
       for (const item of page.items.slice(0, 50)) if (await conversationFromList(a, item)) found++;
     } catch (e) {
+      errors.push(`${a.name ?? a.platform}: ${(e as Error).message.slice(0, 120)}`);
       console.error("Свіжі чати:", a.name, (e as Error).message);
     }
   }
-  return found;
+  if (!errors.length && accounts.length) await saveState(db, "recent_chats", { ...(await loadState<Record<string, number>>(db, "recent_chats")), ...Object.fromEntries(providers.map((p) => [p, Date.now()])) });
+  return { found, accounts: accounts.length, errors };
+});
+
+/** Скільки розмов цих посередників ще чекають на догрузку */
+export async function pendingChats(providers: ("zernio" | "unipile")[]) {
+  const [r] = await db.execute(sql`select count(*)::int as n from conversations c join channel_accounts a on a.id = c.channel_account_id
+    where c.history_synced_at is null and c.history_attempts < 5 and not c.is_channel and c.kind <> 'group' and c.external_id not like 'comments:%'
+      and a.provider::text in (${sql.join(providers.map((p) => sql`${p}`), sql`, `)})`) as unknown as { n: number }[];
+  return r?.n ?? 0;
 }

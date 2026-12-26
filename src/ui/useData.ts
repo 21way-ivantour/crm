@@ -49,6 +49,13 @@ export function useData<T>(url: string | null, poll?: number, opts?: { stamped?:
     const t = setInterval(() => { if (document.visibilityState === "visible") load(true); }, poll);
     return () => clearInterval(t);
   }, [active, url, poll, load]);
+  // Кнопка «Оновити дані» (запис 151): посередники відповіли - перечитуємо відкритий екран
+  useEffect(() => {
+    if (!active || !url) return;
+    const on = () => { load(false); };
+    window.addEventListener("crm:refreshed", on);
+    return () => window.removeEventListener("crm:refreshed", on);
+  }, [active, url, load]);
   const opened = useRef(false);
   useEffect(() => {
     if (!active) return;

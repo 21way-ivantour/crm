@@ -5,6 +5,7 @@
  */
 import { eq } from "drizzle-orm";
 import { schema, type Executor } from "../db/client";
+import { mainAd } from "./adTwins";
 
 export type Audience = "cold" | "retarget" | "lookalike" | "other";
 export type InquiryType = (typeof schema.inquiryTypeEnum.enumValues)[number];
@@ -103,7 +104,8 @@ export async function loadDirections(ex: Executor) {
 export function clearDirectionCache() { directionCache = null; }
 
 /** Класифікація рекламного дотику з урахуванням довідника реклами */
-export async function classifyAd(ex: Executor, r: Referral) {
+export async function classifyAd(ex: Executor, ref: Referral) {
+  const r = await mainAd(ex, ref);
   const directions = await loadDirections(ex);
   const cat = r.adId ? await ex.query.adCatalog.findFirst({ where: eq(schema.adCatalog.adId, r.adId) }) : undefined;
   const campaignName = r.campaignName ?? cat?.campaignName ?? r.utmCampaign ?? null;
@@ -129,7 +131,7 @@ export async function recordTouchpoint(ex: Executor, input: {
   inquiryType: InquiryType; referral?: Referral | null; audience?: Audience | null; geo?: string | null; directionId?: string | null;
   campaignId?: string | null; campaignName?: string | null; adsetId?: string | null; adsetName?: string | null;
 }) {
-  const r = input.referral ?? {};
+  const r: Referral = input.referral ? await mainAd(ex, input.referral, input.occurredAt) : {};
   const [t] = await ex.insert(schema.touchpoints).values({
     clientId: input.clientId, dealId: input.dealId ?? null, occurredAt: input.occurredAt,
     channelAccountId: input.channelAccountId ?? null, inquiryType: input.inquiryType,

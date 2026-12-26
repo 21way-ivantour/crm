@@ -286,6 +286,8 @@ export const outboundMessages = pgTable("outbound_messages", {
   idempotencyKey: text("idempotency_key").notNull().unique(),
   text: text("text"),
   attachments: jsonb("attachments").notNull().default([]),
+  /** Відповідь на вибране повідомлення: його ID у месенджері (запис 151) */
+  replyToExternalId: text("reply_to_external_id"),
   status: text("status").$type<"queued" | "sent" | "failed">().notNull().default("queued"),
   externalId: text("external_id"),
   error: text("error"),
@@ -648,9 +650,11 @@ export const clientDocuments = pgTable("client_documents", {
   fileName: text("file_name"),
   sizeBytes: integer("size_bytes").notNull(),
   uploadedByUserId: uuid("uploaded_by_user_id").references(() => users.id),
+  /** Файл узято з переписки кнопкою «У документи» (запис 151) */
+  sourceAttachmentId: uuid("source_attachment_id"),
   createdAt: createdAt(),
   deletedAt: ts("deleted_at"),
-}, (t) => [index("client_documents_client_idx").on(t.clientId)]);
+}, (t) => [index("client_documents_client_idx").on(t.clientId), index("client_documents_source_idx").on(t.sourceAttachmentId)]);
 
 // ---------- Шаблони задач ----------
 export const taskTemplates = pgTable("task_templates", {

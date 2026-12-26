@@ -9,6 +9,7 @@ import { canUseChannel, type Permissions } from "../lib/permissions";
 import { getSecret, openValue, sealValue } from "../lib/settings";
 import { audit, recordFieldChanges, type Actor } from "./audit";
 import { resolveClientId } from "./clients";
+import { withExtras } from "./messageView";
 import { AUTO_REASONS } from "./automation";
 
 type U = { id: string; permissions: Permissions };
@@ -45,6 +46,7 @@ export async function feedStamp(ex: Executor, clientId: string, conversationId: 
       (select count(*) || ':' || coalesce(max(greatest(t.created_at, t.completed_at))::text, '') from tasks t where t.client_id = ${clientId}),
       (select count(*) || ':' || coalesce(max(greatest(g.created_at, g.undone_at))::text, '') from client_merges g where g.primary_client_id = ${clientId} or g.merged_client_id = ${clientId}),
       (select string_agg(cv.id::text || coalesce(cv.last_message_at::text, '') || coalesce(cv.history_synced_at::text, '') || coalesce(cv.client_id::text, ''), ',' order by cv.id) from conversations cv where cv.client_id = ${clientId}),
+      (select count(*) || ':' || coalesce(max(greatest(cd.created_at, cd.deleted_at))::text, '') from client_documents cd where cd.client_id = ${clientId}),
       (select coalesce(max(f.created_at)::text, '') from field_history f where f.entity = 'client' and f.entity_id = ${clientId}),
       ${conversationId ?? ""}::text) as stamp`) as unknown as { stamp: string }[];
   return r?.stamp ?? "";
@@ -59,16 +61,13 @@ export async function clientFeed(ex: Executor, user: U, rawClientId: string, con
   const msgs = convIds.length
     ? (await ex.select().from(schema.messages).where(and(inArray(schema.messages.conversationId, convIds), sql`(${schema.messages.meta}->>'dupOf') is null`)).orderBy(desc(schema.messages.sentAt)).limit(conversationId ? 300 : 500)).reverse()
     : [];
-  const ids = msgs.map((m) => m.id);
-  const atts = ids.length ? await ex.select({ id: schema.attachments.id, messageId: schema.attachments.messageId, kind: schema.attachments.kind, fileName: schema.attachments.fileName, status: schema.attachments.status })
-    .from(schema.attachments).where(inArray(schema.attachments.messageId, ids)) : [];
   const notes = await ex.select().from(schema.notes).where(and(eq(schema.notes.clientId, clientId), isNull(schema.notes.deletedAt))).orderBy(asc(schema.notes.createdAt));
   const events = conversationId ? [] : await clientEvents(ex, clientId);
   return {
     clientId,
     kommoLeads: convs.length ? [] : await kommoLeadLinks(ex, clientId),
     conversations: convs,
-    messages: msgs.map((m) => ({ ...m, attachments: atts.filter((a) => a.messageId === m.id) })),
+    messages: await withExtras(ex, msgs),
     notes,
     events,
   };
@@ -183,10 +182,6 @@ export async function setExcluded(ex: Executor, actor: Actor, rawClientId: strin
   const [u] = await ex.update(schema.clients).set(on
     ? { excludedAt: new Date(), excludedByUserId: actor.userId, excludedReason: reason?.trim() || null, updatedAt: new Date() }
     : { excludedAt: null, excludedByUserId: null, excludedReason: null, updatedAt: new Date() }).where(eq(schema.clients.id, clientId)).returning();
-  if (on) {
-    await ex.update(schema.tasks).set({ status: "cancelled" })
-      .where(and(eq(schema.tasks.clientId, clientId), eq(schema.tasks.status, "open"), eq(schema.tasks.kind, "reply")));
-  }
   await audit(ex, actor, on ? "client.exclude" : "client.include", "client", clientId, { reason: reason ?? null });
   return u!;
 }

@@ -6,6 +6,7 @@ import { Avatar, Empty, Icon, PlatformIcon, toast } from "./components";
 import { num, timeShort } from "./format";
 import { canDo, useMe, useTabs } from "./Shell";
 import { StarredList } from "./Stars";
+import { TaskModal, type Task } from "./TaskModal";
 import type { UserLite } from "./types";
 import { useData, useRef0, useStored } from "./useData";
 
@@ -25,6 +26,7 @@ export function TodayScreen() {
   const qs = new URLSearchParams({ who, ...Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, String(v)])) });
   const { data, reload, setData } = useData<TodayData>(`/api/today?${qs}`, 15000, { keep: true });
   const canEdit = canDo(me, "deals", "edit");
+  const [edit, setEdit] = useState<Task | null>(null);
   const userName = (id: string | null) => users?.find((u) => u.id === id)?.fullName ?? null;
   const more = (k: TodayKey) => setLimits({ ...limits, [k]: (limits[k] ?? PAGE) + PAGE });
 
@@ -103,8 +105,10 @@ export function TodayScreen() {
               <div className="today-text"><b>{t.title}</b>{t.clientName && !t.title.includes(t.clientName) && <span className="muted">{t.clientName}</span>}</div>
               <div className={`today-when small ${t.dueAt && +new Date(t.dueAt) < Date.now() - 86400_000 ? "late" : "muted"}`}>{timeShort(t.dueAt)}</div>
               <div className="today-user">{userName(t.assigneeUserId) && <Avatar name={userName(t.assigneeUserId)} size="xs" />}</div>
+              {canDo(me, "tasks", "edit") && <button className="btn btn-xs" onClick={(e) => { e.stopPropagation(); setEdit({ ...t, status: "open", kind: "manual", completedAt: null }); }}><Icon name="pencil" size={12} /> Змінити</button>}
             </div>
           )))}
+          {edit && <TaskModal task={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); reload(); }} />}
           {!data.asked.total && !data.offered.total && !data.tasks.total && <Empty>На сьогодні все зроблено</Empty>}
         </>
       )}

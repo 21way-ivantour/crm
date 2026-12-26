@@ -9,6 +9,7 @@ import { ZONE_LABEL, zoneOf, type Zone } from "../lib/zones";
 type Row = {
   departure: { id: string; code: string; title: string; startDate: string | null; endDate: string | null; seatLimit: number | null; priceEur: string | null; advanceEur: string | null; fullPaymentDaysBefore: number | null; status: string | null };
   direction: string | null; openDeals: number; wonDeals: number; booked: number; fromBookings: boolean; paidEur: string; expectedEur: string;
+  gaps: { notReady: number; people: number } | null;
 };
 
 const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
@@ -62,7 +63,7 @@ function DepTable({ rows, today }: { rows: Row[]; today: string }) {
         <thead>
           <tr>
             <th>Дати</th><th>Виїзд</th><th className="num">Місця</th><th className="num">Вільно</th><th className="num">Цікавляться</th>
-            <th className="num">Ціна</th><th className="num">Сплачено</th><th className="num">Ще очікуємо</th><th>Статус</th>
+            <th className="num">Ціна</th><th className="num">Сплачено</th><th className="num">Ще очікуємо</th><th>Документи й оплата</th><th>Статус</th>
           </tr>
         </thead>
         <tbody>
@@ -86,6 +87,8 @@ function DepTable({ rows, today }: { rows: Row[]; today: string }) {
                 <td className="num">{eur(d.priceEur)}</td>
                 <td className="num">{r.fromBookings ? eur(r.paidEur) : "—"}</td>
                 <td className="num">{r.fromBookings ? (expected < 0 ? <span title="Переплата">−{eur(-expected)}</span> : eur(expected)) : "—"}</td>
+                <td>{!r.gaps ? <span className="muted">—</span> : r.gaps.notReady === 0 ? <span className="paid-ok">усі готові</span>
+                  : <a className="link-accent nowrap" href={`/departures/${d.id}?view=missing`} title="Чого не вистачає" onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.push(`/departures/${d.id}?view=missing`); }}>не готові {r.gaps.notReady} з {r.gaps.people}</a>}</td>
                 <td>{onTour ? <span className="pill pill-accent">Зараз у турі</span> : d.status ?? ""}</td>
               </tr>
             );
