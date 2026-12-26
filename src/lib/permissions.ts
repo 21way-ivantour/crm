@@ -20,6 +20,10 @@ export type Sensitive = (typeof SENSITIVE)[number];
 export const EXTRA = ["pipelines_setup", "task_templates", "exclude_contacts", "quick_replies"] as const;
 export type Extra = (typeof EXTRA)[number];
 
+/** Права, яких ця версія ще (або вже) не знає, пропускаємо: інакше після відкату версії ніхто б не зміг увійти */
+const knownExtra = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v).filter(([k]) => (EXTRA as readonly string[]).includes(k))) : v);
+
 export const permissionsSchema = z.object({
   sections: z.partialRecord(z.enum(SECTIONS), z.array(z.enum(ACTIONS))),
   /** all - усі записи; own - де користувач відповідальний; pipelines - лише записи своїх воронок */
@@ -29,7 +33,7 @@ export const permissionsSchema = z.object({
   /** ID наших акаунтів каналів або "*" */
   channels: z.union([z.literal("*"), z.array(z.string())]),
   sensitive: z.partialRecord(z.enum(SENSITIVE), z.boolean()),
-  extra: z.partialRecord(z.enum(EXTRA), z.boolean()).optional(),
+  extra: z.preprocess(knownExtra, z.partialRecord(z.enum(EXTRA), z.boolean())).optional(),
 });
 export type Permissions = z.infer<typeof permissionsSchema>;
 export const permissionsOverrideSchema = permissionsSchema.partial();
