@@ -17,6 +17,7 @@
  */
 import { sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../db/client";
+import { TZ } from "../lib/kyiv";
 import { getSecret, setSecret } from "../lib/settings";
 import { remote } from "../connectors/remote";
 
@@ -228,11 +229,15 @@ export function days(from: Date, to: Date) {
 export async function spendTimeline(ex: Executor, from: Date, to: Date, direction?: string | null) {
   const { dayFrom, dayTo } = days(from, to);
   const dir = direction === "none" ? sql`and c.direction_id is null` : direction ? sql`and c.direction_id = ${direction}::uuid` : sql``;
-  const dirLead = direction === "none" ? sql`and coalesce(tp.direction_id, c.direction_id) is null` : direction ? sql`and coalesce(tp.direction_id, c.direction_id) = ${direction}::uuid` : sql``;
+  const dirLead = direction === "none" ? sql`and coalesce(tp.direction_id, c.direction_id, d.direction_id) is null` : direction ? sql`and coalesce(tp.direction_id, c.direction_id, d.direction_id) = ${direction}::uuid` : sql``;
   const spend = await ex.execute(sql`select to_char(s.day, 'YYYY-MM-DD') as day, sum(s.spend)::float as spend from ad_spend_daily s join ad_catalog c on c.ad_id = s.ad_id
     where s.day >= ${dayFrom}::date and s.day <= ${dayTo}::date ${dir} group by 1`) as unknown as { day: string; spend: number }[];
-  const leads = await ex.execute(sql`select to_char(tp.occurred_at, 'YYYY-MM-DD') as day, count(*)::int as leads from touchpoints tp left join ad_catalog c on c.ad_id = tp.ad_id
-    where tp.inquiry_type in ${AD_TYPES} and tp.occurred_at >= ${from.toISOString()}::timestamptz and tp.occurred_at < ${to.toISOString()}::timestamptz ${dirLead} group by 1`) as unknown as { day: string; leads: number }[];
+  // Умови ті самі, що в «Заявках» звіту, день - за Києвом: сума стовпчиків дорівнює показнику вгорі
+  const leads = await ex.execute(sql`select to_char(tp.occurred_at at time zone ${TZ}::text, 'YYYY-MM-DD') as day, count(*)::int as leads from touchpoints tp
+    left join ad_catalog c on c.ad_id = tp.ad_id left join deals d on d.id = tp.deal_id
+    join clients cl on cl.id = tp.client_id and cl.excluded_at is null and cl.deleted_at is null
+    where tp.inquiry_type in ${AD_TYPES} and tp.occurred_at >= ${from.toISOString()}::timestamptz and tp.occurred_at < ${to.toISOString()}::timestamptz
+      and (d.id is null or d.deleted_at is null) ${dirLead} group by 1`) as unknown as { day: string; leads: number }[];
   const sMap = new Map(spend.map((r) => [r.day, r.spend])), lMap = new Map(leads.map((r) => [r.day, r.leads]));
   const out: { day: string; spend: number; leads: number }[] = [];
   for (let d = new Date(`${dayFrom}T00:00:00Z`); d.toISOString().slice(0, 10) <= dayTo && out.length < 800; d = new Date(d.getTime() + 86400_000)) {

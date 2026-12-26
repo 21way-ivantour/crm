@@ -22,13 +22,14 @@ type Person = {
 type Feed = { conversations: Conv[]; messages: FeedMsg[]; notes: { id: string; text: string; createdAt: string; authorUserId: string | null }[] };
 
 const FILTERS: [string, string, (p: Person) => boolean][] = [
-  ["all", "Усі", () => true],
+  ["all", "Усі люди", () => true],
   ["new", "Нові", (p) => !p.returning],
   ["back", "Повторні", (p) => p.returning],
   ["qual", "Кваліфіковані", (p) => p.qualified],
   ["paid", "З бронею", (p) => !!p.advanceAt],
   ["silent", "Ми не відповіли", (p) => p.received > 0 && p.sent === 0],
-  ["quiet", "Замовкли після відповіді", (p) => p.dealStatus === "open" && !p.advanceAt && p.lastOut === true],
+  // Від доби тиші: хто отримав відповідь щойно, ще не замовк
+  ["quiet", "Замовкли після відповіді", (p) => p.dealStatus === "open" && !p.advanceAt && p.lastOut === true && !!p.lastAt && Date.now() - +new Date(p.lastAt) > 86400_000],
   ["lost", "Закриті", (p) => p.dealStatus === "lost"],
 ];
 

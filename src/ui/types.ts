@@ -32,7 +32,7 @@ export type ClientCard = {
   kommo?: { id: number; pipeline: string; status: string; createdAt: string }[];
 };
 export type Passport = { fullNameLatin?: string; series?: string; number?: string; issuedAt?: string; validUntil?: string; issuedBy?: string; nationality?: string };
-export type Duplicate = { id: string; clientA: string; clientB: string; nameA: string; nameB: string; reason: string; createdAt: string };
+export type Duplicate = { id: string; clientA: string; clientB: string; nameA: string; nameB: string; reason: string; createdAt: string; noChat?: boolean };
 export type Message = {
   id: string; direction: "in" | "out"; senderType: "client" | "user" | "native_app" | "automation" | "system";
   senderUserId: string | null; senderName: string | null; text: string | null; sentAt: string; editedAt: string | null; deletedAt: string | null;

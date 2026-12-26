@@ -9,10 +9,13 @@ import { baseAdName, isGroupAd, resolveAdTwins } from "../src/domain/adTwins";
 import { SYSTEM } from "../src/domain/audit";
 import { markAdvance } from "../src/domain/deals";
 import { ingest } from "../src/domain/ingest";
-import { marketingReport, M_GROUPS } from "../src/domain/marketing";
+import { recentChats } from "../src/domain/history";
+import { marketingReport, M_GROUPS, spendTimeline } from "../src/domain/marketing";
+import { ensurePreview } from "../src/domain/previews";
 import { refreshStatus, requestRefresh, runRefresh } from "../src/domain/refresh";
 import { saveState } from "../src/domain/syncState";
 import { setSecret } from "../src/lib/settings";
+import { storage } from "../src/lib/storage";
 import { igMessage } from "./helpers";
 
 const original = { ...remote };
@@ -119,5 +122,47 @@ describe("люди за цифрами реклами (запис 151)", () => {
     expect(list[1]).toMatchObject({ qualified: true, sent: 1, received: 1, replyMinutes: 60, lastText: "2 690 €", lastOut: true, returning: false });
     expect(list[1]!.advanceAt).not.toBeNull();
     expect(await adPeople(db, { from, to, group: "ad", key: "100", scope: sql`clients.responsible_user_id is not null` })).toEqual([]);
+  });
+});
+
+describe("доводка за живими даними (запис 152)", () => {
+  it("«чатів з новим» - лише ті, де в посередника є новіші повідомлення", async () => {
+    await db.insert(schema.channelAccounts).values({ platform: "instagram", provider: "zernio", externalId: "ig-1", name: "IG" });
+    const item = (id: string, at: Date) => ({ id, participantId: `p-${id}`, participantName: "Анна", updatedTime: at.toISOString() });
+    setRemote({ zernioConversations: async () => ({ items: [item("c1", ago(1)), item("c2", ago(2))], next: null }) });
+    expect((await recentChats(["zernio"])).found).toBe(2);
+    await db.update(schema.conversations).set({ historySyncedAt: new Date(), lastMessageAt: ago(1) });
+    expect((await recentChats(["zernio"])).found).toBe(0);
+    setRemote({ zernioConversations: async () => ({ items: [item("c1", new Date()), item("c2", ago(2))], next: null }) });
+    expect((await recentChats(["zernio"])).found).toBe(1);
+  });
+
+  it("сума стовпчиків по днях дорівнює «Заявкам»: день за Києвом, прибрані з CRM не рахуються", async () => {
+    await ad("100", "А");
+    const from = new Date("2026-11-27T00:00:00+02:00"), to = new Date("2026-11-29T00:00:00+02:00");
+    for (const [u, at] of [["t1", "2026-11-27T00:30:00+02:00"], ["t2", "2026-11-28T23:30:00+02:00"], ["t3", "2026-11-28T12:00:00+02:00"]] as const) {
+      const r = await ingest(igMessage({ user: u, referral: { adId: "100", source: "ADS" } }));
+      await db.update(schema.touchpoints).set({ occurredAt: new Date(at) }).where(eq(schema.touchpoints.clientId, r.clientId!));
+      if (u === "t3") await db.update(schema.clients).set({ excludedAt: new Date() }).where(eq(schema.clients.id, r.clientId!));
+    }
+    expect((await spendTimeline(db, from, to)).map((d) => [d.day, d.leads])).toEqual([["2026-11-27", 1], ["2026-11-28", 1]]);
+    expect((await marketingReport(db, from, to, "ad")).total.adLeads).toBe(2);
+  });
+
+  it("пост реклами без картинки від Instagram показує креатив із довідника", async () => {
+    await ad("100", "А", { thumbnailUrl: "https://example.invalid/t.jpg", igMediaId: "1800" });
+    await db.insert(schema.mediaPreviews).values({ key: "ad:100", status: "ok", mime: "image/webp", sizeBytes: 3, storageKey: await storage().put(Buffer.from("img"), { ext: "webp" }) });
+    const share = async (user: string, meta: Record<string, unknown>, referral?: { adId: string; source: string }) => {
+      const r = await ingest(igMessage({ user, ...(referral ? { referral } : {}) }));
+      const [m] = await db.update(schema.messages).set({ meta }).where(eq(schema.messages.clientId, r.clientId!)).returning();
+      const [a] = await db.insert(schema.attachments).values({ messageId: m!.id, clientId: r.clientId, kind: "image", mime: "image/webp", status: "remote" }).returning();
+      return `att:${a!.id}`;
+    };
+    const byPost = await share("s1", { share: "post", shareIds: ["1800"] });
+    const byTouch = await share("s2", { share: "post" }, { adId: "100", source: "ADS" });
+    const other = await share("s3", { share: "post", shareIds: ["9"] });
+    // Невдала спроба до цієї правки не заважає
+    await db.insert(schema.mediaPreviews).values({ key: byPost, status: "failed" });
+    expect([(await ensurePreview(db, byPost)).status, (await ensurePreview(db, byTouch)).status, (await ensurePreview(db, other)).status]).toEqual(["ok", "ok", "failed"]);
   });
 });

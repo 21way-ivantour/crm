@@ -68,11 +68,15 @@ export async function findClientsByContact(ex: Executor, kind: ContactKind, valu
 
 /** Причина найслабшої підказки: у профілі лише прізвище */
 export const SURNAME_ONLY = "Однакове прізвище";
+/** Чиї це можуть бути чати для броні без переписки (bookingMatch.ts). Одному бронюванню тут часто відповідають кілька карток, тому разом усі не обʼєднуються */
+export const CHAT_HINTS = { phone: "Телефон з бронювання є в цій переписці", text: "У переписці є це імʼя і прізвище", name: "Однакові імʼя і прізвище", surname: SURNAME_ONLY } as const;
+const noChatHint = (reason: string) => (Object.values(CHAT_HINTS) as string[]).includes(reason);
 
 export async function suggestDuplicate(ex: Executor, a: string, b: string, reason: string) {
   if (a === b) return;
   const [x, y] = a < b ? [a, b] : [b, a];
-  await ex.insert(schema.duplicateSuggestions).values({ clientA: x, clientB: y, reason }).onConflictDoNothing();
+  await ex.insert(schema.duplicateSuggestions).values({ clientA: x, clientB: y, reason })
+    .onConflictDoUpdate({ target: [schema.duplicateSuggestions.clientA, schema.duplicateSuggestions.clientB], set: { status: "open", reason }, setWhere: eq(schema.duplicateSuggestions.status, "stale") });
 }
 
 /**
@@ -363,7 +367,7 @@ export async function listDuplicateSuggestions(ex: Executor, limit = 100, client
   // Підказки, де одну з карток уже обʼєднано, не показуємо. Першою (вона лишається) - картка з бронею: там ПІБ з договору
   return rows.filter((r) => !byId.get(r.clientA)?.mergedIntoId && !byId.get(r.clientB)?.mergedIntoId).map((r) =>
     (!byId.get(r.clientA)?.customerSince && byId.get(r.clientB)?.customerSince ? { ...r, clientA: r.clientB, clientB: r.clientA } : r)).map((r) => ({
-    ...r, nameA: byId.get(r.clientA)?.displayName ?? "—", nameB: byId.get(r.clientB)?.displayName ?? "—",
+    ...r, nameA: byId.get(r.clientA)?.displayName ?? "—", nameB: byId.get(r.clientB)?.displayName ?? "—", noChat: noChatHint(r.reason),
   }));
 }
 

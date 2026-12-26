@@ -64,7 +64,8 @@ export function useData<T>(url: string | null, poll?: number, opts?: { stamped?:
   }, [active, load]);
   // Ручна зміна (оптимістичне оновлення): наступна відповідь сервера застосується в будь-якому разі
   const set = useCallback((v: T | null) => { last.current = { ...last.current, json: "" }; setData(v); }, []);
-  return { data, error, reload, setData: set };
+  // Дані ще від попередньої адреси (keep): екран показує їх приглушено, поки не прийшли нові
+  return { data, error, reload, setData: set, stale: !!data && last.current.url !== url };
 }
 
 /** Довідники, що рідко змінюються: кешуються на сесію сторінки */

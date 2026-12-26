@@ -81,11 +81,29 @@ async function source(ex: Executor, key: string): Promise<{ buf: Buffer; mime: s
   return null;
 }
 
+/**
+ * Пост реклами, з якого людина написала (запис 152): самої картинки Instagram не віддає, але креатив є в довіднику оголошень.
+ * Шукаємо за ID поста, далі за рекламним дотиком цієї людини в ту саму хвилину.
+ */
+async function adPostImage(ex: Executor, attachmentId: string): Promise<{ buf: Buffer; mime: string | null } | null> {
+  const [r] = await ex.execute(sql`select coalesce(
+      (select c.ad_id from ad_catalog c where c.thumbnail_url is not null and c.ig_media_id in (select jsonb_array_elements_text(case when jsonb_typeof(m.meta->'shareIds') = 'array' then m.meta->'shareIds' else '[]'::jsonb end)) limit 1),
+      (select c.ad_id from touchpoints tp join ad_catalog c on c.ad_id = tp.ad_id where tp.client_id = m.client_id and c.thumbnail_url is not null
+        and tp.occurred_at between m.sent_at - interval '5 minutes' and m.sent_at + interval '5 minutes' order by abs(extract(epoch from tp.occurred_at - m.sent_at)) limit 1)) as ad_id
+    from attachments a join messages m on m.id = a.message_id
+    where a.id = ${attachmentId} and m.direction = 'in' and m.meta->>'share' is not null`) as unknown as { ad_id: string | null }[];
+  const p = r?.ad_id ? await ensurePreview(ex, `ad:${r.ad_id}`) : null;
+  return p?.status === "ok" && p.storageKey ? { buf: await storage().get(p.storageKey), mime: p.mime } : null;
+}
+
 /** Зробити і зберегти маленьку копію (якщо ще немає). Невдачу запамʼятовуємо, щоб не смикати джерело щоразу */
-export async function ensurePreview(ex: Executor, key: string) {
+export async function ensurePreview(ex: Executor, key: string): Promise<typeof schema.mediaPreviews.$inferSelect> {
   const cur = await ex.query.mediaPreviews.findFirst({ where: eq(schema.mediaPreviews.key, key) });
-  if (cur?.status === "ok" || (cur?.status === "failed" && Date.now() - +cur.createdAt < 6 * 3600_000)) return cur;
-  const src = await source(ex, key).catch(() => null);
+  if (cur?.status === "ok") return cur;
+  const recent = cur?.status === "failed" && Date.now() - +cur.createdAt < 6 * 3600_000;
+  let src = recent ? null : await source(ex, key).catch(() => null);
+  if (!src && key.startsWith("att:")) src = await adPostImage(ex, key.slice(4)).catch(() => null);
+  if (!src && recent) return cur!;
   const small = src ? await shrink(src.buf, src.mime) : null;
   const row = small
     ? { key, storageKey: await storage().put(small.data, { ext: small.mime.split("/")[1] }), mime: small.mime, sizeBytes: small.data.length, status: "ok", createdAt: new Date() }

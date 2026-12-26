@@ -740,6 +740,7 @@ a.ig-card:hover { border-color: var(--border-strong); }
 /* ---------- Люди з реклами ---------- */
 .people { padding: 0; overflow: hidden; display: flex; flex-direction: column; height: calc(100vh - 210px); min-height: 520px; }
 .people-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 10px; }
+.is-stale .stat, .is-stale .stat-sm, .is-stale .chart-pair, .is-stale .mkt-table { opacity: .45; transition: opacity .15s; }
 .people-facts { display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 0; padding: 0 16px 12px; }
 .people-facts dt { font-size: var(--fs-12); color: var(--muted); }
 .people-facts dd { margin: 0; font-size: var(--fs-16); font-weight: 600; font-variant-numeric: tabular-nums; }

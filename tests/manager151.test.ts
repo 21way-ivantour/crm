@@ -76,6 +76,35 @@ describe("бронь і переписка однієї людини (запис
     expect(await db.query.clients.findFirst({ where: eq(schema.clients.id, c.id) })).toMatchObject({ displayName: "Шевчук Віра", mergedIntoId: null });
   });
 
+  it("схожі прізвища - різні люди, скорочене імʼя - та сама (запис 152)", () => {
+    const m = (full: string, ...labels: string[]) => labels.map((l) => nameMatch(parseFullName(full)!, [l]));
+    expect(m("Шевченко Оксана Іванівна", "Оксана Шевченко", "Oksana Shevchenko", "Ксюша Шевченко", "Оксана Савченко", "oksana_savchenko")).toEqual([2, 2, 2, 0, 0]);
+    expect(m("Шевчук Віра", "Vira Shevchuk", "Вера Савчук")).toEqual([2, 0]);
+    expect(m("Лисак Яна", "yana.lysak", "Яна Лисак", "Anna Lysyk", "Anna Lysak")).toEqual([2, 2, 0, 0]);
+    expect(m("Мельниченко Олександра", "Sasha Melnychenko", "Саша Мельниченко", "Alexandra Melnichenko", "Олена Мельниченко")).toEqual([2, 2, 2, 0]);
+    expect(m("Гончар Олексій", "Alexey Gonchar", "Льоша Гончар", "Алексей Гончар", "Олександр Гончар")).toEqual([2, 2, 2, 0]);
+    expect(m("Кравець Ганна", "Anna Kravets", "Аня Кравець", "Яна Кравець")).toEqual([2, 2, 0]);
+    expect(m("Лисенко Леся", "Less Lysenko", "Олеся Лисенко")).toEqual([2, 0]);
+  });
+
+  it("чат, де названо кількох людей: свій - лише підписаному, трьом не пропонуємо; застаріла підказка зникає і повертається", async () => {
+    const dep = await departure("P3", 30, 40);
+    const a = await booked("Мельниченко Олександра", dep.id), b = await booked("Тищенко Артем", dep.id);
+    const pair = await say("sm", "Sasha Melnychenko", { text: "Мельниченко Олександра та Тищенко Артем" });
+    const [c, d, e] = [await booked("Кравець Ганна", dep.id), await booked("Лисак Яна", dep.id), await booked("Гончар Петро", dep.id)];
+    await say("col", "Колега", { text: "Кравець Ганна, Лисак Яна, Гончар Петро" });
+    const open = async () => (await listDuplicateSuggestions(db)).map((x) => [x.nameA, x.nameB].includes("Колега") ? "колега" : [x.clientA, x.clientB].includes(a.id) && [x.clientA, x.clientB].includes(pair) && x.noChat ? "пара" : "зайве");
+    await runBookingMatches(db);
+    expect(await open()).toEqual(["пара"]);
+    for (const x of [b, c!, d!, e!]) expect(await chatMatches(db, x.id)).toEqual([]);
+    await db.insert(schema.bookings).values({ clientId: pair, departureId: dep.id, status: "Очікує оплати", priceEur: "1" });
+    await runBookingMatches(db, new Date(), true);
+    expect(await open()).toEqual([]);
+    await db.delete(schema.bookings).where(eq(schema.bookings.clientId, pair));
+    await runBookingMatches(db, new Date(), true);
+    expect(await open()).toEqual(["пара"]);
+  });
+
   it("саме прізвище - підказка лише в картці, не в списку для масового обʼєднання", async () => {
     const dep = await departure("P2", 30, 40);
     const a = await booked("Гриценко Юлія", dep.id);

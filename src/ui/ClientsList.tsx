@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import { askConfirm, askText, Avatar, Empty, Icon, Modal, toast } from "./components";
@@ -36,6 +36,8 @@ export function ClientsList() {
   const { data } = useData<Row[]>(`/api/clients?limit=${hasF || all ? 500 : 200}&f=${fq({ ...filter, q: term.trim() || undefined, ...(all || term.trim() ? { customersOnly: false } : {}) })}`);
   const canMerge = canDo(me, "clients", "edit");
   const { data: dups, reload: reloadDups } = useData<Duplicate[]>(canMerge ? "/api/duplicates?limit=2000" : null);
+  const twins = useMemo(() => (dups ?? []).filter((d) => !d.noChat), [dups]);
+  const noChat = useMemo(() => (dups ?? []).filter((d) => d.noChat).sort((a, b) => a.nameA.localeCompare(b.nameA, "uk")), [dups]);
   const userName = (id: string | null) => users?.find((u) => u.id === id)?.fullName ?? "—";
 
   return (
@@ -52,7 +54,8 @@ export function ClientsList() {
         {canDo(me, "clients", "create") && <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Новий клієнт</button>}
       </div>
 
-      {canMerge && dups && dups.length > 0 && <DuplicatesCard dups={dups} onDone={reloadDups} />}
+      {canMerge && twins.length > 0 && <DuplicatesCard dups={twins} onDone={reloadDups} />}
+      {canMerge && noChat.length > 0 && <NoChatCard dups={noChat} onDone={reloadDups} />}
 
       {!data ? <div className="muted">Завантаження…</div> : data.length === 0 ? <Empty>Нікого не знайдено</Empty> : (
         <table className="table">
@@ -136,6 +139,20 @@ function DuplicatesCard({ dups, onDone }: { dups: Duplicate[]; onDone: () => voi
           ))}
         </div>
       </>}
+    </div>
+  );
+}
+
+/** Броні без переписки (запис 152): чий це може бути чат. На одну бронь буває кілька кандидатів, тому лише поодинці */
+function NoChatCard({ dups, onDone }: { dups: Duplicate[]; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="card" style={{ marginBottom: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <h3 style={{ flex: 1 }}>Броні без переписки: знайшлися схожі чати · {new Set(dups.map((d) => d.clientA)).size}</h3>
+        <button className="btn btn-sm btn-ghost" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Згорнути" : "Переглянути список"}</button>
+      </div>
+      {open && <div style={{ marginTop: 10, maxHeight: 520, overflowY: "auto" }}>{dups.map((d) => <DupRow key={d.id} d={d} onDone={onDone} />)}</div>}
     </div>
   );
 }

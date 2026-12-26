@@ -226,8 +226,11 @@ export async function runHistoryBackfill(limit = 3) {
   return n;
 }
 
-/** Розмова зі списку чатів посередника (без повідомлень - їх догрузить runHistoryBackfill) */
-async function conversationFromList(account: Account, item: any) {
+/**
+ * Розмова зі списку чатів посередника (без повідомлень - їх догрузить runHistoryBackfill).
+ * false - не чат для CRM (канал, група); known - нового немає; fresh - чат новий або в посередника є новіші повідомлення.
+ */
+async function conversationFromList(account: Account, item: any): Promise<false | "known" | "fresh"> {
   const ext = str(pick(item, "id"));
   if (!ext) return false;
   let kind: "direct" | "group";
@@ -254,7 +257,7 @@ async function conversationFromList(account: Account, item: any) {
     if (pid && kind === "direct") contact = { externalUserId: pid, displayName: name && !name.startsWith("@") ? name : null, username: name?.startsWith("@") ? name.slice(1) : null, avatarUrl: str(pick(item, "participantPicture")), phone: account.platform === "whatsapp" ? pid : null };
   }
   const lastAt = str(pick(item, "last_message_timestamp", "updatedTime", "updatedAt"));
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const exists = await tx.query.conversations.findFirst({ where: and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ext)) });
     if (exists) {
       // Постійна досинхронізація (запис 61): у посередника є новіші повідомлення, ніж у CRM (вебхук міг пропустити) - догрузити
@@ -265,8 +268,9 @@ async function conversationFromList(account: Account, item: any) {
       if (at && exists.historySyncedAt && (!known || at.getTime() - known.getTime() > 60_000)) {
         // historyAttempts = -1 - «лише нове»: догрузка зупиниться на першій сторінці без нових повідомлень
         await tx.update(schema.conversations).set({ historySyncedAt: null, historyAttempts: -1 }).where(eq(schema.conversations.id, exists.id));
+        return "fresh";
       }
-      return;
+      return "known";
     }
     let identityId: string | null = null;
     let clientId: string | null = null;
@@ -278,13 +282,13 @@ async function conversationFromList(account: Account, item: any) {
       // Чат уже є під іншим ID: догружаємо лише нове
       await tx.update(schema.conversations).set({ historySyncedAt: null, historyAttempts: -1 })
         .where(and(eq(schema.conversations.channelAccountId, account.id), eq(schema.conversations.externalId, ext)));
-      return;
+      return "fresh";
     }
     await tx.insert(schema.conversations).values({
       channelAccountId: account.id, externalId: ext, kind, identityId, clientId, title: null,
     }).onConflictDoNothing();
+    return "fresh";
   });
-  return true;
 }
 
 export async function startAccountSync(channelAccountId: string, userId: string | null) {
@@ -345,7 +349,7 @@ export const recentChats = (providers: ("zernio" | "unipile")[]) => alone("recen
   for (const a of accounts) {
     try {
       const page = a.provider === "unipile" ? await remote.unipileChats(a.externalId, null) : await remote.zernioConversations(a.externalId, null);
-      for (const item of page.items.slice(0, 50)) if (await conversationFromList(a, item)) found++;
+      for (const item of page.items.slice(0, 50)) if (await conversationFromList(a, item) === "fresh") found++;
     } catch (e) {
       errors.push(`${a.name ?? a.platform}: ${(e as Error).message.slice(0, 120)}`);
       console.error("Свіжі чати:", a.name, (e as Error).message);

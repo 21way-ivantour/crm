@@ -195,7 +195,8 @@ export const duplicateSuggestions = pgTable("duplicate_suggestions", {
   clientA: uuid("client_a").notNull().references(() => clients.id),
   clientB: uuid("client_b").notNull().references(() => clients.id),
   reason: text("reason").notNull(),
-  status: text("status").$type<"open" | "merged" | "dismissed">().notNull().default("open"),
+  // stale - підказка CRM, яка більше не підтверджується; зʼявиться знову, якщо підтвердиться
+  status: text("status").$type<"open" | "merged" | "dismissed" | "stale">().notNull().default("open"),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("dup_pair_uq").on(t.clientA, t.clientB)]);
 

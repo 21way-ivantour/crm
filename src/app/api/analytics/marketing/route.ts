@@ -16,5 +16,5 @@ export const GET = handle(async (req: NextRequest) => {
     marketingReport(db, from, to, group, dir),
     qp(req, "timeline") ? spendTimeline(db, from, to, dir) : Promise.resolve(null),
   ]);
-  return { ...report, timeline };
+  return { ...report, group, timeline };
 });

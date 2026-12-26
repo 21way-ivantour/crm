@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AdPeople } from "./AdPeople";
 import { Empty, Icon } from "./components";
 import { adMoney, dec, eur, num, percent } from "./format";
@@ -17,7 +17,7 @@ type MRow = {
 };
 type MTotal = Omit<MRow, "key" | "label" | "thumbnail" | "permalink" | "status">;
 type Organic = { deals: number; qualified: number; bookings: number; subscription: number; threads: number; revenue: number; conversion: number | null };
-type Report = { rate: number; currency: string; rows: MRow[]; total: MTotal; organic: Organic; timeline: { day: string; spend: number; leads: number }[] | null };
+type Report = { group?: string; rate: number; currency: string; rows: MRow[]; total: MTotal; organic: Organic; timeline: { day: string; spend: number; leads: number }[] | null };
 type Reach = Record<string, { reach: number; frequency: number; exact: boolean }>;
 
 const ONE: Record<string, string> = { direction: "Напрямок", audience: "Аудиторія", source: "Джерело", campaign: "Кампанія", adset: "Група оголошень", ad: "Креатив" };
@@ -57,17 +57,28 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
   const [group, setGroup] = useStored("mkt.group", "direction");
   // Відкритий рядок: люди, які прийшли з цієї кампанії, групи чи креативу (запис 151)
   const [who, setWho] = useState<{ g: string; key: string | null; label: string } | null>(null);
+  // «Назад» повертає до того самого рядка таблиці, а не на початок сторінки
+  const root = useRef<HTMLDivElement>(null);
+  const place = useRef(0);
+  const screen = () => root.current?.closest(".page") ?? null;
+  const openRow = (r: MRow) => { place.current = screen()?.scrollTop ?? 0; setWho({ g: sg, key: r.key, label: label(r) }); };
+  useLayoutEffect(() => {
+    const el = who ? null : screen();
+    if (el && place.current) { el.scrollTop = place.current; place.current = 0; }
+  }, [who]);
   const [sort, setSort] = useState<{ k: keyof MRow; desc: boolean }>({ k: "spend", desc: true });
   const g = dir && group === "direction" ? "audience" : group;
   const range = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
   const url = `/api/analytics/marketing?group=${g}&timeline=1&${range}${dir ? `&direction=${dir}` : ""}`;
-  const { data, error } = useData<Report>(url);
+  // Розріз перемикається без стрибка сторінки: до нових цифр видно попередні, приглушені
+  const { data, error, stale } = useData<Report>(url, undefined, { keep: true });
+  const sg = data?.group ?? g;
   const cur = data?.currency ?? "USD";
   const ad = (v: number | null | undefined) => adMoney(v, cur);
   // Точне охоплення - окремим запитом, коли звіт уже на екрані
-  const exactGroup = g === "campaign" || g === "adset" || g === "ad";
+  const exactGroup = sg === "campaign" || sg === "adset" || sg === "ad";
   const reachKeys = exactGroup ? (data?.rows ?? []).filter((r) => r.key && r.spend > 0).slice(0, 40).map((r) => r.key!).join("|") : "";
-  const reachUrl = data && data.total.spend > 0 ? `/api/analytics/marketing/reach?group=${g}&${range}&keys=${encodeURIComponent(reachKeys)}` : null;
+  const reachUrl = data && !stale && data.total.spend > 0 ? `/api/analytics/marketing/reach?group=${sg}&${range}&keys=${encodeURIComponent(reachKeys)}` : null;
   const reach = useData<{ reach: Reach }>(reachUrl).data?.reach;
 
   const merged = useMemo(() => (data?.rows ?? []).map((r) => {
@@ -78,7 +89,7 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
   const tReach = reach?.__total;
   const total = t ? (tReach && !dir ? { ...t, reach: tReach.reach, frequency: tReach.frequency } : t) : null;
 
-  const label = (r: MRow) => (r.key == null ? "Не визначено" : g === "audience" ? AUD[r.key] ?? r.key : g === "source" ? INQUIRY[r.key] ?? r.key : r.label);
+  const label = (r: MRow) => (r.key == null ? "Не визначено" : sg === "audience" ? AUD[r.key] ?? r.key : sg === "source" ? INQUIRY[r.key] ?? r.key : r.label);
   const rows = useMemo(() => {
     const list = [...merged];
     list.sort((a, b) => {
@@ -111,14 +122,14 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
   const o = data?.organic;
 
   if (who) {
-    const r = who.g === g ? merged.find((x) => x.key === who.key) : undefined;
-    const facts: [string, string][] = r ? COLS.filter((c) => ["spend", "conversations", "adLeads", "cpl", "qualified", "costPerQualified", "bookings", "costPerBooking", "adRevenue"].includes(c.k)).map((c) => [c.t, cell(c, r)]) : [];
+    const r = who.g === sg ? merged.find((x) => x.key === who.key) : undefined;
+    const facts: [string, string][] = r ? COLS.filter((c) => ["spend", "conversations", "adLeads", "cpl", "costPerQualified", "bookings", "costPerBooking", "adRevenue"].includes(c.k)).map((c) => [c.t, cell(c, r)]) : [];
     return <AdPeople group={ONE[who.g] ?? ""} title={who.label} permalink={r?.permalink} facts={facts} onBack={() => setWho(null)}
       thumb={who.g === "ad" && who.key ? <AdThumb adId={who.key} /> : undefined}
       url={`/api/analytics/marketing/people?group=${who.g}&${range}${who.key === null ? "" : `&key=${encodeURIComponent(who.key)}`}${dir ? `&direction=${dir}` : ""}`} />;
   }
   return (
-    <>
+    <div ref={root} className={stale ? "is-stale" : undefined} aria-busy={stale}>
       <div className="panel-bar">
         <select className="select" value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Напрямок">
           <option value="">Усі напрямки</option>
@@ -186,7 +197,7 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
                   <th colSpan={COLS.filter((c) => c.part === "crm").length} className="part-start">Результат у CRM, виручка в €</th>
                 </tr>
                 <tr>
-                  <th>{ONE[g]}</th>
+                  <th>{ONE[sg]}</th>
                   {COLS.map((c, i) => (
                     <th key={c.k} title={c.hint} className={`num sortable ${i > 0 && COLS[i - 1]!.part !== c.part ? "part-start" : ""}`} aria-sort={sort.k === c.k ? (sort.desc ? "descending" : "ascending") : undefined}
                       onClick={() => setSort((s) => ({ k: c.k, desc: s.k === c.k ? !s.desc : true }))}>
@@ -197,16 +208,16 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
               </thead>
               <tbody>
                 {rows.map((r, i) => {
-                  const drill = g === "direction";
+                  const drill = sg === "direction";
                   return (
-                    <tr key={`${r.key}-${i}`} className="clickable" onClick={() => (drill ? setDir(r.key ?? "none") : setWho({ g, key: r.key, label: label(r) }))}>
+                    <tr key={`${r.key}-${i}`} className="clickable" onClick={() => (drill ? setDir(r.key ?? "none") : openRow(r))}>
                       <td><div className="mkt-name">
-                        {g === "ad" && (r.key ? <AdThumb adId={r.key} /> : <span className="ad-thumb" />)}
+                        {sg === "ad" && (r.key ? <AdThumb adId={r.key} /> : <span className="ad-thumb" />)}
                         <span className="ellipsis" title={label(r)}>
-                          <button className="row-open" onClick={(e) => { e.stopPropagation(); if (drill) setDir(r.key ?? "none"); else setWho({ g, key: r.key, label: label(r) }); }}>{label(r)}</button>
-                          {g === "ad" && r.status && <span className="small muted"> · {r.status === "ACTIVE" || r.status === "active" ? "активне" : "зупинене"}</span>}
+                          <button className="row-open" onClick={(e) => { e.stopPropagation(); if (drill) setDir(r.key ?? "none"); else openRow(r); }}>{label(r)}</button>
+                          {sg === "ad" && r.status && <span className="small muted"> · {r.status === "ACTIVE" || r.status === "active" ? "активне" : "зупинене"}</span>}
                         </span>
-                        {g === "ad" && r.permalink && (
+                        {sg === "ad" && r.permalink && (
                           <a href={r.permalink} target="_blank" rel="noreferrer" className="icon-link" title="Відкрити пост" onClick={(e) => e.stopPropagation()}><Icon name="external" size={14} /></a>
                         )}
                       </div></td>
@@ -236,7 +247,7 @@ export function MarketingPanel({ from, to }: { from: string; to: string }) {
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
